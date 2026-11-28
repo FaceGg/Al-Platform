@@ -2215,3 +2215,5 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - **验证汇总**：后端——e13 场景 5 用例 + 相邻回归 78 passed + 36 subtests + 审计问答/标注质量/平台审计 59 passed + 9 subtests；前端——全量 675 passed + 19 skipped、tsc 零错误。Mimosa hook 本轮未触发完整扫描（无安全结论变更宣称）。
 - **仍开放**（第四波后剩余深水区，见第三轮复审清单）：S2b 深水区（预授权免审路径与指纹推导、回执 expected_digest/时间窗、影子窗人工接管、Wilson 真实链路）、S3（选样真 bundle、纯度门挂真实调用方、伪标签配额硬编码、compare 端点）、S4（问数 LLM 意图识别、七因子 6/7、CBPE 口径、十类模板 4 种取数）、M2 演练 HTTP 级升级、curve_deviation/spc_violation 自动产生器等第三轮清单其余项。
 
+**全量 CI 六绿验证第四波（2026-11-28/29，run [46159998814](https://github.com/FaceGg/Al-Platform/actions/runs/46159998814) @ `be4f1906`，六 job 全 success）**：推送 `09e7a367..be4f1906`（62da062e 台账登记 + be4f1906 第四波，28 文件 +1934）后 dispatch mode=full（取代推送触发的轻量 run，并发组正常取代）——Production integration（PG 迁移往返 `_105`→`_118`）、Production experiment、Quality 两平台（含第四波四新面板与全部新用例）、Chromium acceptance、Security & release verification 全绿。**至此三批复审 P2 收口（前端三阶段 + traffic_mirror + 豁免端点文档化）全量验证闭环**；origin/main=be4f1906。Mimosa hook 提交/推送时仍 scanner_enobufs 兼容放行（不宣称项目安全）。
+
