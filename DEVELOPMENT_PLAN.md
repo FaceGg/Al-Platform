@@ -2231,6 +2231,8 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 
 **登记待办**：`app/api/agent_center.py` 同族（写端点同样仅登录鉴权，面更大）——本轮不动，待排期统一补授权并纳入 PWA 对账；agent_extras 七端点的 `PROJECT_WRITE_ACTIONS` 登记与 EXPECTED 同步亦随下批。
 
-**提交**：本地 `<sha>`（代码+测试+台账），推送待用户当轮同意。
+**提交**：本地 `<sha>`（代码+测试+台账），推送待用户当轮同意。（已推送 `793b0595`）
+
+**全量 CI 六绿验证安全修复（2026-11-29，run [46216564829](https://github.com/FaceGg/Al-Platform/actions/runs/46216564829) @ `793b0595`，六 job 全 success，一次通过无报错）**：推送 `e31e44b7..793b0595` 后 dispatch mode=full（取代推送触发的轻量 run）——Production integration（PG 迁移往返）、Production experiment、Quality 两平台（含 agent_extras 授权修复与越权回归五用例）、Chromium acceptance、Security & release verification 全绿。**agent_extras 七端点项目级授权修复全量验证闭环**；origin/main=793b0595。Mimosa hook 本轮提交/推送仍 scanner_enobufs 兼容放行（扫描结论以本轮 deep 扫描 seal 32fbd19a… 为准，已甄别登记）。
 
 
