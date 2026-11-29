@@ -289,3 +289,126 @@ class TestAgentExtras(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["detail"]["code"], "RECIPE_NOT_FOUND")
+
+
+
+class TestAgentExtrasAuthorization(unittest.TestCase):
+    """〔Mimosa 深扫 2026-11-29 甄别〕agent_extras 模块级授权补齐的越权回归。
+
+    曾全模块仅登录鉴权——任何登录用户可固化任意项目 run 为配方、激活/发布
+    任意项目模型 API 并向任意 project_id 发布编排。修复后：非项目成员
+    404（PROJECT_NOT_FOUND，hidden）、归属不一致 404（MODEL_API_NOT_FOUND）。
+    """
+
+
+
+    @classmethod
+    def setUpClass(cls):
+        ensure_admin()
+        cls.h = {"Authorization": "Bearer " + client.post(
+            "/api/auth/login", data={"username": "admin", "password": "admin123"}
+        ).json()["access_token"]}
+        outsider = "outsider-%s" % uuid4().hex[:8]
+        ensure_admin(outsider, "outsider-pass")
+        cls.outsider_h = {"Authorization": "Bearer " + client.post(
+            "/api/auth/login", data={"username": outsider, "password": "outsider-pass"}
+        ).json()["access_token"]}
+        with SessionLocal() as db:
+            from app.models.project import Project
+            from app.models.user import User
+
+            admin = db.query(User).filter(User.username == "admin").one()
+            project = Project(name="extras-auth-%s" % uuid4().hex[:8], owner_id=admin.id)
+            db.add(project)
+            db.flush()
+            cls.project_id = project.id
+            service = build_artifact_service(db)
+            import tempfile as tempfile_module
+
+            with tempfile_module.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "auth.csv"
+                path.write_bytes(_csv())
+                artifact = service.create_from_file(
+                    project.id, path, "auth-%s" % uuid4().hex[:6], "dataset"
+                )
+            run = AgentRun(
+                project_id=project.id,
+                dataset_artifact_id=artifact.id,
+                target_column="target",
+                status="accepted",
+                current_stage="done",
+                memory_json={},
+                result_json={},
+                guidance_json={"evaluation": {}},
+                created_by=admin.id,
+            )
+            db.add(run)
+            db.flush()
+            cls.run_id = run.id
+            from app.models.api_model import PlatformAPI
+            from app.models.demo_loop import DemoLoopConfig
+
+            loop = DemoLoopConfig(project_id=project.id)
+            db.add(loop)
+            db.flush()
+            api = PlatformAPI(
+                name="auth-api-%s" % uuid4().hex[:6], status="offline",
+                source_kind="servitize", showcase_state={"loop_config_id": str(loop.id)},
+                owner_id=admin.id,
+            )
+            db.add(api)
+            db.commit()
+            cls.api_id = api.id
+
+    def test_fixate_by_outsider_is_404(self):
+        response = client.post(
+            "/api/agent/recipes/fixate", json={"run_id": str(self.run_id)},
+            headers=self.outsider_h,
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "PROJECT_NOT_FOUND")
+
+    def test_fixate_by_owner_still_works(self):
+        response = client.post(
+            "/api/agent/recipes/fixate", json={"run_id": str(self.run_id)},
+            headers=self.h,
+        )
+        self.assertIn(response.status_code, (200, 201), response.text)
+
+    def test_activate_by_outsider_is_404(self):
+        response = client.post(
+            "/api/agent/servitize/activate",
+            json={"model_api_id": str(self.api_id)},
+            headers=self.outsider_h,
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+
+    def test_publish_by_outsider_is_404(self):
+        response = client.post(
+            "/api/agent/servitize/publish",
+            json={"model_api_id": str(self.api_id),
+                  "project_id": str(self.project_id)},
+            headers=self.outsider_h,
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+
+    def test_publish_to_mismatched_project_is_404(self):
+        """归属一致性强校验：API 属项目 A，向项目 B 发布 → 404。"""
+        with SessionLocal() as db:
+            from app.models.project import Project
+            from app.models.user import User
+
+            admin = db.query(User).filter(User.username == "admin").one()
+            other = Project(name="extras-other-%s" % uuid4().hex[:8], owner_id=admin.id)
+            db.add(other)
+            db.commit()
+            other_id = other.id
+        response = client.post(
+            "/api/agent/servitize/publish",
+            json={"model_api_id": str(self.api_id),
+                  "project_id": str(other_id)},
+            headers=self.h,
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "MODEL_API_NOT_FOUND")
+

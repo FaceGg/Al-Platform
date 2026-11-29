@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user
+from app.api.project_security import require_project_access
 from app.database import SessionLocal as SessionLocal_, get_db
 from app.models.agent_run import AgentRun
 from app.models.artifact import Artifact
@@ -155,6 +156,9 @@ def fixate_recipe(
     run = db.get(AgentRun, run_uuid)
     if run is None:
         raise HTTPException(404, detail={"code": "AGENT_RUN_NOT_FOUND"})
+    # 〔Mimosa 深扫 2026-11-29 甄别〕模块级授权补齐：run→project 归属校验
+    # （曾全模块仅登录鉴权——任何登录用户可固化任意项目 run 为配方）
+    require_project_access(db, run.project_id, current_user.id, "model.register")
     if run.status != "accepted":
         raise HTTPException(
             409, detail={"code": "AGENT_RUN_NOT_ACCEPTED", "status": run.status}
@@ -283,12 +287,22 @@ def recipe_rollback(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    from app.models.recipe import PipelineRecipe
     from app.services.agent.recipe import RecipeNotFound, RecipeVersionNotFound, rollback_recipe
 
     try:
         to_version = int((payload or {}).get("to_version"))
     except (TypeError, ValueError):
         raise HTTPException(422, detail={"code": "RECIPE_VERSION_INVALID"})
+    try:
+        recipe_uuid = uuid_module.UUID(str(recipe_id))
+    except (TypeError, ValueError):
+        raise HTTPException(422, detail={"code": "IDENTIFIER_INVALID"}) from None
+    recipe_row = db.get(PipelineRecipe, recipe_uuid)
+    if recipe_row is None:
+        raise HTTPException(404, detail={"code": "RECIPE_NOT_FOUND"})
+    # 〔Mimosa 深扫 2026-11-29 甄别〕模块级授权补齐：配方归属项目校验
+    require_project_access(db, recipe_row.project_id, current_user.id, "model.register")
     try:
         rolled = rollback_recipe(
             db,
@@ -359,6 +373,8 @@ def reuse_recipe(
     recipe = db.get(PipelineRecipe, recipe_uuid)
     if recipe is None:
         raise HTTPException(404, detail={"code": "RECIPE_NOT_FOUND"})
+    # 〔Mimosa 深扫 2026-11-29 甄别〕模块级授权补齐：配方归属项目校验
+    require_project_access(db, recipe.project_id, current_user.id, "model.register")
     from app.services.agent.recipe import get_current_version
 
     current = get_current_version(db, recipe.id)
@@ -527,6 +543,9 @@ def cast_deployment(
     recipe_row = db.get(PipelineRecipe, recipe_uuid)
     if recipe_row is None or str(recipe_row.project_id) != str(project_uuid):
         raise HTTPException(404, detail={"code": "RECIPE_NOT_FOUND"})
+    # 〔Mimosa 深扫 2026-11-29 甄别〕模块级授权补齐：目标项目成员资格校验
+    # （id 存在性匹配不等于授权——非成员知晓双 id 曾可直接铸造部署）
+    require_project_access(db, project_uuid, current_user.id, "deployment.create")
 
     # ---- s3 快路径：直接部署本次验收的冠军模型（无训练） ----
     if payload.mode == "s3":
@@ -1049,6 +1068,10 @@ def servitize(
     )
     if not project_id:
         raise HTTPException(422, detail={"code": "PROJECT_REQUIRED"})
+    # 〔Mimosa 深扫 2026-11-29 甄别〕模块级授权补齐：配方归属项目校验
+    # （三资产草稿创建是部署域管理动作）
+    require_project_access(db, uuid_module.UUID(str(project_id)),
+                           current_user.id, "deployment.create")
     try:
         draft = servitize_recipe(
             db,
@@ -1088,8 +1111,20 @@ def servitize_activate(
     current_user: User = Depends(get_current_user),
 ):
     """⑤ 人工批准：模型 API offline→published（唯一对外开关）。"""
+    from app.models.api_model import PlatformAPI
+    from app.models.demo_loop import DemoLoopConfig
     from app.services.agent.servitize import activate_servitize
 
+    api = db.get(PlatformAPI, _parse_uuid(payload.model_api_id))
+    if api is None:
+        raise HTTPException(404, detail={"code": "MODEL_API_NOT_FOUND"})
+    # 〔Mimosa 深扫 2026-11-29 甄别〕模块级授权补齐：PlatformAPI 无
+    # project_id 列，归属经 showcase_state.loop_config_id → 闭环任务解析；
+    # 链不可解析 fail-closed（视为不存在）。曾任何登录用户可激活任意 API。
+    loop = _servitize_loop_of(db, api)
+    if loop is None:
+        raise HTTPException(404, detail={"code": "MODEL_API_NOT_FOUND"})
+    require_project_access(db, loop.project_id, current_user.id, "deployment.create")
     try:
         api = activate_servitize(
             db, model_api_id=payload.model_api_id, actor_id=current_user.id
@@ -1100,6 +1135,24 @@ def servitize_activate(
         raise HTTPException(409, detail={"code": "SERVITIZE_STATE_INVALID",
                                          "message": str(error)})
     return {"model_api_id": str(api.id), "status": api.status}
+
+
+def _parse_uuid(value) -> uuid_module.UUID | None:
+    try:
+        return uuid_module.UUID(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _servitize_loop_of(db, api):
+    """PlatformAPI → 服务化草稿绑定的闭环任务（归属链唯一桥梁）。"""
+    from app.models.demo_loop import DemoLoopConfig
+
+    loop_id = (api.showcase_state or {}).get("loop_config_id") if api else None
+    if not loop_id:
+        return None
+    loop = db.get(DemoLoopConfig, _parse_uuid(loop_id))
+    return loop
 
 
 class PublishTargetsRequest(BaseModel):
@@ -1129,9 +1182,18 @@ def servitize_publish(
     )
     from app.services.agent.servitize import activate_servitize
 
-    api = db.get(PlatformAPI, uuid_module.UUID(payload.model_api_id))
+    api = db.get(PlatformAPI, _parse_uuid(payload.model_api_id))
     if api is None:
         raise HTTPException(404, detail={"code": "MODEL_API_NOT_FOUND"})
+    # 〔Mimosa 深扫 2026-11-29 甄别〕模块级授权补齐（真缺口）：API 归属经
+    # loop 链解析；目标 project_id 须与归属一致 + 目标项目成员资格。
+    # 曾任何登录用户可发布任意项目 API 并向任意 project_id 发布编排。
+    loop = _servitize_loop_of(db, api)
+    target_project = _parse_uuid(payload.project_id)
+    if loop is None or target_project is None \
+            or str(loop.project_id) != str(target_project):
+        raise HTTPException(404, detail={"code": "MODEL_API_NOT_FOUND"})
+    require_project_access(db, target_project, current_user.id, "deployment.create")
     result: dict = {"model_api_id": str(api.id)}
 
     if payload.publish_api:

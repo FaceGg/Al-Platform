@@ -2217,3 +2217,20 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 
 **全量 CI 六绿验证第四波（2026-11-28/29，run [46159998814](https://github.com/FaceGg/Al-Platform/actions/runs/46159998814) @ `be4f1906`，六 job 全 success）**：推送 `09e7a367..be4f1906`（62da062e 台账登记 + be4f1906 第四波，28 文件 +1934）后 dispatch mode=full（取代推送触发的轻量 run，并发组正常取代）——Production integration（PG 迁移往返 `_105`→`_118`）、Production experiment、Quality 两平台（含第四波四新面板与全部新用例）、Chromium acceptance、Security & release verification 全绿。**至此三批复审 P2 收口（前端三阶段 + traffic_mirror + 豁免端点文档化）全量验证闭环**；origin/main=be4f1906。Mimosa hook 提交/推送时仍 scanner_enobufs 兼容放行（不宣称项目安全）。
 
+**Mimosa 深度扫描补跑（2026-11-29，用户指令「跑」）+ 真缺口修复（agent_extras 模块级授权）**
+
+**扫描**：scan-2026-11-29T01-12-01.828Z-2d2a70fb8bc9（seal `sha256:32fbd19ad0a7…da3`，deep，attempt 1 一次完成，覆盖 4375 文件）。298 findings 甄别：**247 条副本噪音**（temp_test/ 历史副本与其 frontend-dist 构建产物 241 + competition/ 竞赛材料 6——压缩 bundle 的跨文件污点链/命令注入/xss 报点全为构建产物误报族）；真仓 backend 46 条 + packaging 3 条：
+- **反序列化族（约 30，中高）——误报**：`release_governance.py:227` 等装载点密封验签在位（`seal_is_valid` 先于 `joblib.load`，11-03 三防线 + S2b 影子打分「验签先于 joblib」专测背书）；
+- **python_script_runtime exec/路径穿越（5 HIGH）——S2 沙箱设计内**（历史已处置）；
+- **SQL 注入 3（database.py PRAGMA + KG 批插 2）——误报**（与 11-27 复核结论一致：常量 + ORM 参数绑定）；
+- **install-ubuntu.sh「硬编码凭据」3 HIGH——误报**：44-46 行是 `openssl rand -hex 32` 运行时生成（umask 077 落 .env 600），非字面量；
+- **随机数 LOW 2**——采样率决策非安全用途；**week11_performance SSRF 2**——本地压测工具；**operators/vector_store 路径穿越**——11-03 双防线在位。
+- 依赖摘要：463 包扫描完成，离线 advisory 匹配 1 条落在 temp_test 副本，真仓无命中（433 unknown 离线库未覆盖）。
+
+**真缺口（本轮修复）**：business 假设「`POST /agent/servitize/publish` 未观察到权限检查」（verdictEffect=none，报点在前端构建产物）顺藤核实**后端真实端点坐实**——`app/api/agent_extras.py` 全模块 **7 个写端点只有登录鉴权、无项目级授权**（fixate/rollback/reuse/cast-deployment/servitize/servitize/activate/servitize/publish）：任何登录用户可固化任意项目 run 为配方、铸造任意项目部署、激活/发布任意项目模型 API 并向任意 `payload.project_id` 发布编排（第三轮修的 S4 IDOR 同族，属横向合同外漏登记模块——S1 期 PWA 对账只登记了有 `PROJECT_WRITE_ACTIONS` 的模块）。**修复**：七端点统一补 `require_project_access`（fixate/rollback/reuse=run/配方归属项目 `model.register`；cast/servitize=目标项目 `deployment.create`；activate/publish=PlatformAPI 无 project_id 列、经 `showcase_state.loop_config_id → DemoLoopConfig.project_id` 归属链解析，链不可解析或目标 project 与归属不一致 fail-closed 404）。测试：`TestAgentExtrasAuthorization` 五用例（非成员 404/owner 正常/激活越权 404/发布越权 404/跨项目发布 404），agent_extras 全文件 **10 passed**；相邻回归 showcase/api_project_access 32 passed + 36 subtests、agent_center 家族 68 passed。
+
+**登记待办**：`app/api/agent_center.py` 同族（写端点同样仅登录鉴权，面更大）——本轮不动，待排期统一补授权并纳入 PWA 对账；agent_extras 七端点的 `PROJECT_WRITE_ACTIONS` 登记与 EXPECTED 同步亦随下批。
+
+**提交**：本地 `<sha>`（代码+测试+台账），推送待用户当轮同意。
+
+
