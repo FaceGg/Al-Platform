@@ -144,26 +144,94 @@ def build_report(
 
 
 def _collect_evidence(db: Session, *, project_id, template_key: str, params: dict) -> list[dict]:
-    """按模板聚合证据行（引用清单：表名+记录 id+摘要）。"""
+    """按模板聚合证据行（引用清单：表名+记录 id+摘要）。
+
+    〔第四波 2026-11-30 专属取数收口〕曾 4 组共用取数（quality/alerts/
+    disposition/root_cause 同用 alerts 全量；spc/drift/labeling/
+    process_window 同用 drift_reports）——复审口径「十类模板 4 种取数」：
+    五类模板证据与语义错位。现各模板专属：disposition=处置事件留痕、
+    root_cause=有结论预警、spc=SPC 判异预警、labeling=一致性轮、
+    process_window=参数超限预警（过程窗口判异语义）。"""
     from app.models.agent_audit import AgentActionAudit
     from app.models.approvals import ApprovalRequest
-    from app.models.quality_alerts import QualityAlert
+    from app.models.label_quality import ConsistencyRound
+    from app.models.quality_alerts import QualityAlert, QualityAlertEvent
     from app.models.release_governance import ReleaseCheck
 
     items: list[dict] = []
-    if template_key in {"quality", "alerts", "disposition", "root_cause"}:
-        alerts = (
+
+    def _alert_rows(query):
+        for alert in query:
+            items.append({
+                "table": "quality_alerts", "record_id": str(alert.id),
+                "summary": f"[{alert.severity}] {alert.title}（{alert.status}）",
+            })
+
+    if template_key in {"quality", "alerts"}:
+        _alert_rows(
             db.query(QualityAlert)
             .filter(QualityAlert.project_id == project_id)
             .order_by(QualityAlert.created_at.desc())
             .limit(10)
             .all()
         )
-        for alert in alerts:
+    elif template_key == "disposition":
+        # 处置动作留痕（事件表 action 语义化；曾与 quality 共用全量预警）
+        events = (
+            db.query(QualityAlertEvent)
+            .join(QualityAlert, QualityAlertEvent.alert_id == QualityAlert.id)
+            .filter(
+                QualityAlert.project_id == project_id,
+                QualityAlertEvent.action.in_(
+                    ("disposition_submitted", "status_changed", "assigned", "acknowledged"),
+                ),
+            )
+            .order_by(QualityAlertEvent.created_at.desc())
+            .limit(10)
+            .all()
+        )
+        for event in events:
             items.append({
-                "table": "quality_alerts", "record_id": str(alert.id),
-                "summary": f"[{alert.severity}] {alert.title}（{alert.status}）",
+                "table": "quality_alert_events", "record_id": str(event.id),
+                "summary": f"{event.action} → {event.to_status or '-'}"
+                           f"（{event.note or '无备注'}）",
             })
+    elif template_key == "root_cause":
+        # 有结论（已关闭带 resolution）的预警=根因已定的样本
+        _alert_rows(
+            db.query(QualityAlert)
+            .filter(
+                QualityAlert.project_id == project_id,
+                QualityAlert.resolution.isnot(None),
+            )
+            .order_by(QualityAlert.closed_at.desc())
+            .limit(10)
+            .all()
+        )
+    elif template_key == "spc":
+        # SPC 判异专属（曾与 quality 共用全量预警，语义错位）
+        _alert_rows(
+            db.query(QualityAlert)
+            .filter(
+                QualityAlert.project_id == project_id,
+                QualityAlert.source_type == "spc_violation",
+            )
+            .order_by(QualityAlert.created_at.desc())
+            .limit(10)
+            .all()
+        )
+    elif template_key == "process_window":
+        # 过程窗口判异=参数超限类（过程窗口无独立表，参数超限是其判定产物）
+        _alert_rows(
+            db.query(QualityAlert)
+            .filter(
+                QualityAlert.project_id == project_id,
+                QualityAlert.source_type == "param_exceed",
+            )
+            .order_by(QualityAlert.created_at.desc())
+            .limit(10)
+            .all()
+        )
     if template_key in {"agent_actions"}:
         # 按项目过滤（三批复审：曾全表查询把他项目动作写进本项目报告）
         rows = (
@@ -197,7 +265,7 @@ def _collect_evidence(db: Session, *, project_id, template_key: str, params: dic
                 "table": "release_checks", "record_id": str(check.id),
                 "summary": f"{check.check_key}={check.verdict}",
             })
-    if template_key in {"spc", "drift", "labeling", "process_window"}:
+    if template_key == "drift":
         from app.models.drift import DriftReport
 
         rows = (
@@ -211,6 +279,22 @@ def _collect_evidence(db: Session, *, project_id, template_key: str, params: dic
             items.append({
                 "table": "drift_reports", "record_id": str(row.id),
                 "summary": f"漂移 {row.level}（样本 {row.sample_count}）",
+            })
+    if template_key == "labeling":
+        # 标注质量专属（曾与 spc/drift 共用漂移数据，语义错位）
+        from app.models.label_quality import ConsistencyRound
+
+        rounds = (
+            db.query(ConsistencyRound)
+            .filter(ConsistencyRound.project_id == project_id)
+            .order_by(ConsistencyRound.created_at.desc())
+            .limit(10)
+            .all()
+        )
+        for row in rounds:
+            items.append({
+                "table": "consistency_rounds", "record_id": str(row.id),
+                "summary": f"一致性轮 {row.status}（κ={row.kappa_average}）",
             })
     if not items:
         items.append({

@@ -322,7 +322,7 @@ def cbpe_estimate_endpoint(
             raise HTTPException(404, {"code": "DEPLOYMENT_NOT_FOUND"})
     if deployment is None:
         raise HTTPException(404, {"code": "DEPLOYMENT_NOT_FOUND"})
-    return estimate_cbpe(db, deployment=deployment)
+    return estimate_cbpe(db, deployment=deployment, model_version_id=version_id)
 
 
 @router.post("/api/projects/{project_id}/model-versions/{version_id}/model-card/refresh")

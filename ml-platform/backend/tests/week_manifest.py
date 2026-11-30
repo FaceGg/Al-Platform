@@ -76,6 +76,8 @@ WEEK_TEST_MODULES: dict[int, list[str]] = {
         "test_label_quality_wave4",
         # S4 智能应用（B2-01/B2-04）：引用编号+问数注册表+七因子可信度+CBPE+模型卡指纹
         "test_audit_qa",
+        # 〔第四波 2026-11-30 S4 深水区〕七因子 6/7 项目内/CBPE 版本口径/explain 方向/模板专属取数
+        "test_model_trust_wave4",
         # M2 五段全链贯通演练：预警→处置→标注→重训→灰度发布→回执（独立验收项）
         "test_gap_m2_drill",
         # 第三批 QMS（B3-04/03/07/09/10 + B3-08/06/01/02/05）

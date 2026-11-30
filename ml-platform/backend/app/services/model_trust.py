@@ -97,17 +97,37 @@ def compute_trust_score(
     total += FACTOR_WEIGHTS["data_freshness"] * freshness_score
 
     # 6) 发布检查覆盖（release_checks 有记录 → 满分；无 → 40）
+    # 〔第四波 2026-11-30 因子 6/7 修复〕曾全局 limit(5) 查询——任何项目的
+    # 检查/台账都算数（跨项目串账，S4 IDOR 同族）。现按项目内发布检查
+    # （ReleaseCheck → 项目内审批单）计。
+    from app.models.approvals import ApprovalRequest
     from app.models.release_governance import ReleaseCheck
 
-    checks = db.query(ReleaseCheck).limit(5).all()
+    approval_id_list = [
+        row[0] for row in db.query(ApprovalRequest.id)
+        .filter(ApprovalRequest.project_id == project_id)
+        .all()
+    ]
+    checks = (
+        db.query(ReleaseCheck)
+        .filter(ReleaseCheck.approval_id.in_(approval_id_list))
+        .limit(20)
+        .all() if approval_id_list else []
+    )
     coverage_score = 100.0 if checks else 40.0
     factors["release_checks_coverage"] = {"records": len(checks), "score": coverage_score}
     total += FACTOR_WEIGHTS["release_checks_coverage"] * coverage_score
 
     # 7) 盲测覆盖（S2a 台账有使用 → 满分；无 → 40）
+    # 〔第四波 2026-11-30〕同上：按项目内台账计（曾全局查询）。
     from app.models.dataset_splitting import BlindTestUsage
 
-    blind_usages = db.query(BlindTestUsage).limit(5).all()
+    blind_usages = (
+        db.query(BlindTestUsage)
+        .filter(BlindTestUsage.project_id == project_id)
+        .limit(20)
+        .all()
+    )
     blind_score = 100.0 if blind_usages else 40.0
     factors["blind_coverage"] = {"usages": len(blind_usages), "score": blind_score}
     total += FACTOR_WEIGHTS["blind_coverage"] * blind_score
@@ -130,21 +150,25 @@ def compute_trust_score(
     return row
 
 
-def estimate_cbpe(db: Session, *, deployment) -> dict:
+def estimate_cbpe(db: Session, *, deployment, model_version_id=None) -> dict:
     """CBPE（置信度法性能估计）：近窗 online 推理明细的概率列估计 accuracy
-    与类平衡加权指标 + 正态近似置信区间。脚注强制（口径诚实）。"""
+    与类平衡加权指标 + 正态近似置信区间。脚注强制（口径诚实）。
+    〔第四波 2026-11-30 版本口径收口〕曾只按 deployment 过滤——部署下换版
+    后新旧版本明细混算（复审口径「CBPE 忽略部署版本口径」）。现显式传
+    model_version_id 时按版本过滤（端点已校验归属与一致）。"""
     from sqlalchemy import func, select
 
     from app.models.inference_result import InferenceResult
 
+    query = db.query(InferenceResult).filter(
+        InferenceResult.deployment_id == deployment.id,
+        InferenceResult.channel == "online",
+        InferenceResult.probability.isnot(None),
+    )
+    if model_version_id is not None:
+        query = query.filter(InferenceResult.model_version_id == model_version_id)
     rows = (
-        db.query(InferenceResult)
-        .filter(
-            InferenceResult.deployment_id == deployment.id,
-            InferenceResult.channel == "online",
-            InferenceResult.probability.isnot(None),
-        )
-        .order_by(InferenceResult.occurred_at.desc())
+        query.order_by(InferenceResult.occurred_at.desc())
         .limit(2000)
         .all()
     )
@@ -255,8 +279,12 @@ def explain_sample(db: Session, *, version, project_id=None, row: dict, feature_
 
     bundle = _load_candidate_bundle(db, version.id, project_id=project_id)
     importances = getattr(bundle, "feature_importances_", None)
+    signed = False
     if importances is None and hasattr(bundle, "coef_"):
-        importances = np.abs(np.array(bundle.coef_).ravel())
+        # 线性模型：coef_ 带符号——方向必须乘系数符号（曾取 abs 后按原始值
+        # 符号定方向，负系数特征方向恒错——复审口径「方向取原始值」）。
+        importances = np.array(bundle.coef_).ravel()
+        signed = True
     if importances is None:
         raise TrustError("EXPLAIN_NO_IMPORTANCE")
     importances = np.array(importances, dtype=float)
@@ -268,16 +296,20 @@ def explain_sample(db: Session, *, version, project_id=None, row: dict, feature_
         if raw_value is None:
             continue
         value = float(raw_value)
-        magnitude = float(importances[index]) * abs(value)
+        signed_contribution = float(importances[index]) * value
         contributions.append({
             "feature": column,
             "value": value,
-            "importance": round(float(importances[index]), 6),
-            "direction": "up" if value >= 0 else "down",
-            "magnitude": round(magnitude, 6),
+            "importance": round(abs(float(importances[index])), 6),
+            # 方向 = 带符号权重 × 特征值（树模型权重恒正退化为值符号）
+            "direction": "up" if signed_contribution >= 0 else "down",
+            "magnitude": round(abs(signed_contribution), 6),
         })
     contributions.sort(key=lambda item: -item["magnitude"])
     return {
         "contributions": contributions[:10],
-        "footnote": "解释口径：特征重要性 × 特征值绝对值（近似贡献方向与大小，非 SHAP）",
+        "footnote": (
+            "解释口径：带符号权重 × 特征值（线性模型系数带方向；树模型"
+            "feature_importances_ 恒正退化为值符号；近似非 SHAP）"
+        ),
     }

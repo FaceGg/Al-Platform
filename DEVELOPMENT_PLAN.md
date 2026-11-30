@@ -2275,3 +2275,14 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 
 **提交**：本地提交，推送待用户当轮同意。
 
+## 第七波：S4 深水区四项 + M1 合成数据演练口径（2026-11-30）
+
+用户指令「S4 深水区四项 + M1 先用合成数据演练，完成后推送等 CI 全绿」：
+
+- **七因子 6/7 项目内过滤**（model_trust.compute_trust_score）：曾全局 limit(5) 查询 ReleaseCheck/BlindTestUsage——任何项目的检查与台账都计入本版本评分（跨项目串账，S4 IDOR 同族）。修：因子 6 按项目内审批单关联 ReleaseCheck、因子 7 按 BlindTestUsage.project_id 过滤。
+- **CBPE 版本口径**：estimate_cbpe 增 model_version_id 过滤（曾只按 deployment——部署换版后新旧明细混算）；端点随路径 version_id 传入。测试：双版本各 35 行 → 指定版本 rows=35 且 accuracy≈0.9（混算则 ≈0.55）。
+- **explain_sample 方向**：线性模型 coef_ 曾取 abs 后按原始值符号定方向——负系数特征方向恒错。修：保留符号权重，方向=带符号权重×特征值，magnitude=|带符号贡献|，脚注如实标注树模型退化口径。测试：coef=-2×值3 → direction=down。
+- **十类模板专属取数**：曾 4 组共用（quality/alerts/disposition/root_cause 同全量预警；spc/drift/labeling/process_window 同漂移）。修：disposition=处置事件（quality_alert_events action 语义化）、root_cause=有结论预警（resolution 非空）、spc=SPC 判异、process_window=参数超限、labeling=一致性轮（不再混漂移）。测试五模板断言各自数据源。
+- **M1 合成数据演练（彩排，不折算达成）**：合成项目三来源（模型风险/参数超限/设备异常）各走通一条 ack（责任人防呆）→ disposition → closed 全链留痕 + sensor_anomaly 误报回流复核任务建成（review_task 73ca933c，D22）——REHEARSAL_PASSED。M1 文档新增 §5 彩排节（门项 1/2 environment-blocked 不变，真实数据到位后按同口径正式演练）。坑两笔：①预警 sample_key 必须在数据集 DatasetSample.sample_id 空间（回流样本定位按其匹配，VIN 不在 → 回流恒建不出——已 UPDATE 对齐）；②回桶 ng_confirmed=false 为设计内降级（桶按样本键定位未命中，真实数据演练复核）。
+- **回归**：S4 面 28 passed + 2 subtests、相邻 19 passed（含 audit_fixes）。
+- **提交**：本地提交，推送待用户当轮同意。
