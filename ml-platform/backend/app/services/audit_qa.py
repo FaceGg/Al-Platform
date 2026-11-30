@@ -286,6 +286,17 @@ def ask_metrics(db: Session, *, project_id, question: str, override_registry: di
     )
     candidates = [name for name in candidates if name in registry]
     if not candidates:
+        # 〔第四波 2026-11-30〕LLM 意图识别（S4 复审开放项收口）：别名表与
+        # 注册表键名直查都不中时，经网关让 LLM 从注册表清单里**选一个指标
+        # 名**（结构化契约；LLM 不生成 SQL——执行仍走注册表的 SQL 模板 +
+        # 命名绑定参数）。网关不可用/契约失败回退既有 denied（诚实降级，
+        # 不编造数值）。purpose=ask_metrics 自动入动作审计。
+        matched = _llm_metric_intent(db, project_id=project_id,
+                                     question=question_text,
+                                     registry=registry)
+        if matched:
+            candidates = [matched]
+    if not candidates:
         return {
             "status": "denied",
             "code": "METRIC_NOT_IN_REGISTRY",
@@ -312,6 +323,44 @@ def ask_metrics(db: Session, *, project_id, question: str, override_registry: di
         "value": value,
         "footnote": entry["footnote"],
     }
+
+
+def _llm_metric_intent(db: Session, *, project_id, question: str,
+                       registry: dict) -> str | None:
+    """LLM 意图识别：从注册表清单里选一个指标名（只选名，不生成 SQL）。
+
+    契约：LLM 必须原样返回清单中的某个指标名（trim 后完全相等才采纳）；
+    网关不可用/无配置/返回不在清单内 → None（回退 denied 诚实失败）。
+    脚注随指标带出，注册表口径不被 LLM 改写。"""
+    try:
+        from app.services.llm_gateway import chat_completion, resolve_profile
+
+        config = resolve_profile(db, purpose="ask_metrics")
+        metric_lines = "\n".join(
+            f"- {name}：{(registry[name] or {}).get('footnote', '')}"
+            for name in sorted(registry)
+            if isinstance(name, str) and name
+        )
+        prompt = (
+            "你是质量指标问答助手。只能从下面的指标清单里选择最匹配用户问题的"
+            "一个指标名，原样输出该指标名本身，不要输出其他任何文字，"
+            "不要生成 SQL；清单里没有能回答的指标时原样输出「UNKNOWN」。\n"
+            f"指标清单：\n{metric_lines}\n\n用户问题：{question}"
+        )
+        reply, _usage, _reasoning = chat_completion(
+            db, config=config,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.0, max_tokens=60, purpose="ask_metrics",
+            actor=None,
+        )
+        if not reply:
+            return None
+        candidate = reply.strip().strip("`\"'。 ")
+        if candidate in registry:
+            return candidate
+        return None
+    except Exception:  # noqa: BLE001 - 网关不可用回退 denied（不阻塞问数）
+        return None
 
 
 def registry_metrics(override_registry: dict | None = None) -> list[dict]:

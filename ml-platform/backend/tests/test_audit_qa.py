@@ -97,6 +97,53 @@ class TestAskMetrics(S4Case):
         self.assertEqual(result["status"], "denied")
         self.assertEqual(result["code"], "METRIC_NOT_IN_REGISTRY")
 
+    def _patch_gateway(self, reply=None, raises=None):
+        """〔第四波 2026-11-30〕LLM 意图识别三态 mock：patch 网关源模块
+        （ask_metrics 为函数内 import，patch 目标是 llm_gateway 自身）。"""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        config = SimpleNamespace()
+        patcher_resolve = patch(
+            "app.services.llm_gateway.resolve_profile",
+            return_value=config,
+        )
+        patcher_chat = patch(
+            "app.services.llm_gateway.chat_completion",
+            side_effect=raises,
+            return_value=(reply, {}, None) if raises is None else None,
+        )
+        patcher_resolve.start()
+        patcher_chat.start()
+        self.addCleanup(patcher_resolve.stop)
+        self.addCleanup(patcher_chat.stop)
+
+    def test_llm_intent_selects_registry_metric(self):
+        """别名表/键名直查不中的问题 → LLM 从清单选名 → answered（只选名，
+        SQL 仍走注册表模板）。"""
+        self._patch_gateway(reply="未处理预警数")
+        result = ask_metrics(self.db, project_id=self.project.id,
+                             question="现在积压的质量问题还有多少")
+        self.assertEqual(result["status"], "answered", result)
+        self.assertEqual(result["metric"], "未处理预警数")
+        self.assertEqual(result["value"], 0)
+
+    def test_llm_intent_off_list_answer_is_denied(self):
+        """LLM 返回清单外内容 → 不采纳 → denied（诚实失败，不编造）。"""
+        self._patch_gateway(reply="今天天气晴朗")
+        result = ask_metrics(self.db, project_id=self.project.id,
+                             question="今天天气怎么样")
+        self.assertEqual(result["status"], "denied")
+        self.assertEqual(result["code"], "METRIC_NOT_IN_REGISTRY")
+
+    def test_llm_intent_gateway_failure_falls_back_to_denied(self):
+        """网关不可用（无配置/外呼失败）→ 回退既有 denied，不阻塞问数。"""
+        self._patch_gateway(raises=RuntimeError("gateway down"))
+        result = ask_metrics(self.db, project_id=self.project.id,
+                             question="现在积压的质量问题还有多少")
+        self.assertEqual(result["status"], "denied")
+        self.assertEqual(result["code"], "METRIC_NOT_IN_REGISTRY")
+
     def test_ambiguous_question_enters_clarify(self):
         result = ask_metrics(self.db, project_id=self.project.id,
                              question="预警总量和未处理的都告诉我")

@@ -2,6 +2,7 @@
 
 import csv
 import io
+import uuid
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -54,6 +55,11 @@ class SelectionRequest(BaseModel):
     frame_rows: list[dict] = Field(default_factory=list)
     feature_columns: list[str] = Field(default_factory=list)
     bundle_payload: dict | None = None
+    # 〔第四波 2026-11-30 修复〕真模型选样：传 model_version_id 时经密封
+    # 验签装载真实模型包对 frame 打概率（替代曾恒用的假 bundle 客户端
+    # probability——审核口径「选样无真 bundle」就此收口）；缺省时回落
+    # probability 列假 bundle（无模型依赖的选样仍可用，诚实降级）。
+    model_version_id: UUID | None = None
 
 
 class RoundRequest(BaseModel):
@@ -123,6 +129,7 @@ def create_selection(
         raise HTTPException(400, {"code": "SELECTION_FRAME_REQUIRED"})
     frame = pd.DataFrame(payload_in.frame_rows)
     feature_columns = list(payload_in.feature_columns or [])
+
     class _StubBundle:
         classes_ = None
 
@@ -135,9 +142,27 @@ def create_selection(
                 weights.append([1 - prob, prob] if prob is not None else [0.5, 0.5])
             return np.array(weights)
 
+    bundle = None
+    if payload_in.model_version_id is not None:
+        # 真模型路径：密封验签装载（复用发布治理装载器；装载失败 409
+        # 诚实失败，不静默回落假 bundle——假 bundle 会选出「看起来随机
+        # 实则按客户端概率」的样本且无凭据可查）。
+        from app.models.model_registry import ModelVersion
+        from app.services.release_governance import GovernanceError, _load_candidate_bundle
+
+        version = db.get(ModelVersion, payload_in.model_version_id)
+        if version is None:
+            raise HTTPException(404, {"code": "MODEL_VERSION_NOT_FOUND"})
+        try:
+            bundle = _load_candidate_bundle(db, version.id, project_id=project_id)
+        except GovernanceError as error:
+            raise HTTPException(409, {"code": error.code, "message": error.message}) from None
+        if not feature_columns:
+            feature_columns = [str(c) for c in (version.feature_schema or [])]
+
     try:
         selected, stats = select_samples(
-            bundle=_StubBundle(), frame=frame,
+            bundle=bundle if bundle is not None else _StubBundle(), frame=frame,
             feature_columns=feature_columns,
             strategy=payload_in.strategy,
             budget_initial=payload_in.budget_initial,
@@ -160,7 +185,12 @@ def create_selection(
         allowed_changes={"strategy"},
     ):
         row = record_selection(
-            db, project_id=project_id, model_version_id=None,
+            db, project_id=project_id,
+            # payload 是 str：sa.Uuid 列在 SQLite 绑定 str 崩 .hex（历史坑）
+            model_version_id=(
+                uuid.UUID(str(payload_in.model_version_id))
+                if payload_in.model_version_id is not None else None
+            ),
             strategy=payload_in.strategy,
             budget_initial=payload_in.budget_initial,
             budget_per_round=payload_in.budget_per_round,

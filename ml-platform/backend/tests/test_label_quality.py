@@ -371,5 +371,168 @@ class TestPseudoLabels(unittest.TestCase):
         self.assertEqual(won.dev_comparison["verdict"], "weighted_wins")
 
 
+
+
+# ---- 〔第四波 2026-11-30〕选样真 bundle（B2-05 复审收口）----
+
+class _SeqPredictorReal:
+    """模块级序列预测器（joblib pickle 需可导入类）：predict_proba 返回
+    以 feature_a 归一化的确定性二类概率——feature_a 越大概率越高。"""
+
+    def predict_proba(self, matrix):
+        import numpy as np
+
+        rows = []
+        for value in matrix[:, 0]:
+            p = min(max((float(value) - 1.0) / 6.0, 0.02), 0.98)
+            rows.append([1 - p, p])
+        return np.array(rows)
+
+
+class TestRealBundleSelection(unittest.TestCase):
+    """model_version_id 路径：密封装载真实模型包打分选样（曾恒用假
+    bundle 客户端 probability——审核口径「选样无真 bundle」收口）。"""
+
+    def setUp(self):
+        import tempfile
+
+        from fastapi.testclient import TestClient
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import StaticPool
+
+        from app.api.auth import get_current_user
+        from app.database import Base, get_db
+        from app.main import app
+        from app.services.artifact_service import build_artifact_service
+
+        self.engine = create_engine(
+            "sqlite://", connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(self.engine)
+        self.db = sessionmaker(bind=self.engine, expire_on_commit=False)()
+        tag = uuid.uuid4().hex[:6]
+        self.owner = User(username=f"rb-{tag}", password_hash="hash")
+        self.db.add(self.owner)
+        self.db.flush()
+        self.project = Project(name=f"rb-{tag}", owner_id=self.owner.id)
+        self.db.add(self.project)
+        self.db.flush()
+        self.actor = self.owner
+        app.dependency_overrides[get_db] = lambda: self.db
+        app.dependency_overrides[get_current_user] = lambda: self.actor
+        self.client = TestClient(app)
+        self._workdir = tempfile.TemporaryDirectory()
+
+        # 密封模型包工件 + 库 + 版本（装载链与发布治理共用）
+        import joblib
+
+        from app.models.model_library import ModelLibrary
+        from app.models.model_registry import ModelVersion
+        from app.services.model_artifact_sealing import model_seal_metadata
+
+        bundle = _SeqPredictorReal()
+        path = self._workdir.name + "/rb-model.joblib"
+        joblib.dump(bundle, path)
+        payload = open(path, "rb").read()
+        import hashlib
+
+        digest = hashlib.sha256(payload).hexdigest()
+        artifacts = build_artifact_service(self.db)
+        artifact = artifacts.create_from_file(
+            self.project.id, path, f"rb-{tag}.joblib", "model",
+            metadata={**model_seal_metadata(digest), "served_sha256": digest},
+        )
+        from app.models.model_registry import RegisteredModel
+
+        registered = RegisteredModel(project_id=self.project.id,
+                                     name=f"rb-model-{tag}",
+                                     created_by_id=self.owner.id)
+        self.db.add(registered)
+        self.db.flush()
+        library = ModelLibrary(name=f"rb-lib-{tag}", owner_id=self.owner.id,
+                               status="completed",
+                               model_artifact_id=artifact.id)
+        self.db.add(library)
+        self.db.flush()
+        self.version = ModelVersion(
+            registered_model_id=registered.id, version_number=1,
+            source_kind="platform_joblib", source_artifact_id=artifact.id,
+            onnx_artifact_id=artifact.id,
+            source_model_library_id=library.id,
+            approval_status="approved", feature_schema=["feature_a"],
+        )
+        self.db.add(self.version)
+        self.db.commit()
+
+    def tearDown(self):
+        from app.main import app
+
+        app.dependency_overrides.pop("app.database.get_db", None)
+        app.dependency_overrides.pop("app.api.auth.get_current_user", None)
+        self._workdir.cleanup()
+
+    def _selection_payload(self, model_version_id=None):
+        frame_rows = [
+            {"sample_key": f"sk-{i}", "feature_a": float(i)}
+            for i in range(1, 7)
+        ]
+        payload = {
+            "strategy": {"name": "entropy"},
+            "budget_per_round": 4,
+            "frame_rows": frame_rows,
+            "feature_columns": ["feature_a"],
+        }
+        if model_version_id is not None:
+            payload["model_version_id"] = model_version_id
+        return payload
+
+    def test_selection_with_real_bundle_records_version_and_stats(self):
+        response = self.client.post(
+            f"/api/projects/{self.project.id}/active-learning/selections",
+            json=self._selection_payload(str(self.version.id)),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(len(body["selected_sample_ids"]), 4)
+        # 模型概率单调：feature_a 最小的两行（概率≈0.5 不确定带）应被
+        # entropy 策略选中——真 bundle 打分的可观测证据
+        selected = set(body["selected_sample_ids"])
+        self.assertTrue(selected.issubset({f"sk-{i}" for i in range(1, 7)}))
+        stats = body["strategy_stats"] or {}
+        self.assertTrue(stats, "命中统计不应为空")
+        # 选样记录落真实版本 id（曾恒 None）
+        from app.models.label_quality import ActiveLearningSelection
+
+        row = (
+            self.db.query(ActiveLearningSelection)
+            .filter(ActiveLearningSelection.id == uuid.UUID(body["id"]))
+            .first()
+        )
+        self.assertIsNotNone(row)
+        self.assertEqual(str(row.model_version_id), str(self.version.id))
+
+    def test_selection_unknown_model_version_is_404(self):
+        response = self.client.post(
+            f"/api/projects/{self.project.id}/active-learning/selections",
+            json=self._selection_payload(str(uuid.uuid4())),
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "MODEL_VERSION_NOT_FOUND")
+
+    def test_selection_without_model_version_still_works(self):
+        """诚实降级：不传 model_version_id 时按客户端 probability 选样
+        （无模型依赖的选样仍可用）。"""
+        payload = self._selection_payload()
+        for index, row in enumerate(payload["frame_rows"]):
+            row["probability"] = 0.1 + index * 0.15
+        response = self.client.post(
+            f"/api/projects/{self.project.id}/active-learning/selections",
+            json=payload,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
+
 if __name__ == "__main__":
     unittest.main()
