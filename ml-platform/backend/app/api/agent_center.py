@@ -273,6 +273,16 @@ def create_agent_run(
     db.add(run)
     db.commit()
     db.refresh(run)
+    # 审计在 launch 之前落（动作=run 行已落库；launch 是 fire-and-forget
+    # 异步副作用——〔2026-11-30 CI windows 实证〕审计若在 launch 之后，
+    # append_chain+commit 拉大 return 前窗口，后台线程崩溃改行会赢得与
+    # 调用方「pending」断言的竞态）。判定只读 launch，无「先改后抛」。
+    _audit_agent_action(
+        db, request, current_user, run.project_id, "agent_run.create",
+        str(run.id), {"target_column": run.target_column,
+                      "project_id": str(run.project_id) if run.project_id else None},
+    )
+    db.commit()
     # 执行链接线（P0）：提交即启动后台执行；状态全程落 run 行，前端轮询可见。
     from app.services.agent.executor import AgentRunNotExecutable, launch_agent_run
 
@@ -284,12 +294,6 @@ def create_agent_run(
         run.result_json = {"executor_error": str(error)}
         db.commit()
         db.refresh(run)
-    _audit_agent_action(
-        db, request, current_user, run.project_id, "agent_run.create",
-        str(run.id), {"target_column": run.target_column,
-                      "project_id": str(run.project_id) if run.project_id else None},
-    )
-    db.commit()
     return get_agent_run(run.id, db=db, current_user=current_user)
 
 
@@ -332,6 +336,13 @@ def resume_agent_run(
         )
     from app.services.agent.executor import AgentRunNotExecutable, launch_agent_run
 
+    # 审计在 launch 之前落（同 create：异步线程与调用方存在状态竞态，
+    # launch 是 return 前最后一步；CAS 抢占已 commit，动作已成立）。
+    _audit_agent_action(
+        db, request, current_user, run.project_id, "agent_run.resume",
+        str(run.id), {},
+    )
+    db.commit()
     try:
         launch_agent_run(run.id, actor_id=current_user.id)
     except AgentRunNotExecutable as error:
@@ -339,11 +350,6 @@ def resume_agent_run(
             422, detail={"code": "AGENT_RUN_NOT_EXECUTABLE", "message": str(error)}
         ) from error
     db.refresh(run)
-    _audit_agent_action(
-        db, request, current_user, run.project_id, "agent_run.resume",
-        str(run.id), {},
-    )
-    db.commit()
     return get_agent_run(run.id, db=db, current_user=current_user)
 
 
