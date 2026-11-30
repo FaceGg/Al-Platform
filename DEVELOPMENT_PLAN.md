@@ -2243,7 +2243,9 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - **PWA 对账合同补登记**：`agent_center`（6 动作）+ `agent_extras`（7 动作）进 `PROJECT_WRITE_ACTIONS` 与合同测试 EXPECTED——13 动作字面量均 ≥2 次命中，对账合同 16 passed + 38 subtests 全绿。
 - **测试**：`TestAgentCenterAuthorization` 三用例（resume 非成员 403/创建者放行 200/422、create 跨项目 404——坑：ensure_admin 建的是平台管理员会被旁路放行，越权用例必须造普通角色用户）；test_agent_cast_engine_reachable 的 cast 直调用例迁移 HTTP 级（服务层直调假绿教训；副作用=app.main 导入须留在模块顶，create_all 依赖模型注册）。回归：agent 家族 9 模块 **108 passed + 38 subtests** + servitize/审计/经验/门禁 5 模块 **72 passed** 全绿。
 - **范围说明**：agent_extras 七端点昨轮已修 require_project_access（793b0595），本轮只补审计与登记；decision/cancel/delete 既有「创建者或 admin」语义保持不变，仅补审计。
-- **提交**：本地提交，推送待用户当轮同意。（已推 `1b194a09`）（已推 `d7941207`；manifest 登记 `6d105c1d` 随后）
+- **提交**：本地提交，推送待用户当轮同意。（已推 `1b194a09`）（已推 `d7941207`；manifest 登记 `6d105c1d` 随后）（已推 `df568ae9`，M1 文档随批）
+
+**全量 CI 六绿验证第七波（2026-11-30，run [46389775085](https://github.com/FaceGg/Al-Platform/actions/runs/46389775085) @ `df568ae9`，六 job 全 success 一次通过）**：S4 深水区四项（七因子 6/7 项目内过滤/CBPE 版本口径/explain 带符号方向/十类模板专属取数）+ M1 合成数据演练彩排全量验证闭环——Production integration（PG 迁移往返）/Production experiment/Quality 两平台/Chromium/Security 全绿。origin/main=`df568ae9`。**运维注记**：代理 7897 进程挂死（schannel 握手连败 12 次）——GitHub 改直连（实测 200/0.7s），gh/git 均直连完成本轮推送与 CI 查询。
 
 **全量 CI 六绿验证第六波（2026-11-30，run [46366661015](https://github.com/FaceGg/Al-Platform/actions/runs/46366661015) → [46371015353](https://github.com/FaceGg/Al-Platform/actions/runs/46371015353) @ `6d105c1d`，终态六 job 全 success）**：首跑 `d7941207` Quality (ubuntu) 败于 `test_suite_manifest` 守门——wave4 两个新测试模块（test_release_governance_wave4/test_label_quality_wave4）漏登记 week_manifest（本地单文件跑不触发守门，全量 run_suite 精准拦下；同 2026-11-27 教训第二次实证）。补登记 `6d105c1d` 推送后重跑六绿一次通过：Production integration（PG 迁移往返）/Production experiment/Quality 两平台（含七项深水区修复与全部新用例）/Chromium/Security 全绿。**S2b 四项 + S3 三项深水区收口全量验证闭环**；origin/main=6d105c1d。
 
