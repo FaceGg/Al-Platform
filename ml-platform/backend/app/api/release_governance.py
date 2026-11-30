@@ -23,6 +23,7 @@ from app.services.release_governance import (
     GovernanceError,
     build_shadow_report,
     evaluate_release_gates,
+    gates_fingerprint_for,
     grant_preauthorization,
     record_rollout_receipt,
     register_challenger,
@@ -70,7 +71,10 @@ class PreauthRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     deployment_id: UUID | None = None
-    acceptance_gates_fingerprint: str = Field(min_length=8, max_length=64)
+    # 〔第四波 2026-11-30〕指纹推导收口：缺省由服务端推导（曾要求调用方
+    # 手抄——用户无从得知，预授权真实链路不可用）；显式传入仍尊重（跨环境
+    # 授权场景）。
+    acceptance_gates_fingerprint: str | None = Field(default=None, min_length=8, max_length=64)
     expires_at: str
     max_releases: int = Field(default=1, ge=1, le=100)
     note: str | None = Field(default=None, max_length=256)
@@ -95,6 +99,11 @@ class ReleaseRequestBody(BaseModel):
     preauthorization_id: UUID | None = None
     strategy: str = "canary"
     force_shadow_gate: bool = False
+    # 〔第四波 2026-11-30〕预授权指纹与影子窗人工接管（深水区收口）：
+    # 指纹缺省由服务端推导（gates_fingerprint_for，两端一致）；override
+    # 影子窗需 quality.manage 权限（端点既有 access 挡）+ 批准四眼 + 审计。
+    acceptance_gates_fingerprint: str | None = Field(default=None, min_length=8, max_length=64)
+    override_shadow_gate: bool = False
 
 
 def _governance_error(error: GovernanceError, status: int = 409) -> None:
@@ -360,6 +369,19 @@ def grant_preauthorization_endpoint(
         expires_at = datetime.fromisoformat(payload_in.expires_at)
     except ValueError:
         raise HTTPException(400, {"code": "PREAUTH_EXPIRES_INVALID"}) from None
+    deployment = (
+        _get_deployment(db, project_id, payload_in.deployment_id)
+        if payload_in.deployment_id else None
+    )
+    if payload_in.acceptance_gates_fingerprint:
+        gates_fingerprint = payload_in.acceptance_gates_fingerprint
+    elif deployment is not None:
+        # 〔第四波 2026-11-30〕指纹推导收口（与 release-request 使用端同一
+        # 函数，两端一致才可能命中 PREAUTH_GATES_CHANGED 校验）
+        gates_fingerprint = gates_fingerprint_for(db, deployment)
+    else:
+        raise HTTPException(400, {"code": "PREAUTH_DEPLOYMENT_REQUIRED",
+                                  "message": "未传指纹时必须指定 deployment_id 以推导门禁指纹"})
     with audit_service(db).project_action(
         db, request=request, actor=current_user, access=access,
         permission="approval.approve",
@@ -372,7 +394,7 @@ def grant_preauthorization_endpoint(
         auth = grant_preauthorization(
             db, project_id=project_id,
             deployment_id=payload_in.deployment_id,
-            gates_fingerprint=payload_in.acceptance_gates_fingerprint,
+            gates_fingerprint=gates_fingerprint,
             expires_at=expires_at,
             max_releases=payload_in.max_releases,
             granted_by_id=current_user.id,
@@ -467,6 +489,14 @@ def create_release_request(
             ),
             "strategy": payload_in.strategy,
             "force_shadow_gate": payload_in.force_shadow_gate,
+            "override_shadow_gate": payload_in.override_shadow_gate,
+            # 〔第四波 2026-11-30〕指纹推导：payload 未带时服务端推导（与
+            # grant 端点同一函数）——曾 release_payload 从不携带指纹，预授权
+            # 使用校验恒 PREAUTH_GATES_CHANGED，免审路径名存实亡。
+            "acceptance_gates_fingerprint": (
+                payload_in.acceptance_gates_fingerprint
+                or gates_fingerprint_for(db, deployment)
+            ),
         }
         try:
             approval = create_approval(

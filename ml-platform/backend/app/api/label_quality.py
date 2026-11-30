@@ -30,6 +30,7 @@ from app.services.consistency import (
     label_quality_gate,
     open_round,
     submit_blind_label,
+    validate_cluster_submission,
 )
 
 router = APIRouter(tags=["label-quality"])
@@ -95,6 +96,9 @@ class PseudoBatchRequest(BaseModel):
     model_version_id: UUID | None = None
     threshold: float = Field(default=0.9, ge=0.5, le=1.0)
     quota_multiplier: float = Field(default=1.0, ge=0.1, le=10.0)
+    # 〔第四波 2026-11-30 配额收口〕每类已标注计数（配额=计数×乘数）。曾
+    # 端点硬编码 labeled_counts={} → 每类配额退化恒 1（复审口径）。
+    labeled_counts: dict[str, int] | None = None
     candidates: list[dict] = Field(
         description="已由调用方（模型打分服务）产出的候选行：sample_key/label/confidence"
     )
@@ -470,7 +474,7 @@ def create_pseudo_batch(
                 candidates=payload_in.candidates,
                 threshold=payload_in.threshold,
                 quota_multiplier=payload_in.quota_multiplier,
-                labeled_counts={},
+                labeled_counts=payload_in.labeled_counts,
                 created_by_id=current_user.id,
             )
         except PseudoLabelError as error:
@@ -507,3 +511,70 @@ def export_pseudo_credential(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": "attachment; filename=pseudo-label-credential.csv"},
     )
+
+class ClusterSubmissionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    strategy_artifact_id: UUID
+    cluster_id: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/api/projects/{project_id}/cluster-submission-check")
+def cluster_submission_check(
+    project_id: UUID,
+    payload_in: ClusterSubmissionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """整簇提交纯度门（B2-06 复审收口：曾只有服务层门禁无任何调用方
+    ——CLUSTER_PURITY_BELOW_GATE 名存实亡）。纯度 <0.8 或规模 <10 → 409。
+    提交方在流转前调用；门禁通过返回簇统计随单留档。"""
+    require_project_access(db, project_id, current_user.id, "quality.label")
+    try:
+        stats = validate_cluster_submission(
+            db,
+            # payload str 转 UUID（sa.Uuid 列 SQLite 绑 str 崩 .hex，历史坑）
+            strategy_artifact_id=uuid.UUID(str(payload_in.strategy_artifact_id)),
+            cluster_id=payload_in.cluster_id,
+        )
+    except ConsistencyError as error:
+        _consistency_error(error, {"CLUSTER_PURITY_BELOW_GATE": 409})
+    return stats
+
+
+class PseudoCompareRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    baseline_metrics: dict = Field(min_length=1)
+    weighted_metrics: dict = Field(min_length=1)
+
+
+@router.post("/api/projects/{project_id}/pseudo-labels/batches/{batch_id}/compare")
+def compare_pseudo_batch(
+    project_id: UUID,
+    batch_id: UUID,
+    payload_in: PseudoCompareRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """开发验证比较（B2-G4 复审收口：服务层实现无 API 入口，winner 恒 0）。
+    加权臂 vs 不加权臂（f1 主指标）；未胜出 → winner=0 不选用。"""
+    from app.services.pseudo_labels import PseudoLabelError, compare_on_dev_validation
+
+    require_project_access(db, project_id, current_user.id, "quality.manage")
+    batch = db.get(PseudoLabelBatch, batch_id)
+    if batch is None or str(batch.project_id) != str(project_id):
+        raise HTTPException(404, {"code": "PSEUDO_BATCH_NOT_FOUND"})
+    try:
+        row = compare_on_dev_validation(
+            db, batch_id=batch_id,
+            baseline_metrics=payload_in.baseline_metrics,
+            weighted_metrics=payload_in.weighted_metrics,
+        )
+    except PseudoLabelError as error:
+        raise HTTPException(400, {"code": error.code, "message": error.message}) from None
+    db.commit()
+    return {
+        "id": str(row.id), "winner": row.winner,
+        "dev_comparison": row.dev_comparison,
+    }

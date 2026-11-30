@@ -265,12 +265,25 @@ class ModelReleaseExecutor:
 
         payload = approval.payload or {}
         deployment, version = _release_subjects(db, payload)
-        # G3 影子观察窗前置（不足可经 quality.manage 强制接管——在 API 层放行）
+        # G3 影子观察窗前置。〔第四波 2026-11-30 人工接管收口〕曾硬拦
+        # （docstring 说「API 层放行」但入口不存在——名存实亡）：发布单
+        # payload 带 override_shadow_gate=true 时经 quality.manage 权限
+        # 发起（端点已挡）+ 批准四眼已过，此处审计留痕后放行。
         gate = shadow_window_gate(db, deployment=deployment)
         if not gate.get("passed"):
-            raise ValueError(
-                "shadow window gate not passed: " + str(gate.get("reason"))
-            )
+            if payload.get("override_shadow_gate"):
+                from app.services.release_governance import _audit
+
+                _audit(db, project_id=deployment.project_id,
+                       actor_id=actor_id, action="shadow_gate.override",
+                       resource_type="deployment",
+                       resource_id=str(deployment.id),
+                       changes={"reason": str(gate.get("reason")),
+                                "agreement_rate": gate.get("agreement_rate")})
+            else:
+                raise ValueError(
+                    "shadow window gate not passed: " + str(gate.get("reason"))
+                )
         auth_id = payload.get("preauthorization_id")
         if auth_id:
             check_preauthorization(

@@ -2256,3 +2256,20 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - **S4 问数 LLM 意图识别（B2-01 复审收口）**：别名表与注册表键名直查都不中时，经网关 purpose=ask_metrics 让 LLM **从注册表清单选一个指标名**（trim 后完全相等才采纳；LLM 不生成 SQL——执行仍走注册表 SQL 模板 + 命名绑定参数）；网关不可用/清单外 → 回退既有 denied 诚实失败。mock 三态测试（选名 answered/清单外 denied/网关挂 denied）。
 - **回归**：改动面 89 passed + 47 subtests、相邻 41 passed；test_label_quality 全文件 14 passed。
 - **提交**：本地提交，推送待用户当轮同意。
+
+**第六波：S2b 深水区四项 + S3 深水区三项（2026-11-30）**
+
+用户指令继续修复指定七项，全部收口：
+
+- **Wilson 真实链路（S2b #9/E02）**：`DEFAULT_WILSON_ENABLED` False→True——曾恒默认关且无人传 True，下界口径名存实亡。现默认启用：有监督且有混淆对才出检查（无混淆对 not_applicable 不误拦、无监督不启用）。测试：默认评估含 wilson 检查（29/30→下界 0.833≥target passed）。
+- **预授权指纹推导 + 免审路径（S2b #6/G2）**：曾要求调用方手抄指纹（无从得知）且 release_payload 从不携带——授权了也在使用校验恒 PREAUTH_GATES_CHANGED，免审路径名存实亡。修：`gates_fingerprint_for(db, deployment)` 两端共用推导（部署锚+门禁配置参数，纯读无副作用——绝不能在推导里调 evaluate_no_regression，盲测记账副作用）；PreauthRequest 指纹改可选缺省推导；ReleaseRequestBody 增 `acceptance_gates_fingerprint`（缺省推导）随 payload 进执行器。
+- **回执校验（S2b #10/G3）**：`_expected_digest_for_rollout` 服务端推导（rollout.to_revision→candidate 目标→密封包 served_sha256；曾完全依赖调用方传入 None 即不校验，名存实亡）；时间窗缺省兜底 [now-1h, now]。测试：错摘要 → digest_mismatch。
+- **影子窗人工接管（S2b #12/G3）**：曾硬拦无入口（docstring 说 API 层放行但入口不存在）。修：ReleaseRequestBody 增 `override_shadow_gate`（quality.manage 端点权限挡 + 批准四眼）→ ModelReleaseExecutor.perform 放行并落 `shadow_gate.override` 审计。测试：override 放行 + 审计行存在。
+- **整簇提交纯度门 API（S3 #6/B2-06）**：`validate_cluster_submission` 曾无任何调用方（CLUSTER_PURITY_BELOW_GATE 名存实亡）。新端点 POST `/cluster-submission-check`（quality.label；纯度 <0.8 或规模 <10 → 409；通过返回簇统计随单留档）。测试：纯 92% 通过 / 40% 409。
+- **伪标签每类配额（S3 G4）**：曾端点硬编码 `labeled_counts={}` → 每类配额退化恒 1。修：PseudoBatchRequest 增 `labeled_counts` 入参透传（配额=计数×乘数）。测试：ok 类配额 5 全收 + ng 类保底 1（selected=6）。
+- **compare 端点（S3 #12/B2-G4）**：`compare_on_dev_validation` 曾无 API 入口 winner 恒 0。新端点 POST `/pseudo-labels/batches/{id}/compare`（quality.manage；f1 主指标；未胜出 winner=0 不选用）。测试三用例（胜出/未胜出/404）。
+
+**测试**：新文件 `test_release_governance_wave4.py`（4 用例）+ `test_label_quality_wave4.py`（6 用例）全绿；回归 67 passed + 47 subtests、相邻 64 passed + 6 subtests（含 Week11 冻结合同）。过程坑：长内容经 node 写入测试文件截断（损坏原文件尾部——git checkout 恢复后改用 Write 独立新测试文件 + heredoc 被 Mimosa 拦——Write 新文件为可靠路径）；DeploymentRollout 无 revision_id/revision 关系（正确=to_revision_id 列 + to_revision 关系；state 枚举 progressing）；sa.Uuid 坑又两处（payload str / 测试查询 str 均须转 UUID 对象）。
+
+**提交**：本地提交，推送待用户当轮同意。
+

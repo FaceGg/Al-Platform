@@ -35,8 +35,10 @@ from app.models.release_governance import (
 # 发布门禁默认阈值（B2-03；可按场景/预授权验收标准加严）
 DEFAULT_F1_FLOOR = 0.5
 DEFAULT_BLIND_SAMPLE_FLOOR = 200
-# Wilson 下界开关与容差（E02/E01）
-DEFAULT_WILSON_ENABLED = False
+# Wilson 下界开关与容差（E02/E01）〔第四波 2026-11-30 真实链路收口〕：曾恒
+# 默认关（没人传 wilson_enabled=True）——E02 下界口径名存实亡。现默认启用
+# （有监督且有混淆对才检查；无混淆对 → not_applicable 不误拦，无监督不启用）。
+DEFAULT_WILSON_ENABLED = True
 DEFAULT_NO_REGRESSION_TOLERANCE = 0.0
 # 影子样本来源（B2-02/E14）：第二批复审新发现——该常量自 40351d9f 起被引用但
 # 从未定义（run_shadow_batch 首次调用必 NameError，影子运行端点从未可用；
@@ -577,7 +579,10 @@ def evaluate_release_gates(
     ), no_regression)
 
     # 6) Wilson 下界（E02，可配开关；比例型指标，无监督不启用）
-    if options.get("wilson_enabled") and not is_anomaly:
+    wilson_enabled = options.get("wilson_enabled")
+    if wilson_enabled is None:
+        wilson_enabled = DEFAULT_WILSON_ENABLED
+    if wilson_enabled and not is_anomaly:
         pair = _recall_pair(db, deployment, version)
         if pair is None:
             _add("wilson_lower_bound", {"enabled": True}, None,
@@ -746,6 +751,56 @@ def revoke_preauthorization(db: Session, *, auth_id, actor_id) -> dict:
     return {"revoked": True}
 
 
+def gates_fingerprint_for(db: Session, deployment) -> str:
+    """预授权门禁指纹推导（〔第四波 2026-11-30〕开放项「指纹推导」收口）。
+
+    曾要求调用方手抄指纹（用户无从得知）且 release_payload 从不携带——
+    预授权免审路径真实链路不可用（授权了也在使用校验 PREAUTH_GATES_CHANGED
+    必败）。现两端共用同一推导：部署锚 + 门禁配置参数（floor/盲测
+    下限/容差/Wilson 开关），纯读无副作用（不跑门禁评估——
+    evaluate_no_regression 有盲测记账副作用，绝不能在推导里调）。"""
+    return _fingerprint({
+        "deployment": str(deployment.id),
+        "gates": {
+            "f1_floor": DEFAULT_F1_FLOOR,
+            "blind_sample_floor": DEFAULT_BLIND_SAMPLE_FLOOR,
+            "tolerance": DEFAULT_NO_REGRESSION_TOLERANCE,
+            "wilson_enabled": DEFAULT_WILSON_ENABLED,
+        },
+    })
+
+
+def _expected_digest_for_rollout(db: Session, rollout) -> str | None:
+    """回执 expected_digest 服务端推导（〔第四波 2026-11-30〕「回执校验」
+    收口）：曾完全依赖调用方传入（None → 不校验），「不符的回执被拒绝」
+    名存实亡。现从 rollout → 候选目标版本 → 密封模型包 served_sha256 推导；
+    推导不出（无候选目标/无密封摘要）→ None（维持不校验，诚实降级）。"""
+    from app.models.artifact import Artifact
+    from app.models.model_library import ModelLibrary
+    from app.models.model_registry import ModelVersion
+
+    revision = getattr(rollout, "to_revision", None)
+    targets = list(getattr(revision, "targets", None) or []) if revision is not None else []
+    candidate = next(
+        (t for t in targets if getattr(t, "role", "") == "candidate"), None,
+    ) or (targets[0] if targets else None)
+    version_id = getattr(candidate, "model_version_id", None)
+    if version_id is None:
+        return None
+    version = db.get(ModelVersion, version_id)
+    library_id = getattr(version, "source_model_library_id", None) if version else None
+    if library_id is None:
+        return None
+    library = db.get(ModelLibrary, library_id)
+    artifact_id = getattr(library, "model_artifact_id", None) if library else None
+    if artifact_id is None:
+        return None
+    artifact = db.get(Artifact, artifact_id)
+    metadata = getattr(artifact, "metadata_", None) or {}
+    digest = metadata.get("served_sha256") or metadata.get("sha256")
+    return str(digest) if digest else None
+
+
 def record_rollout_receipt(
     db: Session, *, project_id, rollout_id, revision_id=None, effective_alias: str,
     scored_count: int, artifact_digest: str | None, window_start=None,
@@ -753,7 +808,23 @@ def record_rollout_receipt(
     reported_by_id=None,
 ) -> RolloutReceipt:
     """G3 服务端回执（契约四要素：版本、产物摘要、打分量、时间窗）。
-    产物摘要与候选包不符 → digest_mismatch（E12「不符的回执被拒绝」）。"""
+    产物摘要与候选包不符 → digest_mismatch（E12「不符的回执被拒绝」）。
+    〔第四波 2026-11-30〕expected_digest 缺省时服务端从候选密封包推导
+    （曾完全依赖调用方传入——None 即不校验，名存实亡）；时间窗缺省兜底
+    [now-1h, now]。"""
+    rollout = db.get(DeploymentRollout, rollout_id) if "DeploymentRollout" in globals() else None
+    if rollout is None:
+        from app.models.model_registry import DeploymentRollout
+
+        rollout = db.get(DeploymentRollout, rollout_id)
+    if rollout is not None and not expected_digest:
+        expected_digest = _expected_digest_for_rollout(db, rollout)
+    if window_start is None or window_end is None:
+        from datetime import timedelta
+
+        now = _utcnow()
+        window_start = window_start or (now - timedelta(hours=1))
+        window_end = window_end or now
     status = "valid"
     if expected_digest and artifact_digest and artifact_digest != expected_digest:
         status = "digest_mismatch"
