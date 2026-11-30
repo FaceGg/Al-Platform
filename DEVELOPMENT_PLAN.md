@@ -2243,4 +2243,6 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - **PWA 对账合同补登记**：`agent_center`（6 动作）+ `agent_extras`（7 动作）进 `PROJECT_WRITE_ACTIONS` 与合同测试 EXPECTED——13 动作字面量均 ≥2 次命中，对账合同 16 passed + 38 subtests 全绿。
 - **测试**：`TestAgentCenterAuthorization` 三用例（resume 非成员 403/创建者放行 200/422、create 跨项目 404——坑：ensure_admin 建的是平台管理员会被旁路放行，越权用例必须造普通角色用户）；test_agent_cast_engine_reachable 的 cast 直调用例迁移 HTTP 级（服务层直调假绿教训；副作用=app.main 导入须留在模块顶，create_all 依赖模型注册）。回归：agent 家族 9 模块 **108 passed + 38 subtests** + servitize/审计/经验/门禁 5 模块 **72 passed** 全绿。
 - **范围说明**：agent_extras 七端点昨轮已修 require_project_access（793b0595），本轮只补审计与登记；decision/cancel/delete 既有「创建者或 admin」语义保持不变，仅补审计。
-- **提交**：本地提交，推送待用户当轮同意。
+- **提交**：本地提交，推送待用户当轮同意。（已推 `1b194a09`）
+
+**全量 CI 六绿验证 agent_center 授权修复（2026-11-30，run [46333136620](https://github.com/FaceGg/Al-Platform/actions/runs/46333136620) → [46340047690](https://github.com/FaceGg/Al-Platform/actions/runs/46340047690) @ `54baf79d`，终态六 job 全 success）**：首跑 `1b194a09` **5 绿 1 红**——Quality (windows) 败于 `test_archives_wizard_submission...` 期望 pending 实得 waiting_escalate：本波在 create/resume 的 `launch_agent_run` **之后**新增的审计写（append_chain 取号 + commit）拉大了 return 前窗口，fire-and-forget 执行线程（测试用假数据集必崩改行）赢得与调用方断言的竞态（ubuntu 线程调度慢半拍故绿——纯时序竞态，非授权逻辑错误）。修复 `54baf79d`：两处审计写移到 launch **之前**（动作=run 行落库已成立，launch 是异步副作用；注释留痕竞态机理），本地三连跑复验 + 相邻回归 35 passed。重跑六绿一次通过：Production integration（PG 迁移往返）/Production experiment/Quality 两平台（含授权修复与越权回归）/Chromium/Security 全绿。**agent_center 授权与审计收口全量验证闭环**；origin/main=54baf79d。
