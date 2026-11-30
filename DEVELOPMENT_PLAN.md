@@ -2246,3 +2246,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - **提交**：本地提交，推送待用户当轮同意。（已推 `1b194a09`）
 
 **全量 CI 六绿验证 agent_center 授权修复（2026-11-30，run [46333136620](https://github.com/FaceGg/Al-Platform/actions/runs/46333136620) → [46340047690](https://github.com/FaceGg/Al-Platform/actions/runs/46340047690) @ `54baf79d`，终态六 job 全 success）**：首跑 `1b194a09` **5 绿 1 红**——Quality (windows) 败于 `test_archives_wizard_submission...` 期望 pending 实得 waiting_escalate：本波在 create/resume 的 `launch_agent_run` **之后**新增的审计写（append_chain 取号 + commit）拉大了 return 前窗口，fire-and-forget 执行线程（测试用假数据集必崩改行）赢得与调用方断言的竞态（ubuntu 线程调度慢半拍故绿——纯时序竞态，非授权逻辑错误）。修复 `54baf79d`：两处审计写移到 launch **之前**（动作=run 行落库已成立，launch 是异步副作用；注释留痕竞态机理），本地三连跑复验 + 相邻回归 35 passed。重跑六绿一次通过：Production integration（PG 迁移往返）/Production experiment/Quality 两平台（含授权修复与越权回归）/Chromium/Security 全绿。**agent_center 授权与审计收口全量验证闭环**；origin/main=54baf79d。
+
+## 第五波：S3 选样真 bundle + 问数 LLM 意图识别（2026-11-30）
+
+用户指令「继续 + 没有真实产线数据先自己生成测试数据来使用」——两项深水区收口 + 合成产线数据播种：
+
+- **合成产线测试数据（本机测试栈播种，temp_test/seed_synthetic_line_data.js 运行性工具不入库）**：合成点焊产线 30 天——项目「点焊产线-合成测试数据」（名称/描述明示合成，不冒充真实）+ 场景 SYN-WELD + 4 工位 + 4000 行数据集（11 特征列 + DECIDE 目标，NG 率 10.55%，ST-03 第 18-24 天含漂移段供趋势/漂移页）+ 75 条合成预警（[合成] 前缀，severity/status/时间分布近 30 天）+ 500 行推理明细 + 342 个小时聚合桶。四页 curl 验证：预警列表/summary（读桶不扫明细）/明细页/场景全可见。坑四笔：①后端 A-02 回环绑定唯一入口=nginx 5173（/api 代理）；②直插 SQL 绕过 ORM 无客户端默认——id 等列须显式 gen_random_uuid()，sla_notify_level 等 NOT NULL 列逐一对齐；③wsl.exe stdin 管道不可靠（execSync 静默假成功）——用 bash 管道 cat | wsl docker exec -i；④脚本登录限流（同 token 复用 SEED_TOKEN 环境变量）；⑤桶是独立表（读桶不扫明细），直插明细必须回填桶。
+- **S3 选样真 bundle（B2-05 复审收口）**：SelectionRequest 增 model_version_id——经密封验签装载真实模型包对 frame 打概率（复用发布治理 _load_candidate_bundle；feature_columns 缺省取版本 feature_schema；装载失败 409 诚实失败不静默回落）；record_selection 落真实版本 id（曾恒 None）；不传时回落 probability 假 bundle（无模型依赖选样仍可用，诚实降级）。HTTP 级测试三用例（真 bundle 打分+版本落库断言/未知版本 404/降级路径）。坑：sa.Uuid 列 SQLite 绑 str 崩 .hex（payload str 须转 UUID 对象，历史坑复踩）。
+- **S4 问数 LLM 意图识别（B2-01 复审收口）**：别名表与注册表键名直查都不中时，经网关 purpose=ask_metrics 让 LLM **从注册表清单选一个指标名**（trim 后完全相等才采纳；LLM 不生成 SQL——执行仍走注册表 SQL 模板 + 命名绑定参数）；网关不可用/清单外 → 回退既有 denied 诚实失败。mock 三态测试（选名 answered/清单外 denied/网关挂 denied）。
+- **回归**：改动面 89 passed + 47 subtests、相邻 41 passed；test_label_quality 全文件 14 passed。
+- **提交**：本地提交，推送待用户当轮同意。
