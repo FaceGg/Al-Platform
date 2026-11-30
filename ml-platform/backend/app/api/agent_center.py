@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user
+from app.api.project_security import require_project_access
 from app.database import get_db
 from app.models.agent_run import AgentRun
 from app.models.project import Project
@@ -22,6 +23,77 @@ from app.models.recipe import PipelineRecipe, PipelineRecipeVersion
 from app.models.user import User
 
 router = APIRouter(prefix="/api/agent", tags=["agent-center"])
+
+# 写端点审计登记（横向合同 §6-4；2026-11-29 补齐）。授权模型说明：本模块
+# run/配方操作走「创建者或平台管理员」语义（cancel/decision/delete 既有），
+# 严格于项目成员模型且平台 admin 无项目成员旁路，故不经 project_action，
+# 审计走服务级 _audit_agent_action（success 路径同 receipts 先例，同事务成链）。
+PROJECT_WRITE_ACTIONS = {
+    "POST /api/agent/runs": "agent_run.create",
+    "POST /api/agent/runs/{run_id}/resume": "agent_run.resume",
+    "POST /api/agent/runs/{run_id}/cancel": "agent_run.cancel",
+    "POST /api/agent/runs/{run_id}/decision": "agent_run.decide",
+    "DELETE /api/agent/runs/{run_id}": "agent_run.delete",
+    "DELETE /api/agent/recipes/{recipe_id}": "agent_recipe.delete",
+}
+
+
+def _audit_agent_action(db, request, actor, project_id, action,
+                        resource_id, changes):
+    """智能体动作服务级审计：同事务成链（project_action 之外的简化入口，
+    授权语义为创建者或平台管理员时使用；run/配方归属 project_id 可空）。"""
+    import uuid as _uuid
+
+    from app.models.access import AuditEvent
+    from app.services.audit import audit_request_context
+    from app.services.audit_chain import append as append_chain
+
+    request_id, source_ip = audit_request_context(request)
+    event = AuditEvent(
+        project_id=project_id,
+        actor_id=actor.id,
+        actor_username=actor.username,
+        action=action,
+        resource_type="agent_run" if action.startswith("agent_run") else "agent_recipe",
+        resource_id=resource_id,
+        result="success",
+        request_id=request_id,
+        changes=changes,
+    )
+    append_chain(db, "audit_events", event)
+    db.add(event)
+
+
+def _check_project_write(db, project_id, user, permission: str) -> None:
+    """项目写校验（平台管理员旁路——本模块 admin 语义与既有端点一致）。"""
+    from app.services.project_access import ProjectAccessService
+
+    if ProjectAccessService.is_platform_admin(db, user.id):
+        return
+    require_project_access(db, project_id, user.id, permission)
+
+
+def _can_operate_run(db, user, run) -> bool:
+    """run 操作授权：创建者或平台管理员，或（run 归属项目时）持有
+    execution.operate 的项目成员。
+
+    〔2026-11-30 修复〕resume 此前零授权检查——任何登录用户可放行任意
+    waiting_guidance 的 run（LLM 花费与状态篡改面），cancel/decision/delete
+    既有「创建者或 admin」语义此处对齐放宽为项目成员（editor/operator+，
+    run 是项目资产而非创建者私产）。"""
+    from app.services.project_access import ProjectAccessService, ProjectAccessError
+
+    if user.role == "admin" or run.created_by == user.id:
+        return True
+    if run.project_id is None:
+        return False
+    try:
+        ProjectAccessService().require(
+            db, run.project_id, user.id, "execution.operate",
+        )
+        return True
+    except ProjectAccessError:
+        return False
 
 
 class AgentRunOut(BaseModel):
@@ -132,6 +204,7 @@ class AgentRunCreate(BaseModel):
 @router.post("/runs", status_code=201, response_model=AgentRunDetail)
 def create_agent_run(
     payload: AgentRunCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -177,6 +250,11 @@ def create_agent_run(
                 status_code=400,
                 detail={"code": "AGENT_RUN_TARGET_REQUIRED", "detail": "有监督任务必须指定目标列"},
             )
+    # 〔2026-11-30 修复〕带 project_id 时强制项目成员资格（resource.create）：
+    # 曾任何登录用户可向任意 project_id 写入 run（跨项目写，S4 IDOR 同族）。
+    # project_id 缺省保持合法（无项目归属的个人 run，遗留形态）。
+    if payload.project_id is not None:
+        _check_project_write(db, payload.project_id, current_user, "resource.create")
 
     run = AgentRun(
         project_id=payload.project_id,
@@ -206,12 +284,19 @@ def create_agent_run(
         run.result_json = {"executor_error": str(error)}
         db.commit()
         db.refresh(run)
+    _audit_agent_action(
+        db, request, current_user, run.project_id, "agent_run.create",
+        str(run.id), {"target_column": run.target_column,
+                      "project_id": str(run.project_id) if run.project_id else None},
+    )
+    db.commit()
     return get_agent_run(run.id, db=db, current_user=current_user)
 
 
 @router.post("/runs/{run_id}/resume", response_model=AgentRunDetail)
 def resume_agent_run(
     run_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -223,6 +308,11 @@ def resume_agent_run(
     run = db.get(AgentRun, uuid.UUID(run_id))
     if run is None:
         raise HTTPException(404, detail={"code": "AGENT_RUN_NOT_FOUND"})
+    # 〔2026-11-30 修复〕resume 此前零授权检查——任何登录用户可放行任意
+    # 暂停中的 run（LLM 花费面 + 状态篡改）。现要求创建者/平台管理员/
+    # 项目成员（execution.operate）。
+    if not _can_operate_run(db, current_user, run):
+        raise HTTPException(403, detail={"code": "AGENT_RUN_FORBIDDEN"})
     if run.status != "waiting_guidance":
         raise HTTPException(
             409,
@@ -249,6 +339,11 @@ def resume_agent_run(
             422, detail={"code": "AGENT_RUN_NOT_EXECUTABLE", "message": str(error)}
         ) from error
     db.refresh(run)
+    _audit_agent_action(
+        db, request, current_user, run.project_id, "agent_run.resume",
+        str(run.id), {},
+    )
+    db.commit()
     return get_agent_run(run.id, db=db, current_user=current_user)
 
 
@@ -299,6 +394,7 @@ def get_agent_run(
 @router.post("/runs/{run_id}/cancel", response_model=AgentRunDetail)
 def cancel_agent_run(
     run_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -334,6 +430,11 @@ def cancel_agent_run(
             409, detail={"code": "AGENT_RUN_NOT_ACTIVE", "status": "cancelled"},
         )
     db.refresh(run)
+    _audit_agent_action(
+        db, request, current_user, run.project_id, "agent_run.cancel",
+        str(run.id), {},
+    )
+    db.commit()
     return get_agent_run(run.id, db=db, current_user=current_user)
 
 
@@ -349,6 +450,7 @@ class AgentRunDecision(BaseModel):
 def decide_agent_run(
     run_id: str,
     data: AgentRunDecision,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -415,6 +517,11 @@ def decide_agent_run(
     run.memory_json = memory
     db.commit()
     db.refresh(run)
+    _audit_agent_action(
+        db, request, current_user, run.project_id, "agent_run.decide",
+        str(run.id), {"decision": data.decision},
+    )
+    db.commit()
     return get_agent_run(run.id, db=db, current_user=current_user)
 
 
@@ -430,6 +537,7 @@ DELETABLE_RUN_STATUSES = frozenset(
 @router.delete("/runs/{run_id}", status_code=204)
 def delete_agent_run(
     run_id: uuid.UUID,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -443,6 +551,10 @@ def delete_agent_run(
             status_code=409,
             detail={"code": "AGENT_RUN_ACTIVE", "status": run.status},
         )
+    _audit_agent_action(
+        db, request, current_user, run.project_id, "agent_run.delete",
+        str(run.id), {"status": run.status},
+    )
     db.delete(run)
     db.commit()
     return None
@@ -536,6 +648,7 @@ def get_recipe_detail(
 @router.delete("/recipes/{recipe_id}", status_code=204)
 def delete_recipe(
     recipe_id: uuid.UUID,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -548,6 +661,10 @@ def delete_recipe(
         raise HTTPException(404, detail={"code": "AGENT_RECIPE_NOT_FOUND"})
     if current_user.role != "admin" and recipe.created_by != current_user.id:
         raise HTTPException(403, detail={"code": "AGENT_RECIPE_FORBIDDEN"})
+    _audit_agent_action(
+        db, request, current_user, recipe.project_id, "agent_recipe.delete",
+        str(recipe.id), {},
+    )
     db.query(PipelineRecipeVersion).filter(
         PipelineRecipeVersion.recipe_id == recipe.id,
     ).delete(synchronize_session=False)

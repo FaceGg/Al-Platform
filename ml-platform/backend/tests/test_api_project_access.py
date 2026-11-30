@@ -549,6 +549,19 @@ class TestProjectWriteAuditCompleteness(unittest.TestCase):
             "arbitration.decide", "pseudo_label.batch",
         },
         "audit_qa": {"audit_report.create", "model_card.refresh"},
+        # 智能体中心两模块（2026-11-30 补登记——此前在合同外，深扫甄别
+        # 出授权缺失后随修复同批登记；审计为服务级 _audit/_audit_action
+        # 形态，run/配方归属创建者或平台管理员语义不经 project_action）
+        "agent_center": {
+            "agent_run.create", "agent_run.resume", "agent_run.cancel",
+            "agent_run.decide", "agent_run.delete", "agent_recipe.delete",
+        },
+        "agent_extras": {
+            "agent_recipe.fixate", "agent_recipe.rollback",
+            "agent_recipe.reuse", "agent_recipe.cast_deployment",
+            "agent_servitize.create", "agent_servitize.activate",
+            "agent_servitize.publish",
+        },
         "cluster_governance": {
             "governance.routing.create", "governance.routing.delete",
             "governance.binding.create", "governance.quota.create",

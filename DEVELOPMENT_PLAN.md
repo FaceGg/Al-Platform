@@ -2235,4 +2235,12 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 
 **全量 CI 六绿验证安全修复（2026-11-29，run [46216564829](https://github.com/FaceGg/Al-Platform/actions/runs/46216564829) @ `793b0595`，六 job 全 success，一次通过无报错）**：推送 `e31e44b7..793b0595` 后 dispatch mode=full（取代推送触发的轻量 run）——Production integration（PG 迁移往返）、Production experiment、Quality 两平台（含 agent_extras 授权修复与越权回归五用例）、Chromium acceptance、Security & release verification 全绿。**agent_extras 七端点项目级授权修复全量验证闭环**；origin/main=793b0595。Mimosa hook 本轮提交/推送仍 scanner_enobufs 兼容放行（扫描结论以本轮 deep 扫描 seal 32fbd19a… 为准，已甄别登记）。
 
+## **agent_center/agent_extras 授权与审计收口（2026-11-30，用户指令「继续修复」）**：上批登记的两项同族待办一次完成。
 
+
+- **agent_center 真缺口修复**：①`POST /runs/{run_id}/resume` 此前**零授权检查**——任何登录用户可放行任意 waiting_guidance 的 run（LLM 花费面 + 状态篡改；cancel/decision/delete 均有「创建者或 admin」检查唯 resume 漏，属第 15 处名存实亡家族）；②`POST /runs` 带 project_id 时无成员校验（跨项目写，S4 IDOR 同族）。修复：resume 补 `_can_operate_run`（创建者/平台管理员/项目成员 execution.operate 三路授权，403 AGENT_RUN_FORBIDDEN 对齐既有语义）；create 补 `_check_project_write`（平台管理员旁路对齐本模块 admin 语义，非成员 404 PROJECT_NOT_FOUND；project_id 缺省保持合法——无项目归属个人 run 为遗留形态）。
+- **两模块全量服务级审计**：agent_center 六写端点 + agent_extras 七写端点统一补服务级成功审计（`_audit_agent_action`/`_audit_action`，同事务成链 `audit_chain.append` + 即时 commit；receipts/data_sources 先例形态）。授权语义说明登记在 PROJECT_WRITE_ACTIONS 注释：run/配方操作走「创建者或平台管理员」（严格于项目成员模型且平台 admin 无项目成员旁路），不经 project_action。
+- **PWA 对账合同补登记**：`agent_center`（6 动作）+ `agent_extras`（7 动作）进 `PROJECT_WRITE_ACTIONS` 与合同测试 EXPECTED——13 动作字面量均 ≥2 次命中，对账合同 16 passed + 38 subtests 全绿。
+- **测试**：`TestAgentCenterAuthorization` 三用例（resume 非成员 403/创建者放行 200/422、create 跨项目 404——坑：ensure_admin 建的是平台管理员会被旁路放行，越权用例必须造普通角色用户）；test_agent_cast_engine_reachable 的 cast 直调用例迁移 HTTP 级（服务层直调假绿教训；副作用=app.main 导入须留在模块顶，create_all 依赖模型注册）。回归：agent 家族 9 模块 **108 passed + 38 subtests** + servitize/审计/经验/门禁 5 模块 **72 passed** 全绿。
+- **范围说明**：agent_extras 七端点昨轮已修 require_project_access（793b0595），本轮只补审计与登记；decision/cancel/delete 既有「创建者或 admin」语义保持不变，仅补审计。
+- **提交**：本地提交，推送待用户当轮同意。

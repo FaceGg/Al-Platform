@@ -36,7 +36,8 @@ class AgentCenterHarness(unittest.TestCase):
         ).json()["access_token"]
         cls.h = {"Authorization": "Bearer " + token}
         with SessionLocal() as db:
-            cls.user_id = str(
+            cls._admin_name = _ADMIN_USER
+        cls.user_id = str(
                 db.query(User).filter(User.username == _ADMIN_USER).one().id
             )
 
@@ -715,6 +716,100 @@ class TestDeleteAgentRun(AgentCenterHarness, unittest.TestCase):
             self.assertEqual(len(AgentRunner._l2_references(stub)), 2)
             db.query(ExperienceEntry).delete()
             db.commit()
+
+
+
+
+class TestAgentCenterAuthorization(AgentCenterHarness, unittest.TestCase):
+    """〔2026-11-30 修复〕agent_center 模块级授权回归。
+
+    resume 此前零授权检查（任何登录用户可放行任意暂停 run）；create 带
+    project_id 时无成员校验（跨项目写）。修复后：非成员 403（resume）/
+    404（create 向他项目）；项目成员（execution.operate）可放行。
+    """
+
+    def _make_run(self, status="waiting_guidance", project_id=None):
+        with SessionLocal() as db:
+            from app.models.user import User
+
+            admin = db.query(User).filter(User.username == self._admin_name).one()
+            run = AgentRun(
+                project_id=project_id,
+                dataset_artifact_id=uuid.uuid4(),
+                target_column="fault",
+                status=status,
+                current_stage="s3",
+                memory_json={},
+                result_json={},
+                guidance_json={},
+                created_by=uuid.UUID(self.user_id),
+            )
+            db.add(run)
+            db.commit()
+            return str(run.id)
+
+    def _outsider_headers(self):
+        """普通角色非成员用户（ensure_admin 建的是平台管理员，会被旁路放行
+        ——本用例要验证的正是非管理员非成员被拒）。"""
+        import uuid as uuid_module
+
+        from app.api.auth import pwd_context
+        from app.services.security import rate_limiter
+
+        name = "center-outsider-%s" % uuid_module.uuid4().hex[:8]
+        rate_limiter().clear()
+        with SessionLocal() as db:
+            db.add(User(
+                username=name,
+                password_hash=pwd_context.hash("outsider-pass"),
+                role="engineer",
+            ))
+            db.commit()
+        token = client.post(
+            "/api/auth/login", data={"username": name, "password": "outsider-pass"}
+        ).json()["access_token"]
+        return {"Authorization": "Bearer " + token}
+
+    def test_resume_by_outsider_is_403(self):
+        run_id = self._make_run()
+        response = client.post(
+            f"/api/agent/runs/{run_id}/resume", headers=self._outsider_headers()
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "AGENT_RUN_FORBIDDEN")
+
+    def test_resume_by_creator_still_works(self):
+        run_id = self._make_run()
+        response = client.post(
+            f"/api/agent/runs/{run_id}/resume", headers=self.h
+        )
+        # 创建者放行：无项目归属 run 直接进入执行链（executor 不可达时 422
+        # 也算授权通过——只验证不再是 403）
+        self.assertIn(response.status_code, (200, 422), response.text)
+
+    def test_create_with_foreign_project_is_404(self):
+        import uuid as uuid_module
+
+        with SessionLocal() as db:
+            from app.models.project import Project
+            from app.models.user import User
+
+            admin = db.query(User).filter(User.username == self._admin_name).one()
+            project = Project(name="center-auth-%s" % uuid_module.uuid4().hex[:8],
+                              owner_id=admin.id)
+            db.add(project)
+            db.commit()
+            project_id = str(project.id)
+        payload = {
+            "dataset_artifact_id": str(uuid.uuid4()),
+            "target_column": "fault",
+            "project_id": project_id,
+            "guidance": {"analysis": {"column_notes": []}},
+        }
+        response = client.post("/api/agent/runs", json=payload,
+                               headers=self._outsider_headers())
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "PROJECT_NOT_FOUND")
 
 
 if __name__ == "__main__":

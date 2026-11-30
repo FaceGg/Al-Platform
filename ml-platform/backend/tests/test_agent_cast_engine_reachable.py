@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest  # noqa: F401  (仅供 ast 断言语义说明，未直接使用)
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
-from app.api.agent_extras import cast_deployment  # noqa: E402
+from app.main import app  # noqa: E402,F401  导入即注册全部模型（create_all 前置依赖）
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 EXTRAS_PATH = BASE_DIR / "app" / "api" / "agent_extras.py"
@@ -56,29 +56,37 @@ class TestCastDeploymentEngineReachable(unittest.TestCase):
         self.assertEqual(trailing, [], "_deploy_s3_champion 的 return 后存在死代码")
 
     def test_engine_mode_missing_recipe_raises_404(self):
-        """engine 模式下配方不存在必须 404（证明 engine 分支可达执行）。"""
-        db = SessionLocal()
-        try:
-            user = uuid.uuid4()  # 直接调用时鉴权用户仅用于审计字段
-            with self.assertRaises(Exception) as ctx:
-                cast_deployment(
-                    type("P", (), {
-                        "recipe_id": str(uuid.uuid4()),
-                        "project_id": str(uuid.uuid4()),
-                        "run_id": None,
-                        "dataset_artifact_id": None,
-                        "max_trials": 5,
-                        "force": False,
-                        "mode": "engine",
-                    })(),
-                    db=db,
-                    current_user=user,
-                )
-            detail = getattr(ctx.exception, "detail", None)
-            self.assertEqual(
-                (getattr(ctx.exception, "status_code", None), detail),
-                (404, {"code": "RECIPE_NOT_FOUND"}),
-                "engine 分支未按预期执行（历史缺陷：静默返回 201+null）",
-            )
-        finally:
-            db.close()
+        """engine 模式下配方不存在必须 404（证明 engine 分支可达执行）。
+
+        2026-11-30 起走 HTTP（TestClient）——cast_deployment 补了审计面
+        （request 参数与服务级审计），服务层直调既不再可行也不是本仓库
+        认可的验收形态（服务层直调假绿教训）。"""
+        import uuid as uuid_module
+
+        from fastapi.testclient import TestClient
+
+        from app.main import app
+        from tests.auth_test_support import ensure_admin
+
+        ensure_admin()
+        client = TestClient(app)
+        token = client.post(
+            "/api/auth/login", data={"username": "admin", "password": "admin123"}
+        ).json()["access_token"]
+        headers = {"Authorization": "Bearer " + token}
+        response = client.post(
+            "/api/agent/servitize/cast-deployment",
+            json={"recipe_id": str(uuid_module.uuid4()),
+                  "project_id": str(uuid_module.uuid4()),
+                  "max_trials": 5, "force": False, "mode": "engine"},
+            headers=headers,
+        )
+        self.assertEqual(
+            (response.status_code, response.json()["detail"]),
+            (404, {"code": "RECIPE_NOT_FOUND"}),
+            "engine 分支未按预期执行（历史缺陷：静默返回 201+null）",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

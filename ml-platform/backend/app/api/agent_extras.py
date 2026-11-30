@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid as uuid_module
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,46 @@ from app.models.agent_run import AgentRun
 from app.models.artifact import Artifact
 from app.models.recipe import PipelineRecipe, PipelineRecipeVersion
 from app.models.user import User
+
+# 写端点审计登记（横向合同 §6-4；2026-11-30 补齐——模块授权随 2026-11-29
+# Mimosa 深扫修复落地，审计面此前缺口）。审计走服务级 _audit_action
+# （同事务成链；receipts/data_sources 先例）。
+PROJECT_WRITE_ACTIONS = {
+    "POST /api/agent/recipes/fixate": "agent_recipe.fixate",
+    "POST /api/agent/recipes/{recipe_id}/rollback": "agent_recipe.rollback",
+    "POST /api/agent/recipes/{recipe_id}/reuse": "agent_recipe.reuse",
+    "POST /api/agent/servitize/cast-deployment": "agent_recipe.cast_deployment",
+    "POST /api/agent/servitize": "agent_servitize.create",
+    "POST /api/agent/servitize/activate": "agent_servitize.activate",
+    "POST /api/agent/servitize/publish": "agent_servitize.publish",
+}
+
+
+def _audit_action(db, request, actor, project_id, action, resource_type,
+                  resource_id=None, changes=None):
+    """智能体动作服务级审计：同事务成链并即时提交（成功路径；授权已由
+    require_project_access 在调用前完成）。"""
+    import uuid as _uuid
+
+    from app.models.access import AuditEvent
+    from app.services.audit import audit_request_context
+    from app.services.audit_chain import append as append_chain
+
+    request_id, source_ip = audit_request_context(request)
+    event = AuditEvent(
+        project_id=project_id,
+        actor_id=actor.id,
+        actor_username=actor.username,
+        action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        result="success",
+        request_id=request_id,
+        changes=changes or {},
+    )
+    append_chain(db, "audit_events", event)
+    db.add(event)
+    db.commit()
 
 router = APIRouter(prefix="/api/agent", tags=["agent-center"])
 
@@ -145,6 +185,7 @@ def _target_values(db: Session | None, run: AgentRun) -> list | None:
 @router.post("/recipes/fixate", status_code=201)
 def fixate_recipe(
     payload: RecipeFix,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -194,8 +235,14 @@ def fixate_recipe(
                 content=rebuilt,
                 change_note="backfill guidance snapshot/smoke_row for servitize",
             )
+            _audit_action(db, request, current_user, run.project_id,
+                          "agent_recipe.fixate", "agent_recipe",
+                          str(existing.id), {"backfilled": True})
             return {"recipe_id": str(existing.id), "version": existing.current_version,
                     "created": False, "backfilled": True}
+        _audit_action(db, request, current_user, run.project_id,
+                      "agent_recipe.fixate", "agent_recipe",
+                      str(existing.id), {"created": False})
         return {"recipe_id": str(existing.id), "version": existing.current_version,
                 "created": False}
     from app.services.agent.recipe import create_recipe
@@ -213,6 +260,9 @@ def fixate_recipe(
     result["recipe_id"] = str(recipe.id)
     run.result_json = result
     db.commit()
+    _audit_action(db, request, current_user, run.project_id,
+                  "agent_recipe.fixate", "agent_recipe",
+                  str(recipe.id), {"created": True})
     return {"recipe_id": str(recipe.id), "version": 1, "created": True}
 
 
@@ -284,6 +334,7 @@ def recipe_versions(
 def recipe_rollback(
     recipe_id: str,
     payload: dict,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -314,6 +365,12 @@ def recipe_rollback(
         raise HTTPException(404, detail={"code": "RECIPE_VERSION_NOT_FOUND"})
     except RecipeNotFound:
         raise HTTPException(404, detail={"code": "RECIPE_NOT_FOUND"})
+    _audit_action(db, request, current_user, recipe_row.project_id,
+                  "agent_recipe.rollback", "agent_recipe",
+                  recipe_id, {"to_version": rolled.version})
+    _audit_action(db, request, current_user, recipe_row.project_id,
+                  "agent_recipe.rollback", "agent_recipe",
+                  recipe_id, {"to_version": rolled.version})
     return {"recipe_id": recipe_id, "new_version": rolled.version,
             "status": rolled.status}
 
@@ -355,6 +412,7 @@ class RecipeReuse(BaseModel):
 def reuse_recipe(
     recipe_id: str,
     payload: RecipeReuse,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -465,6 +523,9 @@ def reuse_recipe(
         run.result_json = {"executor_error": str(error)}
         db.commit()
         db.refresh(run)
+    _audit_action(db, request, current_user, run.project_id,
+                  "agent_recipe.reuse", "agent_recipe",
+                  recipe_id, {"new_run_id": str(run.id)})
     return {
         "run_id": str(run.id),
         "status": run.status,
@@ -519,6 +580,7 @@ class CastDeploymentRequest(BaseModel):
 @router.post("/servitize/cast-deployment", status_code=201)
 def cast_deployment(
     payload: CastDeploymentRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -771,6 +833,9 @@ def cast_deployment(
 
     update_recipe(db, recipe_uuid, content=updated,
                   change_note="cast-deployment requested (servitize)")
+    _audit_action(db, request, current_user, project_uuid,
+                  "agent_recipe.cast_deployment", "agent_recipe",
+                  str(recipe_uuid), {"job_id": str(job.id), "mode": payload.mode})
     return {"job_id": str(job.id), "recipe_id": str(recipe_uuid),
             "status": job.status, "max_trials": payload.max_trials}
 
@@ -1045,6 +1110,7 @@ def cycle_hint(name: str) -> str:
 @router.post("/servitize", status_code=201)
 def servitize(
     payload: ServitizeRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1088,6 +1154,9 @@ def servitize(
     except ValueError as error:
         raise HTTPException(422, detail={"code": "SERVITIZE_INVALID",
                                          "message": str(error)})
+    _audit_action(db, request, current_user, recipe_row.project_id,
+                  "agent_servitize.create", "agent_servitize",
+                  str(draft.model_api_id), {"loop_config_id": str(draft.loop_config_id)})
     return {
         "deployment_id": draft.deployment_id,
         "loop_config_id": draft.loop_config_id,
@@ -1107,6 +1176,7 @@ class ActivateRequest(BaseModel):
 @router.post("/servitize/activate")
 def servitize_activate(
     payload: ActivateRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1134,6 +1204,9 @@ def servitize_activate(
     except ValueError as error:
         raise HTTPException(409, detail={"code": "SERVITIZE_STATE_INVALID",
                                          "message": str(error)})
+    _audit_action(db, request, current_user, loop.project_id,
+                  "agent_servitize.activate", "agent_servitize",
+                  str(api.id), {})
     return {"model_api_id": str(api.id), "status": api.status}
 
 
@@ -1167,6 +1240,7 @@ class PublishTargetsRequest(BaseModel):
 @router.post("/servitize/publish")
 def servitize_publish(
     payload: PublishTargetsRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1194,6 +1268,10 @@ def servitize_publish(
             or str(loop.project_id) != str(target_project):
         raise HTTPException(404, detail={"code": "MODEL_API_NOT_FOUND"})
     require_project_access(db, target_project, current_user.id, "deployment.create")
+    _audit_action(db, request, current_user, target_project,
+                  "agent_servitize.publish", "agent_servitize",
+                  str(api.id), {"publish_api": payload.publish_api,
+                                "publish_orchestration": payload.publish_orchestration})
     result: dict = {"model_api_id": str(api.id)}
 
     if payload.publish_api:
