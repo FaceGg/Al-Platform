@@ -36,12 +36,14 @@ const VIEW_ROUTES: Record<ViewId, string[]> = {
   admin: ["/llm-gateway", "/admin/llm-usage", "/admin/users", "/admin/announcements", "/admin/audit", "/admin/settings"],
 };
 
-/** Landing route for each top-level view tab (admin: first sidebar entry). */
+/** Landing route for each top-level view tab (admin: first sidebar entry).
+ *  quality：顶栏「质量管理」默认落「质量驾驶舱」（2026-12-01 用户指示），
+ *  非侧栏首项场景管理。 */
 const VIEW_HOME: Record<ViewId, string> = {
   portal: "/",
   algo: "/algo",
   agent: "/agent",
-  quality: "/quality/scenes",
+  quality: "/quality/dashboard",
   infra: "/infra",
   admin: "/admin/users",
 };
@@ -339,27 +341,27 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             )}
             <button
               type="button"
-              className="v2-seg-btn"
+              className="v2-topbar-tool"
               aria-label={zh ? "帮助中心" : "Help center"}
               title={zh ? "帮助中心" : "Help center"}
               onClick={() => navigate(`/help?page=${encodeURIComponent(location.pathname)}`)}
-              style={{ display: "inline-flex", alignItems: "center" }}
             >
               <QuestionCircleOutlined />
+              <span>{zh ? "帮助" : "Help"}</span>
             </button>
             {/* 审批中心（第二批 S1/D16）：顶栏全局入口 + 待办角标 */}
             <button
               type="button"
-              className="v2-seg-btn"
+              className="v2-topbar-tool"
               aria-label={zh ? "审批中心" : "Approval center"}
               title={zh ? "审批中心" : "Approval center"}
               data-testid="topbar-approvals"
               onClick={() => navigate("/approvals")}
-              style={{ display: "inline-flex", alignItems: "center" }}
             >
               <Badge count={approvalPending} size="small" offset={[-2, 2]}>
                 <AuditOutlined />
               </Badge>
+              <span>{zh ? "审批" : "Approvals"}</span>
             </button>
             <NotificationCenter />
             <div className="v2-seg" role="group" aria-label={zh ? "语言与主题" : "Language & theme"}>
@@ -376,10 +378,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               </button>
             </div>
             <Dropdown menu={{ items: userMenuItems }}>
-              <span className="user-identity" style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-                <span style={{ fontSize: 12 }}>{displayUsername.slice(0, 12)}</span>
-                <span style={{ fontSize: 11, color: "var(--v2-dim)" }}>· {roleLabel}</span>
-                <Avatar icon={<UserOutlined />} size={28} className="v2-avatar" style={{ backgroundColor: "#1b2a47" }} />
+              <span className="user-identity" style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
+                <span style={{ fontSize: 11.5 }}>{displayUsername.slice(0, 12)}</span>
+                <span style={{ fontSize: 10.5, color: "var(--v2-dim)" }}>· {roleLabel}</span>
+                <Avatar icon={<UserOutlined />} size={26} className="v2-avatar" style={{ backgroundColor: "#1b2a47" }} />
               </span>
             </Dropdown>
           </div>

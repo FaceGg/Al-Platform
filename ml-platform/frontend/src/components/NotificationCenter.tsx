@@ -183,14 +183,14 @@ export default function NotificationCenter() {
 
   return (
     <Popover content={content} trigger="click" open={open} onOpenChange={onOpenChange}>
-      <span style={{ display: "inline-flex", width: 32, height: 32 }}>
+      <span style={{ display: "inline-flex", width: 28, height: 28 }}>
         <Badge count={unreadCount} overflowCount={99} offset={[-1, 2]}>
           <Tooltip title={copy.notifications}>
             <Button
               aria-label={triggerLabel}
               type="text"
               icon={<BellOutlined />}
-              style={{ color: "var(--text-secondary)", width: 32, height: 32, padding: 0 }}
+              style={{ color: "var(--text-secondary)", width: 28, height: 28, padding: 0 }}
             />
           </Tooltip>
         </Badge>

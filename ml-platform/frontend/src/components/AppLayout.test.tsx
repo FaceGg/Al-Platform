@@ -190,8 +190,9 @@ describe("AppLayout (v2 five-view shell)", () => {
     // 质量管理为第六个一级板块（2026-11-24 导航确认）
     expect(screen.getByRole("button", { name: /quality management/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /quality management/i }));
-    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/quality/scenes"));
-    expect(within(screen.getByTestId("v2-sidebar")).getByText("Quality Scenes")).toBeInTheDocument();
+    // 顶栏「质量管理」默认落「质量驾驶舱」（2026-12-01 用户指示），非场景管理
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/quality/dashboard"));
+    expect(within(screen.getByTestId("v2-sidebar")).getByText("Quality Cockpit")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /agent center/i }));
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/agent"));
     expect(within(screen.getByTestId("v2-sidebar")).getByText("New task")).toBeInTheDocument();
