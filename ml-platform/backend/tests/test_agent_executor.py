@@ -686,3 +686,25 @@ class TestAnomalyTrainer(unittest.TestCase):
                 text_only, None,
                 {"task_type": "anomaly", "contamination": 0.01, "full_data": True},
             )
+
+    def test_anomaly_trainer_filters_identifier_columns(self):
+        """标识符类巨型数值列（ID/序号）自动剔除（任务 c3cbd2fc 实测：
+        2.1e18 的主键序号进合成基准 uniform 采样 → numpy 内部整数换算溢出
+        「high - low range exceeds valid bounds」）。"""
+        import numpy as np
+
+        from app.services.agent.anomaly_trainer import anomaly_trainer
+
+        rng = np.random.default_rng(11)
+        matrix = rng.normal(size=(300, 3))
+        frame = pd.DataFrame(matrix, columns=["s1", "s2", "s3"])
+        frame.insert(0, "ID(主键)", np.linspace(2.0e18, 2.1e18, 300))  # 标识符列
+        result = anomaly_trainer(
+            frame, None,
+            {"task_type": "anomaly", "contamination": 0.01, "full_data": True},
+        )
+        self.assertNotIn("ID(主键)", result["champion_features"])
+        self.assertEqual(
+            result["data_fidelity"].get("removed_identifier_columns"), ["ID(主键)"],
+        )
+        self.assertTrue(result["metrics"]["synthetic_auc"] > 0.6)

@@ -115,18 +115,34 @@ def _column_fences(train_matrix: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _build_uniform_outliers(train_matrix: np.ndarray, count: int, rng) -> np.ndarray:
-    """均匀流形外点：每维取包围盒外侧（lo−1.5×IQR, lo) 或 (hi, hi+1.5×IQR]，完全偏离正常域。"""
+    """均匀流形外点：每维取包围盒外侧（lo−1.5×IQR, lo) 或 (hi, hi+1.5×IQR]，完全偏离正常域。
+
+    数值防御（2026-12-01）：标识符类巨型数值列（如 2.1e18 主键序号）进入
+    合成基准时，扩展包围盒/区间宽度会超出 numpy Generator.uniform 的内部
+    整数换算上限（OverflowError: high - low range exceeds valid bounds）。
+    区间全部钳制到 ±1e300 有限范围并保证 low < high，溢出列退化为 fence
+    边缘值填充（该列的均匀外点语义由 combinatorial 形态兜底）。"""
     if count <= 0:
         return np.empty((0, train_matrix.shape[1]), dtype=float)
     lower, upper = _column_fences(train_matrix)
     lo_ext = np.min(train_matrix, axis=0) - 1.5 * (upper - lower)
     hi_ext = np.max(train_matrix, axis=0) + 1.5 * (upper - lower)
+    # 钳制到有限安全范围（防 inf/溢出：inf 列的 fence 是 ±inf）
+    finite_cap = 1e300
+    lo_ext = np.clip(lo_ext, -finite_cap, finite_cap)
+    hi_ext = np.clip(hi_ext, -finite_cap, finite_cap)
+    col_min = np.clip(np.min(train_matrix, axis=0), -finite_cap, finite_cap)
+    col_max = np.clip(np.max(train_matrix, axis=0), -finite_cap, finite_cap)
+    lower = np.clip(lower, -finite_cap, finite_cap)
+    upper = np.clip(upper, -finite_cap, finite_cap)
     low_side = rng.random((count, train_matrix.shape[1])) < 0.5
     samples = np.empty((count, train_matrix.shape[1]), dtype=float)
     # 逐列区间采样（外点必须落在包围盒之外）。
     for column in range(train_matrix.shape[1]):
-        below = rng.uniform(lo_ext[column], min(lower[column], np.min(train_matrix[:, column])), size=count)
-        above = rng.uniform(max(upper[column], np.max(train_matrix[:, column])), hi_ext[column], size=count)
+        below_lo, below_hi = sorted((lo_ext[column], min(lower[column], col_min[column])))
+        above_lo, above_hi = sorted((max(upper[column], col_max[column]), hi_ext[column]))
+        below = rng.uniform(below_lo, below_hi, size=count)
+        above = rng.uniform(above_lo, above_hi, size=count)
         samples[:, column] = np.where(low_side[:, column], below, above)
     return samples
 

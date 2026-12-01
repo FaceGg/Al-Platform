@@ -2588,6 +2588,9 @@ def _execute_anomaly_job(
         removed_columns[str(condition_column)] = "condition_column"
 
     # 无监督特征专项清洗（方案 §3.4 S2）：全 NaN 列与常数列毒害距离模型，直接剔除。
+    # 标识符类列（ID/序号）同剔：唯一值≈全行且量级巨大（如 2.1e18 的主键序号）
+    # ——进入合成异常构造会在 numpy uniform 内部整数换算时溢出，报「high - low
+    # range exceeds valid bounds」（任务 c3cbd2fc 实测）；对无监督模型也是纯噪声。
     usable_columns: list[str] = []
     for column in feature_columns:
         values = frame[column]
@@ -2596,6 +2599,13 @@ def _execute_anomaly_job(
         elif values.nunique(dropna=True) <= 1:
             removed_columns[str(column)] = "constant"
         else:
+            notna = values.dropna()
+            if (
+                values.nunique(dropna=True) / max(1, len(notna)) > 0.98
+                and float(notna.abs().max()) > 1e12
+            ):
+                removed_columns[str(column)] = "identifier_like"
+                continue
             usable_columns.append(column)
     feature_columns = usable_columns
     if not feature_columns:

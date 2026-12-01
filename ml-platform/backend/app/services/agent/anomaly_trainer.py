@@ -179,6 +179,21 @@ def _train_single(frame, hints: dict, contamination: float, full_data: bool) -> 
         matrix = usable_frame.to_numpy(dtype=float)
         usable_columns = [str(name) for name in usable_frame.columns]
         fidelity["removed_constant_columns"] = constant_columns
+    # 标识符类列剔除（与引擎清洗同语义）：唯一值≈全行且量级巨大（如 2.1e18
+    # 的主键序号）——进合成基准 uniform 采样会在 numpy 内部整数换算时溢出
+    # （任务 c3cbd2fc 实测「high - low range exceeds valid bounds」），对
+    # 无监督模型也是纯噪声。
+    identifier_columns = [
+        str(name) for name in _source.columns
+        if str(name) not in constant_columns
+        and _source[name].nunique(dropna=True) / max(1, _source[name].notna().sum()) > 0.98
+        and float(_source[name].dropna().abs().max()) > 1e12
+    ]
+    if identifier_columns:
+        usable_frame = _source.drop(columns=identifier_columns)
+        matrix = usable_frame.to_numpy(dtype=float)
+        usable_columns = [str(name) for name in usable_frame.columns]
+        fidelity["removed_identifier_columns"] = identifier_columns
     # 保护上限与监督侧同语义：关闭全量时 2 万行抽样（正常数据海量，
     # 抽样评估的合成基准统计量依然稳定）。
     if not full_data and len(matrix) > 20000:
