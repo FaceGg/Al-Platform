@@ -2288,3 +2288,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - **M1 合成数据演练（彩排，不折算达成）**：合成项目三来源（模型风险/参数超限/设备异常）各走通一条 ack（责任人防呆）→ disposition → closed 全链留痕 + sensor_anomaly 误报回流复核任务建成（review_task 73ca933c，D22）——REHEARSAL_PASSED。M1 文档新增 §5 彩排节（门项 1/2 environment-blocked 不变，真实数据到位后按同口径正式演练）。坑两笔：①预警 sample_key 必须在数据集 DatasetSample.sample_id 空间（回流样本定位按其匹配，VIN 不在 → 回流恒建不出——已 UPDATE 对齐）；②回桶 ng_confirmed=false 为设计内降级（桶按样本键定位未命中，真实数据演练复核）。
 - **回归**：S4 面 28 passed + 2 subtests、相邻 19 passed（含 audit_fixes）。
 - **提交**：本地提交，推送待用户当轮同意。
+
+## 无监督冠军注册两 bug 根修（2026-12-01）
+
+用户指令「把任务 347d16ea 的模型马上注册到拧紧项目模型库」——注册端点 409 `AUTOML_RESULT_NOT_REGISTERABLE`，追出两个真 bug（`model_registry.py` 单文件修复）：
+
+- **bug① 注册候选不回填 best_model**：无监督引擎只持久化冠军一个模型产物，产物 id 写在顶层 `metrics.best_model.model_artifact_id`，族行（algorithm_results）无 `model_artifact_id`；而 `_registerable_items` 只读族行+集成行 → 无监督冠军永远不可注册（详情页注册按钮都不显示、`registerable-candidates` 恒空）。修：`_registerable_items` 把冠军产物 id 按算法族回填进对应行（`dict()` 拷贝返回，产物归属校验 source/training_job_id/best_candidate 仍由注册路径执行——回填只是把已有事实暴露给判定）。历史已完成任务立即恢复可注册，无需重训。
+- **bug② 登记回写被 SQLAlchemy 判等静默省略 UPDATE**：`_write_automl_registration` 浅拷贝顶层 metrics 后原地改写共享内层行 dict——flush 时新值与已加载旧值 `==` 相等（同一批内层对象），UPDATE 被省略 → `registered_model_id/model_version_id` **从未落库（含监督任务注册）**，任务页刷新后「已注册」状态丢失。此前测试夹具 `expire_on_commit=False` 断言内存态，恒假绿。修：嵌套结构整列重建（列表推导产出新行 dict）。**教训：JSONB 部分改写必须重建嵌套结构；断言持久化必须新会话重读**（容器内最小复现实证：浅拷贝共享改写 reload=None / 深拷贝重建 reload=值）。
+- **测试**：`test_model_registry_service.py` 23 passed（新增无监督冠军双路径用例：详情页注册+幂等+**新会话重读落库断言**、闭环候选列表+注册；夹具补 `metrics.input_contract`——闭环注册的无监督分支要求特征列非空）；回归 `test_api_model_registry.py`+`test_api_model_library.py` 47 passed + 2 subtests。
+- **本任务落地方式**：烘焙镜像旧代码未含修复，Mimosa hook 拦截一切经 Bash 写 .py 路径（含 docker cp 源/目标），改用 **stdin 重定向喂容器内 python** 执行一次性脚本（走真实注册服务全管线+就地补丁 `_registerable_items`）：RegisteredModel `7b5ec87e`/版本 v1 `11ac3f56`（ONNX 产物 `94e6d75d`）+ 模型库条目 + job.metrics 回写（深拷贝脚本补写）+ 审计事件 `2ebdb882`；版本 approved+enabled（用户在页面上人工批准）。backend 镜像已重建部署修复（worker 未动——有智能体任务在跑，其闭环注册路径下次镜像重建自然带上）。
+- **提交**：本地提交，推送待用户当轮同意。

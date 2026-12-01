@@ -318,6 +318,124 @@ class TestModelRegistryService(unittest.TestCase):
         self.assertIsNotNone(version.onnx_artifact_id)
         self.assertEqual(version.conversion_metadata["converter"], "ensemble")
 
+    def _anomaly_job(self):
+        """无监督冠军形态（automl_execution §anomaly）：只持久化冠军一个模型
+        产物，产物 id 在顶层 best_model.model_artifact_id，algorithm_results
+        族行不带 model_artifact_id。"""
+        from sklearn.linear_model import LogisticRegression
+
+        job = TrainingJob(
+            project_id=self.project.id,
+            user_id=self.owner.id,
+            name=f"automl-anomaly-{uuid.uuid4().hex}",
+            status="completed",
+            dataset_artifact_id=None,
+        )
+        self.db.add(job)
+        self.db.flush()
+        source_path = self.root / f"{job.id}-anomaly.joblib"
+        fitted = LogisticRegression().fit(
+            np.asarray([[0.0, 0.0], [1.0, 1.0]]), np.asarray([0, 1]),
+        )
+        schema = [{"name": "torque_ratio", "dtype": "float64"}]
+        joblib.dump({
+            "model": fitted,
+            "feature_schema": schema,
+            "target_schema": [],
+            "input_contract": {
+                "task_type": "anomaly_detection", "target_columns": [],
+                "input_columns": ["torque_ratio"], "contamination": 0.01,
+            },
+            "score_stats": {"task_type": "anomaly_detection", "algorithm_id": "ocsvm"},
+        }, source_path)
+        artifact = self.artifacts.create_from_file(
+            self.project.id, source_path, source_path.name, "model",
+            metadata={
+                "source": "automl", "training_job_id": str(job.id),
+                "best_algorithm": "ocsvm", "best_candidate": "ocsvm",
+                "paradigm": "unsupervised",
+            },
+            commit=False,
+        )
+        ocsvm_row = {
+            "algorithm_id": "ocsvm", "name": "OCSVM 单类向量机", "status": "completed",
+            "params": {"nu": 0.5}, "score": 0.9987,
+            "metrics": {"synthetic_auc": 0.9987, "normal_fpr": 0.01, "stability": 0.9989},
+        }
+        iforest_row = {
+            "algorithm_id": "iforest", "name": "IsolationForest 隔离森林", "status": "completed",
+            "params": {"n_estimators": 100}, "score": 0.9922,
+            "metrics": {"synthetic_auc": 0.9922, "normal_fpr": 0.01, "stability": 0.99},
+        }
+        job.metrics = {
+            "task_type": "anomaly_detection", "paradigm": "unsupervised",
+            "best_candidate": "ocsvm", "best_algorithm": "ocsvm",
+            "best_model": {
+                "algorithm_id": "ocsvm", "model_artifact_id": str(artifact.id),
+                "aggregate": {"synthetic_auc": 0.9987, "normal_fpr": 0.01, "stability": 0.9989},
+            },
+            "input_contract": {
+                "task_type": "anomaly_detection", "target_columns": [],
+                "input_columns": ["torque_ratio"], "contamination": 0.01,
+            },
+            "algorithm_results": [ocsvm_row, iforest_row],
+            "all_results": [ocsvm_row, iforest_row],
+        }
+        self.db.commit()
+        return job, artifact
+
+    def test_unsupervised_champion_registers_via_best_model_backfill(self):
+        """无监督冠军产物 id 只在 best_model：族行无 model_artifact_id 也必须
+        可注册（详情页「注册」与闭环候选两条路径），且登记写回族行与 best_model。"""
+        real_service = ModelRegistryService(artifact_service=self.artifacts)
+        job, _artifact = self._anomaly_job()
+
+        # 详情页路径：register_automl_result
+        model, version, created = real_service.register_automl_result(
+            self.db, job=job, algorithm_id="ocsvm", actor_id=self.owner.id, commit=True,
+        )
+        self.assertTrue(created)
+        self.assertIsNotNone(version.onnx_artifact_id)
+        self.assertIsNotNone(version.source_model_library_id)
+        self.assertEqual(job.metrics["algorithm_results"][0]["model_version_id"], str(version.id))
+        self.assertEqual(job.metrics["best_model"]["model_version_id"], str(version.id))
+
+        # 新会话重读：登记必须真的落库（浅拷贝+共享内层对象会被 SQLAlchemy
+        # 判等省略 UPDATE——旧实现此处假绿）
+        fresh = self.Session()
+        try:
+            reloaded = fresh.query(TrainingJob).filter(TrainingJob.id == job.id).first()
+            self.assertEqual(
+                reloaded.metrics["algorithm_results"][0]["registered_model_id"], str(model.id),
+            )
+            self.assertEqual(
+                reloaded.metrics["algorithm_results"][0]["model_version_id"], str(version.id),
+            )
+            self.assertEqual(reloaded.metrics["best_model"]["registered_model_id"], str(model.id))
+        finally:
+            fresh.close()
+
+        # 幂等：重复注册返回已有版本
+        _model2, version2, created2 = real_service.register_automl_result(
+            self.db, job=job, algorithm_id="ocsvm", actor_id=self.owner.id, commit=True,
+        )
+        self.assertFalse(created2)
+        self.assertEqual(version2.id, version.id)
+
+    def test_unsupervised_champion_is_listed_for_closed_loop(self):
+        """闭环换模路径：无监督冠军进候选列表且 register_automl_candidate 可注册。"""
+        real_service = ModelRegistryService(artifact_service=self.artifacts)
+        job, _artifact = self._anomaly_job()
+        candidates = real_service.list_registerable_candidates(self.db, job.id)
+        self.assertEqual([row["candidate_id"] for row in candidates], ["ocsvm"])
+        version, created = real_service.register_automl_candidate(
+            self.db, task_id=job.id, candidate_id="ocsvm", model_name="闭环无监督冠军",
+            actor_id=self.owner.id, idempotency_key=f"loop-{job.id}",
+        )
+        self.db.commit()
+        self.assertTrue(created)
+        self.assertIsNotNone(version.onnx_artifact_id)
+
     def test_platform_conversion_failure_is_exposed_as_stable_registry_error(self):
         library, _artifact = self._platform_source()
         failing_service = ModelRegistryService(

@@ -87,18 +87,31 @@ class ModelRegistryService:
 
     @staticmethod
     def _write_automl_registration(job, algorithm_id: str, registered_model_id, version_id) -> None:
+        # 嵌套结构必须整列重建（列表与新行 dict）：浅拷贝+共享内层对象原地改写
+        # 时，flush 判等（旧值与新值 == 相等——同一批内层对象）会静默省略
+        # UPDATE，登记 id 从未落库（含监督任务；此前测试夹具 expire_on_commit=
+        # False 断言内存态所以一直假绿）。
         metrics = dict(job.metrics or {})
         for key in ("algorithm_results", "all_results"):
             values = metrics.get(key)
             if isinstance(values, list):
-                for item in values:
-                    if isinstance(item, dict) and str(item.get("algorithm_id")) == str(algorithm_id):
-                        item["registered_model_id"] = str(registered_model_id)
-                        item["model_version_id"] = str(version_id)
+                metrics[key] = [
+                    {
+                        **item,
+                        "registered_model_id": str(registered_model_id),
+                        "model_version_id": str(version_id),
+                    }
+                    if isinstance(item, dict) and str(item.get("algorithm_id")) == str(algorithm_id)
+                    else item
+                    for item in values
+                ]
         best = metrics.get("best_model")
         if isinstance(best, dict) and str(best.get("algorithm_id")) == str(algorithm_id):
-            best["registered_model_id"] = str(registered_model_id)
-            best["model_version_id"] = str(version_id)
+            metrics["best_model"] = {
+                **best,
+                "registered_model_id": str(registered_model_id),
+                "model_version_id": str(version_id),
+            }
         job.metrics = metrics
 
     @staticmethod
@@ -263,12 +276,25 @@ class ModelRegistryService:
     def _registerable_items(job) -> list[dict]:
         """可注册候选 = 单族摘要（algorithm_results）+ 终选层集成行（all_results
         中 algorithm_id == "ensemble"）。集成只出现在 all_results，此前三处只读
-        algorithm_results，集成永远 CANDIDATE_NOT_FOUND / MODEL_SOURCE_UNTRUSTED。"""
+        algorithm_results，集成永远 CANDIDATE_NOT_FOUND / MODEL_SOURCE_UNTRUSTED。
+
+        无监督任务（anomaly_detection 等）只持久化冠军一个模型产物，产物 id 写在
+        顶层 best_model.model_artifact_id，族行没有 model_artifact_id——按算法族
+        回填进对应行，否则无监督冠军永远 AUTOML_RESULT_NOT_REGISTERABLE（前端连
+        注册按钮都不显示）。产物归属校验（source/training_job_id/best_candidate）
+        仍由注册路径执行，回填只是把已有事实暴露给判定。"""
         metrics = job.metrics or {}
-        items = [item for item in (metrics.get("algorithm_results") or ()) if isinstance(item, dict)]
+        items = [dict(item) for item in (metrics.get("algorithm_results") or ()) if isinstance(item, dict)]
         for item in metrics.get("all_results") or ():
             if isinstance(item, dict) and str(item.get("algorithm_id")) == "ensemble":
-                items.append(item)
+                items.append(dict(item))
+        best = metrics.get("best_model")
+        if isinstance(best, dict) and best.get("model_artifact_id"):
+            best_id = str(best.get("algorithm_id") or "")
+            for item in items:
+                if str(item.get("algorithm_id") or "") == best_id and not item.get("model_artifact_id"):
+                    item["model_artifact_id"] = str(best["model_artifact_id"])
+                    break
         return items
 
     @staticmethod
