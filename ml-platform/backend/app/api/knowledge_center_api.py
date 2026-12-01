@@ -103,7 +103,12 @@ def list_bindings(
         )
     except Exception:  # noqa: BLE001
         db.rollback()
-    bindings = db.query(KBBinding).order_by(KBBinding.is_system.desc()).all()
+    # 组内按创建时间稳定排序：仅 is_system 一个排序键时组内顺序是 PG 堆序
+    # （无定义），开关 PATCH 更新行后 MVCC 堆序变化导致列表位置跳变
+    # （用户实测：切换总开关后行跑到末尾/上下乱动）。
+    bindings = db.query(KBBinding).order_by(
+        KBBinding.is_system.desc(), KBBinding.created_at.asc()
+    ).all()
     return [_binding_out(db, binding) for binding in bindings]
 
 
