@@ -2326,3 +2326,7 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - **②预览链特征合同归一+重放**（annotation_strategies.py）：智能体冠军 bundle 无 input_contract 键（只有 model/feature_schema/target_schema）→ 预览链 MODEL_CONTRACT_INVALID 恒败——`_artifact_model_package` 从 feature_schema 合成特征列合同；注入工件 metadata 的 feature_script；`_model_outputs_from_package` 缺列时同沙箱重放（行数一致+特征列齐全+可数值化才采纳，失败保留原报错）。
 - **③重放产物索引还原**：重放输出是沙箱自建 RangeIndex，直接替换 frame 会让输出 dict 键变 "0/1/2…" 而非样本 id——预览逐样本取值全 miss（MODEL_OUTPUT_INVALID 实证）——重放后 `frame.index = rows.keys()` 还原样本键。
 - **测试**：annotation_strategies 41 passed、generic/annotation 族 153 passed；backend+worker 重建部署三轮迭代（每轮浏览器实测推进一格：MODEL_INPUT_MISSING→MODEL_CONTRACT_INVALID→MODEL_OUTPUT_INVALID→最终预览完成 70087 样本/标签列 anomaly/0 待复核）。
+
+## 标注门户大任务超时链路放宽（2026-12-01，流程实测驱动）
+
+70087 样本级自动标注任务的确认/回传在门户链路三处超时（服务端实际持续处理、客户端先收到错误——本日两次实证：确认 504/502 后任务仍照常流转）：①annotator-frontend nginx `/portal/` 默认 60s 读超时 → 504——补 `proxy_read/send_timeout 600s`（对齐主平台前端，nginx.conf 入库+容器内 cp+reload+commit 双落地）；②sidecar `ANNOTATOR_INTERNAL_TIMEOUT_SECONDS` 默认 60s → compose 缺省 600s（502 同理）。另实证：7 万样本确认是纯 Python 逐样本校验（~7 分钟 CPU 满载、PG 无查询活动）——大任务确认/回传的同步处理时长随样本数线性增长，异步化留作后续优化项。

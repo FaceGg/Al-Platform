@@ -346,6 +346,9 @@ services:
       ANNOTATOR_API_ORIGIN: ${ANNOTATOR_API_ORIGIN:-http://backend:8000}
       ANNOTATOR_PUBLIC_ORIGIN: ${ANNOTATOR_PUBLIC_ORIGIN:-http://localhost:8443}
       ANNOTATOR_COOKIE_SECURE: ${ANNOTATOR_COOKIE_SECURE:-true}
+      # 大任务（数万样本级）确认/回传服务端处理可达分钟级——内部调用超时
+      # 放宽到 600s（默认 60s 曾致 502/504，服务端实际仍在继续处理）
+      ANNOTATOR_INTERNAL_TIMEOUT_SECONDS: ${ANNOTATOR_INTERNAL_TIMEOUT_SECONDS:-600}
       # A-02：与 backend 同源密钥（sidecar 签发内部令牌、backend 验签）
       ANNOTATOR_SERVICE_SECRET: ${ANNOTATOR_SERVICE_SECRET:?set ANNOTATOR_SERVICE_SECRET}
     depends_on:
