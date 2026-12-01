@@ -780,6 +780,11 @@ class AgentRunner:
             meta_hint = bool(
                 counter and counter.most_common(1)[0][1] >= META_HINT_AFTER_SAME_ERROR
             )
+            # 进入 LLM 网络调用前必须先提交：阶段/留痕写入随本事务未提交时，
+            # 事务会跨分钟级 LLM 调用保持打开（audit_chain_state 行锁随之被
+            # 持有）→ 全平台所有带审计写的 POST 在锁后排队冻死（2026-12-01
+            # 任务 e0aa24ac 实证：S2 事务 idle 6 分钟，登录/回传等 POST 全挂）。
+            self.db.commit()
             script, error, usage = run_s2(
                 self.db,
                 config=self.config,
@@ -930,6 +935,8 @@ class AgentRunner:
             kb_refs = self._kb_references(
                 list((self.guidance or {}).get("knowledge_base_ids") or [])
             )
+            # 见 _run_s2_stage 内注释：LLM 网络调用前先提交，禁止持事务跨长调用。
+            self.db.commit()
             report, error, usage = run_s1(
                 self.db,
                 config=self.config,
@@ -1265,6 +1272,8 @@ class AgentRunner:
                 # 已知样本验证——模型连门禁都不过，验证无意义）
                 pass
 
+            # 见 _run_s2_stage 内注释：LLM 网络调用前先提交，禁止持事务跨长调用。
+            self.db.commit()
             verdict, error, usage = run_s4(
                 self.db,
                 config=self.config,
