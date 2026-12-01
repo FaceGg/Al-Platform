@@ -244,6 +244,30 @@ class AgentRunner:
             ),
         }
 
+    def _note_reconnect(self, attempt: int, total: int, error) -> None:
+        """LLM 重连状态上报（前端「正在重连（第 N/10 次）」数据源）。
+
+        写 run.memory_json.reconnect（独立 Session：主事务处于阶段中间态，
+        不能混入）。写失败静默——状态展示失败不影响重试。"""
+        try:
+            from app.database import SessionLocal
+
+            with SessionLocal() as session:
+                run = session.get(AgentRun, self.run.id)
+                if run is None:
+                    return
+                memory = dict(run.memory_json or {})
+                memory["reconnect"] = {
+                    "attempt": attempt,
+                    "total": total,
+                    "error": f"{type(error).__name__}: {str(error)[:160]}" if error else None,
+                    "at": utcnow().isoformat(),
+                }
+                run.memory_json = memory
+                session.commit()
+        except Exception:  # noqa: BLE001 - 展示态上报失败不影响主流程
+            pass
+
     def _escalate(self, error_code: str, detail: str | None = None) -> AgentRun:
         # 用户已终止的 run 不再覆盖为升级态（cancelled 终态优先）
         self.db.refresh(self.run)
@@ -673,6 +697,7 @@ class AgentRunner:
                 guidance=guidance_feature,
                 task_type=self.task_type,
                 actor=self.actor,
+                on_retry=self._note_reconnect,
             )
             if not self._absorb_usage(usage):
                 raise _BudgetExceeded()
@@ -823,6 +848,7 @@ class AgentRunner:
                 task_type=self.task_type,
                 # 配方复用任务：源任务的思考/决策链（reuse 端点写入 memory）
                 recipe_trace=(self.memory or {}).get("recipe_trace"),
+                on_retry=self._note_reconnect,
             )
             s1_reasoning = (usage or {}).pop("reasoning_content", None)
             if not self._absorb_usage(usage):
@@ -1148,6 +1174,7 @@ class AgentRunner:
                 actor=self.actor,
                 data_fidelity=trainer_result.get("data_fidelity"),
                 task_type=self.task_type,
+                on_retry=self._note_reconnect,
             )
             if not self._absorb_usage(usage):
                 return self._escalate("AGENT_TOKEN_BUDGET_EXCEEDED")

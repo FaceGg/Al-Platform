@@ -92,6 +92,13 @@ export default function AgentRunDetailPage() {
       ? <span style={{ fontSize: 12 }}>{items.map((p, i) => <div key={i} className="ts">{p.length > 90 ? p.slice(0, 90) + "…" : p}</div>)}</span>
       : null;
 
+  // LLM 重连状态（runner 写 memory_json.reconnect）：活动任务重连中时显示
+  // 进行条——此前 S1 挂死重连期间状态页毫无变化，用户无法区分「正常等 LLM」
+  // 与「正在反复重试」（用户实测反馈）。
+  const reconnect = isActive
+    ? ((archive?.memory_json as { reconnect?: { attempt?: number; total?: number; error?: string; at?: string } } | null)?.reconnect ?? null)
+    : null;
+
   return (
     <AppLayout>
       <PageHeading
@@ -107,6 +114,15 @@ export default function AgentRunDetailPage() {
 
       {archive ? (
         <>
+        {isActive && reconnect && (
+          <div className="v2-panel" style={{ marginBottom: 12, padding: "10px 14px", border: "1px solid rgba(255,209,102,.5)", background: "rgba(255,209,102,.08)" }}>
+            <span style={{ fontSize: 12.5, color: "var(--v2-txt)" }}>
+              {zh ? "⚠ 大模型连接中断，正在重连" : "⚠ LLM connection lost — reconnecting"}
+              {reconnect.attempt ? `（${zh ? "第" : "attempt "}${reconnect.attempt}/${reconnect.total ?? 10}${zh ? "次" : ""}）` : ""}
+              {reconnect.error ? ` · ${reconnect.error}` : ""}
+            </span>
+          </div>
+        )}
         <div className="v2-panel" style={{ marginBottom: 12 }}>
           <h4><span className="bar" />{zh ? "基本信息" : "Overview"}</h4>
           <table className="v2-table">

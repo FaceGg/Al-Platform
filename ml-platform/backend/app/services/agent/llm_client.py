@@ -149,15 +149,17 @@ _TRANSIENT_NETWORK_ERRORS = {
     "ChunkedEncodingError",
 }
 
-# 重连策略（2026-11-08 定稿，2026-11-17 按实测链路特性调参）：网络断开与
-# 内部错误（上游 5xx/负载抖动）都自动重试。实测本机链路呈「分钟级全断/全
-# 通翻转」（通 2-5 分钟 → 断 2-5 分钟循环）：60s 长间隔的 5 次重连必然横跨
-# 整个断窗口（用户实测从未成功一次）。改为 10s 间隔 × 60 次——覆盖约 10
-# 分钟的连续断窗口，在「通窗口」（2-5 分钟）内完成调用；总进展护栏 1h 仍
-# 兜底防无限挂起。
-RECONNECT_MAX_ATTEMPTS = 60
+# 重连策略（2026-11-08 定稿；2026-11-17 调参为 10s×60 次应对「分钟级断/
+# 通翻转」链路；**2026-12-01 再次收紧为 10 次 + 连续同形态失败提前放弃**
+# ——用户实测：上游挂死形态下 60 次重试零效果且白挂 1h（心跳假活骗过
+# sweeper 无法自动恢复），提前放弃让任务尽快转升级、用户可立即重发。
+# 提前放弃带一次出口探测兜底：探测成功（网络已恢复）才继续重试。
+RECONNECT_MAX_ATTEMPTS = 10
 RECONNECT_INTERVAL_SECONDS = 10
 RECONNECT_MAX_WALL_SECONDS = 3600
+# 连续同形态失败达到该次数 → 做一次出口探测：失败=放弃（环境级故障，
+# 重试无意义）；成功=网络恢复，继续重试并重置计数。
+RECONNECT_GIVE_UP_AFTER_SAME_FORM = 5
 
 # 内部错误也重试（用户定稿）：上游服务端错误（HTTP 5xx/负载 429/网关
 # 内部异常）多为暂态——与网络断连同策略重连。仅「确定性失败」（契约/
@@ -177,6 +179,27 @@ def _is_retryable_error(error: Exception) -> bool:
     return any(hint in text for hint in _INTERNAL_RETRYABLE_HINTS)
 
 
+def _probe_egress(api_url: str) -> bool:
+    """出口探测：对上游 host:443 做一次 TCP 连接（5s 超时）。
+
+    连续同形态失败后区分「环境级故障」（出口断/上游不可达——重试无意义，
+    立即放弃）与「上游暂态」（探测成功说明网络已恢复，继续重试仍有机会）。"""
+    import socket
+    from urllib.parse import urlsplit
+
+    try:
+        host = urlsplit(api_url).hostname or ""
+    except ValueError:
+        return False
+    if not host:
+        return False
+    try:
+        socket.create_connection((host, 443), timeout=5).close()
+        return True
+    except OSError:
+        return False
+
+
 def chat_completion_with_retry(
     db: Session,
     *,
@@ -192,20 +215,29 @@ def chat_completion_with_retry(
     max_wall_seconds: int = RECONNECT_MAX_WALL_SECONDS,
     stream: bool = True,
     web_search: bool | None = None,
+    on_retry=None,
 ) -> tuple[str | None, dict, str | None]:
     """带断线重连的网关调用，返回 (reply, usage, error)。
 
     网络断连与内部错误（上游 5xx/负载暂态）自动重连：最多 ``attempts``
-    次（默认 5），每次间隔 ``interval_seconds``（默认 60s）；重试循环
+    次（默认 10），每次间隔 ``interval_seconds``（默认 10s）；重试循环
     累计超过 ``max_wall_seconds``（默认 1h）无成功返回也放弃——单阶段
     不会无限挂起（与 run 级轮询超时双保险）。确定性失败（认证/契约类）
-    立即返回不重试。"""
+    立即返回不重试。
+
+    连续 ``RECONNECT_GIVE_UP_AFTER_SAME_FORM`` 次同形态暂态失败 → 做一次
+    出口探测（对上游 host 的 TCP 连接）：探测失败 = 环境级故障，重试无
+    意义，立即放弃（不再挂满墙钟护栏）；探测成功 = 网络已恢复，重置连续
+    计数继续重试。``on_retry(attempt, total, error)`` 回调在每次进入重试
+    等待前触发（前端「正在重连」状态的数据源）。"""
     import time as _time
 
     reply: str | None = None
     usage: dict = {}
     last_error: Exception | None = None
     last_empty = False
+    same_form_streak = 0  # 连续同形态暂态失败计数
+    last_form: str | None = None
     started = _time.monotonic()
     for attempt in range(attempts):
         try:
@@ -234,11 +266,20 @@ def chat_completion_with_retry(
                 return reply, usage, None
             last_empty = True
             last_error = None
+            same_form_streak = 0
         except Exception as error:  # noqa: BLE001 - 网络断连/内部暂态重连
             if not _is_retryable_error(error):
                 return None, {}, f"llm_call_failed: {type(error).__name__}: {error}"
             last_empty = False
             last_error = error
+            form = type(error).__name__
+            same_form_streak = same_form_streak + 1 if form == last_form else 1
+            last_form = form
+        if on_retry is not None and attempt < attempts - 1:
+            try:
+                on_retry(attempt + 1, attempts, last_error)
+            except Exception:  # noqa: BLE001 - 状态上报失败不影响重试
+                pass
         if attempt < attempts - 1:
             elapsed = _time.monotonic() - started
             if elapsed + interval_seconds >= max_wall_seconds:
@@ -252,6 +293,18 @@ def chat_completion_with_retry(
                 return None, usage or {}, (
                     f"llm_empty_completion (no progress for {int(elapsed)}s"
                     f" >= {max_wall_seconds}s budget, {attempt + 1} attempts)")
+            # 连续同形态失败到阈值 → 出口探测一次：失败=环境级故障，放弃
+            if (
+                last_error is not None
+                and same_form_streak >= RECONNECT_GIVE_UP_AFTER_SAME_FORM
+            ):
+                if not _probe_egress(config.api_url):
+                    return None, usage or {}, (
+                        f"llm_call_failed: {type(last_error).__name__}: {last_error}"
+                        f" (egress probe failed after {same_form_streak}"
+                        f" consecutive same-form failures, {attempt + 1} attempts)"
+                    )
+                same_form_streak = 0
             _time.sleep(interval_seconds)
     if last_error is not None:
         return None, {}, (
@@ -345,6 +398,7 @@ def run_s1(
     actor=None,
     task_type: str = "supervised",
     recipe_trace: dict | None = None,
+    on_retry=None,
 ) -> tuple[AnalysisReport | None, str | None, dict]:
     """One S1 attempt: gateway call → JSON parse → contract validation.
 
@@ -376,6 +430,7 @@ def run_s1(
         purpose="agent_s1",
         actor=actor,
         timeout_floor=AGENT_STAGE_TIMEOUT_FLOOR,
+        on_retry=on_retry,
     )
     if error:
         return None, error, usage or {}
@@ -597,6 +652,7 @@ def run_s2(
     guidance: dict | None = None,
     actor=None,
     task_type: str = "supervised",
+    on_retry=None,
 ) -> tuple[FeatureScript | None, str | None, dict]:
     """One S2 generation attempt; the caller owns sandbox execution."""
     messages = build_s2_messages(
@@ -622,6 +678,7 @@ def run_s2(
         purpose="agent_s2",
         actor=actor,
         timeout_floor=AGENT_STAGE_TIMEOUT_FLOOR,
+        on_retry=on_retry,
     )
     if error:
         return None, error, usage or {}
@@ -715,6 +772,7 @@ def run_s4(
     actor=None,
     data_fidelity: dict | None = None,
     task_type: str = "supervised",
+    on_retry=None,
 ) -> tuple[ReviewVerdict | None, str | None, dict]:
     """One S4 review attempt; verdict can never override hard gates."""
     messages = build_s4_messages(
@@ -738,6 +796,7 @@ def run_s4(
         purpose="agent_s4",
         actor=actor,
         timeout_floor=AGENT_STAGE_TIMEOUT_FLOOR,
+        on_retry=on_retry,
     )
     if error:
         return None, error, usage or {}
