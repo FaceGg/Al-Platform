@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from dataclasses import asdict
 from dataclasses import dataclass, field
 import hashlib
+import logging
 from itertools import islice
 import json
 import math
@@ -31,6 +32,8 @@ from app.services.weighted_clustering import (
     build_weighted_clusters,
     build_weighted_clusters_streaming,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class StrategyConfigError(ValueError):
@@ -532,6 +535,26 @@ def _artifact_model_package(db, project_id, artifact_id):
         package = joblib.load(path)
     if not isinstance(package, Mapping) or package.get("model") is None:
         raise StrategyConfigError("model artifact package is invalid", "MODEL_ARTIFACT_INVALID")
+    # 智能体 S3 冠军 bundle 无 input_contract 键（只有 model/feature_schema/
+    # target_schema）——从 feature_schema 合成特征列合同，否则预览链
+    # _model_outputs_from_package 直接 MODEL_CONTRACT_INVALID（2026-12-01
+    # 流程实测：冠军模型自动标注预览恒失败）。
+    contract = package.get("input_contract")
+    if not isinstance(contract, Mapping) or not (
+        contract.get("feature_columns") or contract.get("input_columns")
+    ):
+        schema_names = [
+            str(item.get("name")) if isinstance(item, dict) else str(item)
+            for item in (package.get("feature_schema") or [])
+        ]
+        if schema_names:
+            package = {**package, "input_contract": {"feature_columns": schema_names}}
+    # S2 特征工程脚本随工件 metadata 落盘（runner._persist_s3_champion）：
+    # 注入预览包供 _model_outputs_from_package 缺列时同沙箱重放（与执行期
+    # load_registered_annotation_model 同口径）。
+    source_script = str((artifact.metadata_ or {}).get("feature_script") or "").strip()
+    if source_script and not package.get("feature_script"):
+        package = {**package, "feature_script": source_script}
     return package
 
 
@@ -565,6 +588,39 @@ def _model_outputs_from_package(package: Mapping[str, object], rows: Mapping[str
         raise StrategyConfigError("model artifact input contract is invalid", "MODEL_CONTRACT_INVALID")
     frame = pd.DataFrame.from_dict(rows, orient="index")
     missing = [column for column in feature_columns if column not in frame.columns]
+    if missing and str(package.get("feature_script") or "").strip():
+        # S2 特征工程重放（2026-12-01）：原始数据缺生成列时按随冠军工件落盘的
+        # 定稿脚本同沙箱重放补齐（与执行期 annotation_feature_frame 同口径）。
+        # 重放产物必须行数一致且特征列齐全且可数值化，否则视为失败保留原报错。
+        from app.services.agent.sandbox import run_sandbox
+
+        replay = run_sandbox(str(package["feature_script"]), frame, timeout_seconds=300)
+        replay_ok = (
+            replay.ok
+            and isinstance(replay.output, pd.DataFrame)
+            and len(replay.output) == len(frame)
+            and all(column in replay.output.columns for column in feature_columns)
+        )
+        if replay_ok:
+            try:
+                frame = replay.output.loc[:, list(feature_columns)].apply(
+                    pd.to_numeric, errors="raise"
+                )
+                # 重放产物索引是沙箱自建的 RangeIndex——必须还原为预览样本键
+                # （rows 的 index），否则输出 dict 的键变成 "0/1/2…" 而非样本
+                # id，预览逐样本取值全部 miss（MODEL_OUTPUT_INVALID 实证）。
+                frame.index = pd.Index(list(rows.keys()))
+                missing = []
+            except (KeyError, TypeError, ValueError):
+                logger.warning(
+                    "preview feature replay output not numeric-capable", exc_info=True,
+                )
+        else:
+            logger.warning(
+                "preview feature replay failed: ok=%s rows_match=%s",
+                replay.ok,
+                isinstance(replay.output, pd.DataFrame) and len(replay.output) == len(frame),
+            )
     if missing:
         listed = ", ".join(str(column) for column in missing[:10]) + (" ..." if len(missing) > 10 else "")
         raise StrategyConfigError(

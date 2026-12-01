@@ -2317,3 +2317,12 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 ## 首页门户重设计（2026-12-01）
 
 用户指令「重新设计首页门户布局与样式」——保持 v2 设计令牌与数据接线（测试合同 .v2-card/h3 标题/.v2-badge/空态文案全保留），四块重造：①**hero 升级为渐变横幅卡**（双 radial 品牌色晕+日期 overline+大标题问候+slogan 渐变 em；右侧裸文字改三枚状态胶囊「后端 API/基础服务/大模型」带状态点与发光）；②**快捷栏改「1 主 + 4 次」**——「新建智能体建模任务」蓝色渐变实底主按钮（flex 1.5+投影），其余白卡次级；③**中心卡重造**——卡根挂色类供 `--v2-band` 主题变量（覆盖回卡体背景防染色），::before 顶部 3px 主题色带、图标 40px、chips 限 4 个+「+N」虚线追加、stat 徽章化胶囊、go 悬停显形；**末卡落单横条版式**（`:last-child:nth-child(odd)` grid-column 1/-1 + grid-areas icon|title/stat|desc|chips——修复 4+1 布局右侧空缺）；④公告/健康度改列表行样式（.v2-anno-row/.v2-health-row，虚线分隔+日期右对齐）。前端 7 用例适配（deepseek-chat 断言改 findAll ≥1——hero 胶囊与健康度两处合法展示）、全量 675 passed+tsc 0 错；本地 build+docker cp+commit 部署（BuildKit 陈旧缓存规避），1440 视口整页截图验收。
+
+## 智能体冠军→自动标注链三处补齐（2026-12-01，流程实测驱动）
+
+用户全流程测试（无监督→固化→部署→自动标注→回传→存数据→监督建模）在「自动标注任务创建」连撞三处缺口，逐一根修：
+
+- **①创建校验放行可重放模型**（generic_tasks.py）：数据集缺 18 列模型输入列时，若模型版本 conversion_metadata 随身 feature_script（S2 定稿特征脚本，注册时随冠军工件透传），不再硬拦 MODEL_INPUT_MISSING——执行期 annotation_feature_frame 已按「行数一致+特征列齐全」验收（221466e7 既有机制）；无脚本仍快速失败。
+- **②预览链特征合同归一+重放**（annotation_strategies.py）：智能体冠军 bundle 无 input_contract 键（只有 model/feature_schema/target_schema）→ 预览链 MODEL_CONTRACT_INVALID 恒败——`_artifact_model_package` 从 feature_schema 合成特征列合同；注入工件 metadata 的 feature_script；`_model_outputs_from_package` 缺列时同沙箱重放（行数一致+特征列齐全+可数值化才采纳，失败保留原报错）。
+- **③重放产物索引还原**：重放输出是沙箱自建 RangeIndex，直接替换 frame 会让输出 dict 键变 "0/1/2…" 而非样本 id——预览逐样本取值全 miss（MODEL_OUTPUT_INVALID 实证）——重放后 `frame.index = rows.keys()` 还原样本键。
+- **测试**：annotation_strategies 41 passed、generic/annotation 族 153 passed；backend+worker 重建部署三轮迭代（每轮浏览器实测推进一格：MODEL_INPUT_MISSING→MODEL_CONTRACT_INVALID→MODEL_OUTPUT_INVALID→最终预览完成 70087 样本/标签列 anomaly/0 待复核）。
