@@ -2343,3 +2343,5 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - **验收→存数据**：accept 首试 4 分钟病态查询（批量插入后 PG 统计过期致坏计划）——ANALYZE 四表后 **21.6s 完成 accepted**（validated 70087）；export-dataset → 数据集 `拧紧-自动标注结果-e5c0d43a`（4bf1c00c，70087×18，标签列 anomaly：1.0=48817 / -1.0=21270）。
 - **监督建模**：实验 supervised-flow-e5c0 + AutoML 任务 249a4e13（target=anomaly，classification，light/600s）训练中。
 - **流程坑清单**：Git Bash 中文 body 必炸（--data-binary 文件）；批量插入后必 ANALYZE 再跑 join；uvicorn 段错误无堆栈只能 DB 产物断点定位；worker celery 消费停滞时先查 unacked 队列再补派（幂等护栏兜底）。
+
+**全流程终态（同日续）**：监督任务 249a4e13 **completed**（~3 分钟，GBDT_v1/LightGBM 冠军：AUC 0.9891 / F1 0.9552 / 少数类召回 0.9074——自动标注数据闭环训练出高质量监督模型，全链 8 步全部贯通）。**遗留两项登记**：①cast-deployment HTTP 段错误（P1，uvicorn worker 确定性崩、仅 HTTP 线程上下文触发、探针全通、根因未定位）；②智能体冠军部署的在线 predict 500（TypeError float() got list——serving 层对 IF ONNX 输出形状/输入包装的处理问题，模式校验已过、推理崩溃；自动标注链不受影响——走注册模型加载非部署推理）。
