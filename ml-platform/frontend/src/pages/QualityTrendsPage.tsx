@@ -53,8 +53,9 @@ export default function QualityTrendsPage() {
     const points = data?.trend?.points ?? [];
     return {
       tooltip: { trigger: "axis" },
-      legend: { data: [zh ? "NG 率" : "NG rate", zh ? "预警" : "Alerts", zh ? "SPC 超限" : "SPC exceed"] },
-      grid: { left: 56, right: 16, top: 32, bottom: 28 },
+      // echarts 6.1.0：顶部图例必须显式 top: 0 才渲染（同 QualityDashboardPage 注释）
+      legend: { top: 0, data: [zh ? "NG 率" : "NG rate", zh ? "预警" : "Alerts", zh ? "SPC 超限" : "SPC exceed"] },
+      grid: { left: 56, right: 16, top: 36, bottom: 28 },
       xAxis: { type: "category", data: points.map((point) => point.date.slice(5)) },
       yAxis: [
         { type: "value", minInterval: 1, name: zh ? "条" : "count" },
@@ -80,8 +81,8 @@ export default function QualityTrendsPage() {
     const items = data?.pareto?.items ?? [];
     return {
       tooltip: { trigger: "axis" },
-      legend: { data: [zh ? "发生次数" : "Occurrences", zh ? "累计占比" : "Cumulative"] },
-      grid: { left: 56, right: 56, top: 32, bottom: 64 },
+      legend: { top: 0, data: [zh ? "发生次数" : "Occurrences", zh ? "累计占比" : "Cumulative"] },
+      grid: { left: 56, right: 56, top: 36, bottom: 64 },
       xAxis: { type: "category", data: items.map((item) => item.label), axisLabel: { rotate: 30, interval: 0 } },
       yAxis: [
         { type: "value", minInterval: 1 },
@@ -150,10 +151,10 @@ export default function QualityTrendsPage() {
         />
         <StaleBanner stale={stale} />
         <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-          <Col span={6}><Card size="small"><Statistic title={zh ? "产量" : "Produced"} value={totals?.total ?? 0} /></Card></Col>
-          <Col span={6}><Card size="small"><Statistic title={zh ? "已确认 NG" : "Confirmed NG"} value={totals?.confirmed_ng ?? 0} valueStyle={{ color: "#cf1322" }} /></Card></Col>
-          <Col span={6}><Card size="small"><Statistic title={zh ? "NG 率" : "NG rate"} formatter={() => percentText(totals?.ng_rate)} /></Card></Col>
-          <Col span={6}><Card size="small"><Statistic title={zh ? "SPC 超限" : "SPC exceed"} value={totals?.spc_exceed ?? 0} /></Card></Col>
+          <Col xs={12} sm={6}><Card size="small"><Statistic title={zh ? "产量" : "Produced"} value={totals?.total ?? 0} /></Card></Col>
+          <Col xs={12} sm={6}><Card size="small"><Statistic title={zh ? "已确认 NG" : "Confirmed NG"} value={totals?.confirmed_ng ?? 0} valueStyle={{ color: "#cf1322" }} /></Card></Col>
+          <Col xs={12} sm={6}><Card size="small"><Statistic title={zh ? "NG 率" : "NG rate"} formatter={() => percentText(totals?.ng_rate)} /></Card></Col>
+          <Col xs={12} sm={6}><Card size="small"><Statistic title={zh ? "SPC 超限" : "SPC exceed"} value={totals?.spc_exceed ?? 0} /></Card></Col>
         </Row>
         <Row gutter={[16, 16]}>
           <Col span={24}>

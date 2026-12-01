@@ -67,8 +67,10 @@ export default function QualityDashboardPage() {
     const points = data?.trend?.points ?? [];
     return {
       tooltip: { trigger: "axis" },
-      legend: { data: [zh ? "产量" : "Produced", zh ? "异常" : "Anomaly", zh ? "预警" : "Alerts", zh ? "确认 NG" : "Confirmed NG"] },
-      grid: { left: 48, right: 16, top: 32, bottom: 28 },
+      // echarts 6.1.0：legend 不显式给 top 时默认位置失效、整个图例不渲染
+      // （2026-12-01 像素级实测），顶置图例一律显式 top: 0，grid 预留一行图例高度。
+      legend: { top: 0, data: [zh ? "产量" : "Produced", zh ? "异常" : "Anomaly", zh ? "预警" : "Alerts", zh ? "确认 NG" : "Confirmed NG"] },
+      grid: { left: 48, right: 16, top: 36, bottom: 28 },
       xAxis: { type: "category", data: points.map((point) => point.date.slice(5)) },
       yAxis: { type: "value", minInterval: 1 },
       series: [
@@ -85,8 +87,9 @@ export default function QualityDashboardPage() {
     return {
       tooltip: { trigger: "item" },
       legend: { bottom: 0 },
+      // 饼体上收，给底部图例留出一行高度，避免图例贴边被裁/与饼体重叠
       series: [{
-        type: "pie", radius: ["40%", "70%"], center: ["50%", "45%"],
+        type: "pie", radius: ["38%", "62%"], center: ["50%", "42%"],
         data: (["warning", "high", "critical"] as const).map((key) => ({
           name: ALERT_LABELS.severity[lang][key], value: bySeverity[key] ?? 0,
         })),
@@ -127,7 +130,8 @@ export default function QualityDashboardPage() {
         <StaleBanner stale={data?.stale} />
         <Row gutter={[16, 16]}>
           {kpis.map((kpi) => (
-            <Col span={4} key={kpi.key}>
+            // 响应式：窄屏 2/3 张一行，避免「AI+SPC 预警」等标题折成三行（2026-12-01 实测）
+            <Col xs={12} sm={8} lg={4} key={kpi.key}>
               <Card
                 hoverable
                 size="small"
@@ -168,7 +172,7 @@ export default function QualityDashboardPage() {
               <Table
                 rowKey="id" size="small" pagination={false}
                 dataSource={data?.recent ?? []}
-                onRow={(row) => ({ onClick: () => navigate(`/quality/disposition?alert=${row.id}`), style: { cursor: "pointer" } })}
+                onRow={(row) => ({ onClick: () => navigate(`/quality/disposition?alert=${row.id}&project=${projectId ?? ""}`), style: { cursor: "pointer" } })}
                 columns={[
                   { title: zh ? "时间" : "Time", dataIndex: "created_at", width: 150, render: (value: string | null) => (value ? formatLocalTime(value) : "-") },
                   { title: zh ? "预警" : "Alert", dataIndex: "title", ellipsis: true },

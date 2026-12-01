@@ -109,7 +109,8 @@ export default function QualitySpcPage() {
     const labels = payload.points.map((point) => (point.occurred_at ? point.occurred_at.slice(5, 16) : `#${point.index}`));
     return {
       grid: { left: 56, right: 20, top: 40, bottom: 56 },
-      legend: { data: [zh ? "测量值" : "Value", "UCL", zh ? "中心线" : "Center", "LCL"] },
+      // echarts 6.1.0：顶部图例必须显式 top: 0 才渲染（同 QualityDashboardPage 注释）
+      legend: { top: 0, data: [zh ? "测量值" : "Value", "UCL", zh ? "中心线" : "Center", "LCL"] },
       xAxis: { type: "category", data: labels, axisLabel: { rotate: 30, interval: 0 } },
       yAxis: { type: "value", scale: true },
       series: [

@@ -41,11 +41,20 @@ export default function QualityDispositionPage() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [activeAlertId, setActiveAlertId] = useState<string | null>(null);
 
-  // 预警中心跳转过来时直接打开对应预警的处置抽屉
+  // 预警中心跳转过来时直接打开对应预警的处置抽屉；
+  // 跳转链接同时携带 &project=<预警所属项目>，避免本页默认选中的第一个项目
+  // 与预警归属项目不一致时抽屉 404（2026-12-01 实测）。
   useEffect(() => {
     const target = searchParams.get("alert");
     if (target) setActiveAlertId(target);
   }, [searchParams]);
+
+  // URL 指定项目优先于 lookups 的「第一个项目」默认值；仅在项目尚未解析时
+  // 对齐一次，避免用户手动切换项目后被 URL 回填覆盖。
+  useEffect(() => {
+    const urlProject = searchParams.get("project");
+    if (urlProject && projectId === null) setProjectId(urlProject);
+  }, [searchParams, projectId, setProjectId]);
 
   useEffect(() => {
     apiClient.get("/auth/me").then((res) => setCurrentUserId(String(res.data?.id ?? "")))
@@ -194,10 +203,10 @@ export default function QualityDispositionPage() {
           }
         />
         <Row gutter={16} style={{ marginBottom: 16 }}>
-          <Col span={6}><Card size="small"><Statistic title={zh ? "处置中" : "In handling"} value={counts.handling} /></Card></Col>
-          <Col span={6}><Card size="small"><Statistic title={zh ? "待复核" : "Review pending"} value={counts.review} /></Card></Col>
-          <Col span={6}><Card size="small"><Statistic title={zh ? "SLA 超时" : "SLA overdue"} value={counts.overdue} valueStyle={{ color: counts.overdue > 0 ? "#cf1322" : undefined }} /></Card></Col>
-          <Col span={6}><Card size="small"><Statistic title={zh ? "已关闭" : "Closed"} value={counts.closed} /></Card></Col>
+          <Col xs={12} sm={6}><Card size="small"><Statistic title={zh ? "处置中" : "In handling"} value={counts.handling} /></Card></Col>
+          <Col xs={12} sm={6}><Card size="small"><Statistic title={zh ? "待复核" : "Review pending"} value={counts.review} /></Card></Col>
+          <Col xs={12} sm={6}><Card size="small"><Statistic title={zh ? "SLA 超时" : "SLA overdue"} value={counts.overdue} valueStyle={{ color: counts.overdue > 0 ? "#cf1322" : undefined }} /></Card></Col>
+          <Col xs={12} sm={6}><Card size="small"><Statistic title={zh ? "已关闭" : "Closed"} value={counts.closed} /></Card></Col>
         </Row>
         <Card>
           <Table

@@ -223,7 +223,7 @@ export default function QualityMonitorPage() {
                       {card.latest_alert && (
                         <Typography.Link
                           data-testid={`latest-${card.code}`}
-                          onClick={() => navigate(`/quality/disposition?alert=${card.latest_alert?.id}`)}
+                          onClick={() => navigate(`/quality/disposition?alert=${card.latest_alert?.id}&project=${projectId ?? ""}`)}
                         >
                           <Tag color={SEVERITY_COLOR[card.latest_alert.severity as AlertSeverity]}>
                             {ALERT_LABELS.severity[lang][card.latest_alert.severity as AlertSeverity] ?? card.latest_alert.severity}

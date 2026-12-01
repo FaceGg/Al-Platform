@@ -123,6 +123,9 @@ export default function AlertDispositionDrawer({
 
   const load = useCallback(() => {
     if (!alertId) { setDetail(null); setCriteria([]); setWaveform(null); return; }
+    // 项目尚未解析（预警中心跳转直达时先于 /projects 返回）不发请求：
+    // 空项目段会命中 /projects//quality-alerts/... 的 404（2026-12-01 实测）。
+    if (!projectId) return;
     getQualityAlert(projectId, alertId).then((data) => {
       setDetail(data);
       setAssignee((current) => current ?? data.assigned_to ?? undefined);

@@ -98,7 +98,9 @@ export default function QualityAlertsPage() {
     });
   }, [projectId, filters.include_demo, total, load]);
 
-  const openDisposition = (alertId: string) => navigate(`/quality/disposition?alert=${alertId}`);
+  // 携带项目参数：处置工作台独立默认取第一个项目，预警若属其他项目会 404
+  const openDisposition = (alertId: string) =>
+    navigate(`/quality/disposition?alert=${alertId}&project=${projectId ?? ""}`);
 
   const confirmMany = async (targets: QualityAlert[]) => {
     if (!assignee || !projectId) return;
@@ -271,12 +273,12 @@ export default function QualityAlertsPage() {
           }
         />
         <Row gutter={16} style={{ marginBottom: 16 }}>
-          <Col span={4}><Card size="small"><Statistic title={zh ? "待确认" : "Open"} value={summary.open} valueStyle={{ color: "#cf1322" }} /></Card></Col>
-          <Col span={4}><Card size="small"><Statistic title={zh ? "处理中" : "Handling"} value={summary.handling} /></Card></Col>
-          <Col span={4}><Card size="small"><Statistic title={zh ? "待复核" : "Review"} value={summary.review} /></Card></Col>
-          <Col span={4}><Card size="small"><Statistic title={zh ? "SLA 超时" : "SLA overdue"} value={summary.overdue} valueStyle={{ color: summary.overdue > 0 ? "#cf1322" : undefined }} /></Card></Col>
-          <Col span={4}><Card size="small"><Statistic title={zh ? "今日新增" : "New today"} value={summary.today} /></Card></Col>
-          <Col span={4}>
+          <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "待确认" : "Open"} value={summary.open} valueStyle={{ color: "#cf1322" }} /></Card></Col>
+          <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "处理中" : "Handling"} value={summary.handling} /></Card></Col>
+          <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "待复核" : "Review"} value={summary.review} /></Card></Col>
+          <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "SLA 超时" : "SLA overdue"} value={summary.overdue} valueStyle={{ color: summary.overdue > 0 ? "#cf1322" : undefined }} /></Card></Col>
+          <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "今日新增" : "New today"} value={summary.today} /></Card></Col>
+          <Col xs={12} sm={8} lg={4}>
             <Card size="small" style={{ height: "100%" }}>
               <Button type="link" style={{ padding: 0 }} onClick={() => navigate("/quality/sops?tab=rules")}>
                 {zh ? "配置预警规则" : "Alert rules"}
