@@ -194,6 +194,16 @@ def _train_single(frame, hints: dict, contamination: float, full_data: bool) -> 
         matrix = usable_frame.to_numpy(dtype=float)
         usable_columns = [str(name) for name in usable_frame.columns]
         fidelity["removed_identifier_columns"] = identifier_columns
+    # 行级 NaN 剔除（与引擎 _execute_anomaly_job 同口径，2026-12-01 任务
+    # c3cbd2fc 实证）：含部分 NaN 的列（如单轴工位「二轴实际扭矩」55.6% NaN）
+    # 会被列级清洗放行，但 NaN 在合成基准统计里传播成 NaN 区间——uniform
+    # 报「high - low range exceeds valid bounds」；iforest/ocsvm fit 也不
+    # 接受 NaN。处置=剔除不完整记录并留痕（不填充，不造数据）。
+    _partial_nan = _source.isna().any(axis=1)
+    if bool(_partial_nan.any()):
+        fidelity["dropped_nan_rows"] = int(_partial_nan.sum())
+        _source = _source.loc[~_partial_nan]
+        matrix = _source[usable_columns].to_numpy(dtype=float)
     # 保护上限与监督侧同语义：关闭全量时 2 万行抽样（正常数据海量，
     # 抽样评估的合成基准统计量依然稳定）。
     if not full_data and len(matrix) > 20000:

@@ -22,6 +22,8 @@ from app.services.automl_anomaly import (
     ANOMALY_ACCEPTANCE_FPR_TOLERANCE,
     ANOMALY_DEFAULT_CONTAMINATION,
     AnomalyScoreCalibrator,
+    _build_uniform_outliers,
+    _column_fences,
     build_synthetic_benchmark,
     evaluate_anomaly_candidate,
     evaluate_anomaly_gates,
@@ -201,6 +203,48 @@ def test_uniform_outliers_leave_the_normal_domain():
 def test_benchmark_rejects_degenerate_input():
     with pytest.raises(ValueError):
         build_synthetic_benchmark(np.empty((0, 3)), np.empty((0, 3)), random_seed=42)
+
+
+def test_uniform_outliers_partial_nan_column_does_not_overflow():
+    """含部分 NaN 的列不再毒化均匀外点构造（任务 c3cbd2fc 二段根因）。
+
+    「二轴实际扭矩」55.6% NaN 的列此前让 min/max/quantile 传播 NaN——
+    uniform(nan, nan) 抛 OverflowError「high - low range exceeds valid
+    bounds」。nan-safe 统计 + 逐列退化后必须不崩且输出无 NaN。
+    """
+    rng = np.random.default_rng(7)
+    matrix = rng.normal(size=(600, 3)) * 10
+    matrix[300:, 2] = np.nan  # 复现任务形态：过半 NaN（单轴工位无二轴扭矩）
+    outliers = _build_uniform_outliers(matrix, count=120, rng=np.random.default_rng(42))
+    assert outliers.shape == (120, 3)
+    assert np.isfinite(outliers).all()
+    # 非 NaN 列保持外点语义：至少越出该列数据域一次。
+    lo = float(np.nanmin(matrix[:, 0]))
+    hi = float(np.nanmax(matrix[:, 0]))
+    assert ((outliers[:, 0] < lo) | (outliers[:, 0] > hi)).mean() >= 0.9
+
+
+def test_benchmark_end_to_end_with_partial_nan_column():
+    """全基准构建（uniform + perturbation + combinatorial）NaN 列不崩不漏。"""
+    rng = np.random.default_rng(11)
+    matrix = rng.normal(size=(500, 3))
+    matrix[250:, 1] = np.nan  # 部分NaN列（复现 c3cbd2fc 形态）
+    train, holdout = matrix[:400], matrix[400:]
+    benchmark = build_synthetic_benchmark(train, holdout, random_seed=42)
+    for name in ("uniform_outliers", "perturbations", "combinatorial"):
+        block = getattr(benchmark, name)
+        assert np.isfinite(block).all(), f"{name} leaked NaN"
+
+
+def test_column_fences_all_nan_column_degrades_without_crash():
+    """全 NaN 列 fence 退化为 NaN（由下游逐列防御接住），不抛异常。"""
+    matrix = np.array(
+        [[1.0, np.nan], [3.0, np.nan], [5.0, np.nan], [7.0, np.nan]]
+    )
+    lower, upper = _column_fences(matrix)
+    assert np.isfinite(lower[0]) and np.isfinite(upper[0])
+    # 第二列全 NaN：fence 为 NaN，由 _build_uniform_outliers 逐列防御退化。
+    assert np.isnan(lower[1]) and np.isnan(upper[1])
 
 
 # ---------------------------------------------------------------------------

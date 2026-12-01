@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -105,12 +106,20 @@ def _column_fences(train_matrix: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
     IQR=0（常数列）时以 std 兜底；引擎执行层已剔除常数列，此兜底
     仅服务直接调用基准构建的单测路径。
+    nan-safe（2026-12-01，任务 c3cbd2fc 二段根因）：含 NaN 列的
+    quantile/std 会传播 NaN（fence 全 NaN → uniform 区间 NaN → 同一个
+    「range exceeds valid bounds」），故统计一律走 nan 系；全 NaN 列的
+    fence 仍为 NaN，由下游逐列防御退化（不在此强造值）。
     """
-    q1 = np.quantile(train_matrix, 0.25, axis=0)
-    q3 = np.quantile(train_matrix, 0.75, axis=0)
-    iqr = q3 - q1
-    fallback = np.maximum(np.std(train_matrix, axis=0), 1e-9)
-    width = np.where(iqr > 0, iqr, fallback)
+    with warnings.catch_warnings():
+        # 全 NaN 列的 nanquantile/nanstd 会发 All-NaN slice 警告——预期防御
+        # 路径，不污染任务日志。
+        warnings.simplefilter("ignore", RuntimeWarning)
+        q1 = np.nanquantile(train_matrix, 0.25, axis=0)
+        q3 = np.nanquantile(train_matrix, 0.75, axis=0)
+        iqr = q3 - q1
+        fallback = np.maximum(np.nanstd(train_matrix, axis=0), 1e-9)
+    width = np.where(np.nan_to_num(iqr, nan=-1.0) > 0, iqr, fallback)
     return q1 - 1.5 * width, q3 + 1.5 * width
 
 
@@ -121,18 +130,27 @@ def _build_uniform_outliers(train_matrix: np.ndarray, count: int, rng) -> np.nda
     合成基准时，扩展包围盒/区间宽度会超出 numpy Generator.uniform 的内部
     整数换算上限（OverflowError: high - low range exceeds valid bounds）。
     区间全部钳制到 ±1e300 有限范围并保证 low < high，溢出列退化为 fence
-    边缘值填充（该列的均匀外点语义由 combinatorial 形态兜底）。"""
+    边缘值填充（该列的均匀外点语义由 combinatorial 形态兜底）。
+    NaN 防御（同日二段根因，任务 c3cbd2fc 实证）：含 NaN 列的 min/max/
+    quantile 传播 NaN——uniform(nan, nan) 报的是同一个「range exceeds
+    valid bounds」（ACTUAL_TORQUE_TWO 55.6% NaN 单轴工位实证）。统计走
+    nan 系，逐列区间含非有限值或零宽时该列退化为数据域内值填充（非外点
+    语义，由 combinatorial 形态兜底）。"""
     if count <= 0:
         return np.empty((0, train_matrix.shape[1]), dtype=float)
     lower, upper = _column_fences(train_matrix)
-    lo_ext = np.min(train_matrix, axis=0) - 1.5 * (upper - lower)
-    hi_ext = np.max(train_matrix, axis=0) + 1.5 * (upper - lower)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        raw_min = np.nanmin(train_matrix, axis=0)
+        raw_max = np.nanmax(train_matrix, axis=0)
+    lo_ext = raw_min - 1.5 * (upper - lower)
+    hi_ext = raw_max + 1.5 * (upper - lower)
     # 钳制到有限安全范围（防 inf/溢出：inf 列的 fence 是 ±inf）
     finite_cap = 1e300
     lo_ext = np.clip(lo_ext, -finite_cap, finite_cap)
     hi_ext = np.clip(hi_ext, -finite_cap, finite_cap)
-    col_min = np.clip(np.min(train_matrix, axis=0), -finite_cap, finite_cap)
-    col_max = np.clip(np.max(train_matrix, axis=0), -finite_cap, finite_cap)
+    col_min = np.clip(raw_min, -finite_cap, finite_cap)
+    col_max = np.clip(raw_max, -finite_cap, finite_cap)
     lower = np.clip(lower, -finite_cap, finite_cap)
     upper = np.clip(upper, -finite_cap, finite_cap)
     low_side = rng.random((count, train_matrix.shape[1])) < 0.5
@@ -141,6 +159,14 @@ def _build_uniform_outliers(train_matrix: np.ndarray, count: int, rng) -> np.nda
     for column in range(train_matrix.shape[1]):
         below_lo, below_hi = sorted((lo_ext[column], min(lower[column], col_min[column])))
         above_lo, above_hi = sorted((max(upper[column], col_max[column]), hi_ext[column]))
+        if not all(np.isfinite(v) for v in (below_lo, below_hi, above_lo, above_hi)) or (
+            below_lo >= below_hi or above_lo >= above_hi
+        ):
+            # NaN/inf/零宽列：无法构造合法外点区间——退化为数据域内值
+            # （正常值语义），该列外点覆盖由 combinatorial 形态兜底。
+            fill = float(col_min[column]) if np.isfinite(col_min[column]) else 0.0
+            samples[:, column] = fill
+            continue
         below = rng.uniform(below_lo, below_hi, size=count)
         above = rng.uniform(above_lo, above_hi, size=count)
         samples[:, column] = np.where(low_side[:, column], below, above)
@@ -157,8 +183,16 @@ def _build_perturbations(holdout_matrix: np.ndarray, train_matrix: np.ndarray, c
     if count <= 0:
         return np.empty((0, holdout_matrix.shape[1]), dtype=float)
     multiplier = float(sigma_multiplier) if sigma_multiplier is not None else ANOMALY_PERTURBATION_SIGMA
-    rows = rng.integers(0, len(holdout_matrix), size=count)
-    sigma = np.std(train_matrix, axis=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        sigma = np.nanstd(train_matrix, axis=0)
+    # 扰动基底只取有限行（纵深防御）：含 NaN 的保留集行会把 NaN 直接带进
+    # 扰动点（NaN + noise 仍 NaN），下游 score 崩——引擎/trainer 清洗后不
+    # 应出现，但构造层保证任何输入下输出全有限。
+    finite_rows = np.flatnonzero(np.isfinite(holdout_matrix).all(axis=1))
+    if len(finite_rows) == 0:
+        return np.zeros((count, holdout_matrix.shape[1]), dtype=float)
+    rows = finite_rows[rng.integers(0, len(finite_rows), size=count)]
     noise = rng.normal(size=(count, holdout_matrix.shape[1])) * np.where(sigma > 0, sigma, 0.0)
     return holdout_matrix[rows] + multiplier * noise
 
@@ -178,8 +212,10 @@ def _build_combinatorial_anomalies(holdout_matrix: np.ndarray, train_matrix: np.
         return np.empty((0, holdout_matrix.shape[1]), dtype=float)
     n_features = holdout_matrix.shape[1]
     if n_features < 2:
-        # 单特征没有「组合」可言：退化为围栏边缘值。
+        # 单特征没有「组合」可言：退化为围栏边缘值（fence 非有限时取 0）。
         lower, upper = _column_fences(train_matrix)
+        lower = np.nan_to_num(lower, nan=0.0, posinf=1e300, neginf=-1e300)
+        upper = np.nan_to_num(upper, nan=0.0, posinf=1e300, neginf=-1e300)
         return rng.uniform(lower, upper, size=(count, n_features))
     source = np.asarray(train_matrix, dtype=float)
     samples = np.empty((count, n_features), dtype=float)
@@ -192,7 +228,14 @@ def _build_combinatorial_anomalies(holdout_matrix: np.ndarray, train_matrix: np.
                 quantile = rng.uniform(0.85, 0.98) if column == anchor else rng.uniform(0.02, 0.15)
             else:
                 quantile = rng.uniform(0.02, 0.15) if column == anchor else rng.uniform(0.85, 0.98)
-            samples[index, column] = float(np.quantile(values, quantile))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                value = float(np.nanquantile(values, quantile))
+            # 含 NaN 列（纵深防御，引擎/trainer 清洗后不应出现）：分位值
+            # 非有限时取 0，不向合成样本传播 NaN。
+            if not np.isfinite(value):
+                value = 0.0
+            samples[index, column] = value
     return samples
 
 

@@ -18,6 +18,7 @@ os.environ.setdefault("LLM_MASTER_KEY", __import__(
 ).Fernet.generate_key().decode("ascii"))
 
 import pandas as pd  # noqa: E402
+import numpy as np  # noqa: E402
 
 from app.services.agent.anomaly_trainer import anomaly_trainer  # noqa: E402
 from app.services.automl_catalog import AlgorithmUnavailable  # noqa: E402
@@ -84,6 +85,44 @@ class TestAnomalyTrainerUnavailable(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 anomaly_trainer(_frame(), None, self._hints(["autoencoder"]))
         self.assertIn("无可用异常检测算法族", str(ctx.exception))
+
+
+class TestAnomalyTrainerPartialNanRows(unittest.TestCase):
+    """行级 NaN 剔除留痕（2026-12-01，任务 c3cbd2fc 二段根因）。
+
+    含部分 NaN 的列（单轴工位「二轴实际扭矩」55.6% NaN）此前在合成基准
+    统计里传播 NaN → uniform(nan, nan) OverflowError。修复后：不完整记录
+    行级剔除并留痕 dropped_nan_rows，训练成功不崩。
+    """
+
+    def test_partial_nan_rows_dropped_and_recorded(self):
+        frame = _frame(240)
+        # 40 行第三列为 NaN（部分缺失列，非全 NaN——列级清洗不摘它）
+        frame["f3"] = [float(i) * 0.1 for i in range(240)]
+        frame.loc[frame.index[:40], "f3"] = np.nan
+        result = anomaly_trainer(frame, None, {
+            "task_type": "anomaly",
+            "algorithm_whitelist": ["iforest"],
+            "contamination": 0.05,
+            "full_data": True,
+        })
+        self.assertEqual(result["data_fidelity"]["dropped_nan_rows"], 40)
+        self.assertIn("metrics", result)
+        self.assertIsNotNone(result["metrics"].get("synthetic_auc"))
+
+    def test_mostly_nan_column_rows_below_floor_raises(self):
+        # 大比例 NaN 行剔除后低于建模下限（ANOMALY_MIN_ROWS=200）：明确报错
+        frame = _frame(240)
+        frame["f3"] = [float(i) * 0.1 for i in range(240)]
+        frame.loc[frame.index[:120], "f3"] = np.nan  # 剩 120 行 < 200
+        with self.assertRaises(ValueError) as ctx:
+            anomaly_trainer(frame, None, {
+                "task_type": "anomaly",
+                "algorithm_whitelist": ["iforest"],
+                "contamination": 0.05,
+                "full_data": True,
+            })
+        self.assertIn("at least 200", str(ctx.exception))
 
 
 if __name__ == "__main__":

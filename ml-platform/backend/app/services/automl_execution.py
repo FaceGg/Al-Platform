@@ -1973,6 +1973,7 @@ def _execute_anomaly_segment_job(
     tracking,
     dependencies: AutoMLDependencies,
     progress_state: dict | None = None,
+    dropped_nan_rows: int = 0,
 ) -> dict:
     """单段（全量或单工况）无监督训练评估（技术方案 §3.1-§3.3）。
 
@@ -2323,6 +2324,10 @@ def _execute_anomaly_segment_job(
         "steps": ["median_imputation", "standard_scaling"],
         "holdout_ratio": ANOMALY_HOLDOUT_RATIO,
         "ocsvm_max_train_rows": ANOMALY_OCSVM_MAX_TRAIN_ROWS,
+        # 行级清洗留痕（2026-12-01）：剔除含 NaN 的不完整记录数——部署推理
+        # 侧同列缺失走 median_imputation，与训练侧「记录剔除」口径的差异
+        # 必须可见（避免「训练没见过缺失值、推理默默填充」的误判）。
+        "dropped_nan_rows": int(dropped_nan_rows),
     }
     feature_schema = [{"name": str(name), "dtype": str(features[name].dtype)} for name in features.columns]
     evaluation = {
@@ -2610,10 +2615,18 @@ def _execute_anomaly_job(
     feature_columns = usable_columns
     if not feature_columns:
         raise ValueError("AutoML anomaly detection requires at least one usable numeric feature column")
-    features = frame.loc[:, feature_columns].dropna(how="all")
+    features = frame.loc[:, feature_columns].dropna()
+    # 行级 NaN 剔除（2026-12-01，任务 c3cbd2fc 二段根因）：含部分 NaN 的列
+    # （如单轴工位的「二轴实际扭矩」55.6% NaN）会被上面列级清洗当可用特征
+    # 放行，但 NaN 会在合成基准统计（min/max/quantile）传播成 NaN 区间，
+    # uniform(nan, nan) 报「high - low range exceeds valid bounds」；下游
+    # iforest/ocsvm 的 fit 同样不接受 NaN。处置=剔除不完整记录并留痕（不
+    # 填充——中位数填充会为缺失行批量造值，违反「不造数据」口径）。
+    dropped_nan_rows = int(len(frame) - len(features))
     if len(features) < ANOMALY_MIN_ROWS:
         raise ValueError(
             f"AutoML anomaly detection requires at least {ANOMALY_MIN_ROWS} rows, got {len(features)}"
+            + (f" ({dropped_nan_rows} rows dropped for missing values)" if dropped_nan_rows else "")
         )
 
     strength_estimators = {"light": 40, "medium": 80, "high": 160, "ultra": 320}
@@ -2787,6 +2800,7 @@ def _execute_anomaly_job(
             tracking=tracking,
             dependencies=dependencies,
             progress_state=progress_state,
+            dropped_nan_rows=dropped_nan_rows,
         )
         segment_payloads.append({"segment": segment_label, **payload})
         total_trials.extend(payload["trials"])
@@ -2859,6 +2873,7 @@ def _execute_anomaly_job(
                 tracking=tracking,
                 dependencies=dependencies,
                 progress_state=progress_state,
+                dropped_nan_rows=dropped_nan_rows,
             )
             global_payload["segment"] = f"{condition_column}=__FLEET_GLOBAL__"
             global_payload["fleet_global"] = True
