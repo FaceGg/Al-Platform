@@ -656,3 +656,33 @@ class TestAnomalyTrainer(unittest.TestCase):
         )
         self.assertNotIn("const_col", result["champion_features"])
         self.assertEqual(result["data_fidelity"].get("removed_constant_columns"), ["const_col"])
+
+    def test_anomaly_trainer_filters_non_numeric_columns(self):
+        """S2 产出特征表混入字符串类别列时自动剔除（任务 f5a79578 实测：
+        「底盘线」类别列使 to_numpy(float) 崩溃、任务报错）。"""
+        import numpy as np
+
+        from app.services.agent.anomaly_trainer import anomaly_trainer
+
+        rng = np.random.default_rng(7)
+        matrix = rng.normal(size=(300, 3))
+        frame = pd.DataFrame(matrix, columns=["s1", "s2", "s3"])
+        frame["底盘线"] = ["底盘线"] * 150 + ["侧围线"] * 150  # 字符串类别列
+        result = anomaly_trainer(
+            frame, None,
+            {"task_type": "anomaly", "contamination": 0.01, "full_data": True},
+        )
+        self.assertNotIn("底盘线", result["champion_features"])
+        self.assertEqual(
+            result["data_fidelity"].get("removed_non_numeric_columns"), ["底盘线"],
+        )
+        # 生存性：纯字符串列数据（剔除非数值后无特征可用）→ 明确报错而非崩溃
+        text_only = pd.DataFrame({
+            "fault": ["x"] * 10,
+            "pos": ["y"] * 10,
+        })
+        with self.assertRaises(ValueError):
+            anomaly_trainer(
+                text_only, None,
+                {"task_type": "anomaly", "contamination": 0.01, "full_data": True},
+            )

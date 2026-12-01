@@ -461,8 +461,11 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
               {zh ? "污染率（预期异常比例）" : "Contamination"}
               <input className="v2-select" style={{ width: 92 }} type="number" min={0.001} max={0.5} step={0.005}
                 value={contamination} onChange={(e) => setContamination(Number(e.target.value) || 0.01)}
-                aria-label={zh ? "污染率" : "Contamination"} title={zh ? "宁低勿高，缺省 1%" : "keep low, default 1%"} />
+                aria-label={zh ? "污染率" : "Contamination"} title={zh ? "推荐 0.005–0.01；设得过低（如 0.001）会收紧误报门禁，任务易在千分位波动上挂验收" : "recommended 0.005–0.01"} />
             </label>
+            <span style={{ fontSize: 11, color: "var(--v2-dim, #999)", marginLeft: 8 }}>
+              {zh ? "推荐 0.005–0.01（设得过低会收紧误报门禁，验收易挂）" : "recommended 0.005–0.01 (too low tightens the FPR gate)"}
+            </span>
             <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
               {zh ? "工况列（可选）" : "Condition column"}
               <select className="v2-select" style={{ minWidth: 140 }} value={conditionColumn}

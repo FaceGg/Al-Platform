@@ -140,18 +140,36 @@ def _train_single(frame, hints: dict, contamination: float, full_data: bool) -> 
     import numpy as np
     import pandas as pd
 
-    matrix = frame.to_numpy(dtype=float)
-    usable_columns = [str(name) for name in frame.columns]
+    import pandas as _pd
+
+    _source = frame if isinstance(frame, _pd.DataFrame) else _pd.DataFrame(frame)
+    # 非数值列剔除（必须最先做）：任务 8666…f5a79578 实测——S2 产出特征表
+    # 混入字符串类别列（「底盘线」），to_numpy(float) 直接崩任务。同时剔除
+    # 全 NaN 列（引擎侧同语义）。
+    non_numeric = [
+        str(name) for name in _source.columns
+        if not _pd.api.types.is_numeric_dtype(_source[name])
+    ]
+    if non_numeric:
+        _source = _source.drop(columns=non_numeric)
+    all_nan = [
+        str(name) for name in _source.columns
+        if _source[name].isna().all()
+    ]
+    if all_nan:
+        _source = _source.drop(columns=all_nan)
+
+    matrix = _source.to_numpy(dtype=float)
+    usable_columns = [str(name) for name in _source.columns]
     fidelity: dict = {
         "full_data": full_data,
+        **({"removed_non_numeric_columns": non_numeric} if non_numeric else {}),
+        **({"removed_all_nan_columns": all_nan} if all_nan else {}),
         "total_rows": int(len(matrix)),
         "paradigm": "unsupervised",
     }
     # 常数列剔除（与引擎 _execute_anomaly_job 同语义，§3.4 S2 兜底）：
     # 零方差特征毒害距离模型；StandardScaler 对常数列 scale_=1 不崩但拉低质量
-    import pandas as _pd
-
-    _source = frame if isinstance(frame, _pd.DataFrame) else _pd.DataFrame(frame)
     constant_columns = [
         str(name) for name in _source.columns
         if _source[name].nunique(dropna=True) <= 1

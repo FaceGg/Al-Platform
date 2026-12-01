@@ -1280,13 +1280,29 @@ class AgentRunner:
         gate_fail_text = "；".join(
             str(item) for item in ((last_s4 or {}).get("gate_failures") or [])[:6]
         ) or "见档案 rounds[-1].s4.gate_failures"
+        # 轮次结果分类统计（用户实测：前两轮是 LLM 评审打回、末轮才是硬门禁
+        # 失败——统一写成「均未通过硬门禁」误导归因）
+        verdict_counts: dict[str, int] = {}
+        for entry in self.memory.get("rounds", []):
+            v = entry.get("verdict")
+            if v:
+                verdict_counts[v] = verdict_counts.get(v, 0) + 1
+        verdict_summary = "、".join(
+            f"{label} {count} 轮"
+            for label, count in (
+                ("硬门禁失败", verdict_counts.get("gate_failed", 0)),
+                ("评审打回", verdict_counts.get("fail", 0)),
+                ("评审保守升级", verdict_counts.get("escalate", 0)),
+            )
+            if count
+        ) or "无"
         import json as _json
 
         return self._escalate(
             "AGENT_MAX_ROUNDS",
             detail=(
-                f"{rounds_cap} 轮迭代均未通过硬门禁。实际情况：最后一轮（第 "
-                f"{self.run.round_count} 轮）门禁未过项【{gate_fail_text}】；"
+                f"{rounds_cap} 轮迭代未获通过（{verdict_summary}）。"
+                f"最后一轮（第 {self.run.round_count} 轮）失败项【{gate_fail_text}】；"
                 f"最后一轮实测指标 {_json.dumps(last_metrics or {}, ensure_ascii=False)}。"
                 "常见原因：数据量不足/类不平衡严重/门禁阈值高于数据可达上限——"
                 "建议降低阈值、换更大数据集或检查目标列语义；人工评估后也可采纳，"
