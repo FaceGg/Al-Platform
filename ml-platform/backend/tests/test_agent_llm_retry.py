@@ -65,16 +65,17 @@ class TestChatCompletionWithRetry(unittest.TestCase):
         self.assertEqual(calls, 2)
 
     def test_transient_exhausted_after_all_reconnects(self):
-        # 调参策略（2026-12-01 收紧）：最多 10 次重连全部失败才放弃（间隔 10s）；
-        # 连续同形态失败会触发出口探测——mock 探测成功以覆盖全次数路径
+        # 调参策略（2026-12-01 用户裁定）：最多 30 次重连全部失败才放弃
+        # （间隔 10s）；连续同形态失败会触发出口探测——mock 探测成功以
+        # 覆盖全次数路径
         error = _FakeHttpxError("reset")
         error.__class__.__name__ = "ReadError"
         with mock.patch.object(llm_client, "_probe_egress", return_value=True):
-            reply, _usage, err, calls = self._call([error] * 10)
+            reply, _usage, err, calls = self._call([error] * 30)
         self.assertIsNone(reply)
         self.assertIn("ReadError", err)
-        self.assertIn("10 reconnect attempts, 10s interval", err)
-        self.assertEqual(calls, 10)
+        self.assertIn("30 reconnect attempts, 10s interval", err)
+        self.assertEqual(calls, 30)
 
     def test_reconnect_interval_is_ten_seconds(self):
         # 每次重连间隔固定 10s（非递增退避）
@@ -88,14 +89,14 @@ class TestChatCompletionWithRetry(unittest.TestCase):
                         messages=[{"role": "user", "content": "hi"}],
                         temperature=0.2, max_tokens=100, purpose="test",
                     )
-        self.assertEqual(sleeps, [10] * 9)
+        self.assertEqual(sleeps, [10] * 29)
 
     def test_empty_exhausted_reports_empty(self):
-        reply, _usage, err, calls = self._call([None] * 10)
+        reply, _usage, err, calls = self._call([None] * 30)
         self.assertIsNone(reply)
         self.assertIn("llm_empty_completion", err)
-        self.assertIn("10 reconnect attempts", err)
-        self.assertEqual(calls, 10)
+        self.assertIn("30 reconnect attempts", err)
+        self.assertEqual(calls, 30)
 
     def test_egress_probe_failure_abandons_early(self):
         """连续 5 次同形态失败 + 出口探测失败 → 提前放弃（不再挂满墙钟）。
