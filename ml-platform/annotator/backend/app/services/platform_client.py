@@ -4,6 +4,10 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from app.config import settings
 
+# 显式超时（连接 5s / 读写共享总上限 internal_timeout_seconds）：httpx 默认
+# 5s 对回传等慢端点会把「平台已受理」误报成 502 failed。
+_TIMEOUT = httpx.Timeout(settings.internal_timeout_seconds, connect=5.0)
+
 class PlatformClientError(RuntimeError):
     def __init__(self, message: str, *, status_code: int = 502, detail: dict | None = None):
         super().__init__(message)
@@ -16,7 +20,7 @@ class PlatformClient:
 
     async def resolve_portal_session(self, token: str, *, viewer: str = "annotator", cookie_name: str = "portal_session") -> dict:
         try:
-            async with httpx.AsyncClient(base_url=self.base_url) as client:
+            async with httpx.AsyncClient(base_url=self.base_url, timeout=_TIMEOUT) as client:
                 response = await client.get(
                     "/portal/auth/me",
                     cookies={cookie_name: token},
@@ -64,7 +68,7 @@ class PlatformClient:
         headers = dict(kwargs.pop("headers", {}))
         headers["Authorization"] = f"Bearer {self._service_token(subject_id=subject_id, scopes=[scope], admin_user_id=admin_user_id)}"
         try:
-            async with httpx.AsyncClient(base_url=self.base_url) as client:
+            async with httpx.AsyncClient(base_url=self.base_url, timeout=_TIMEOUT) as client:
                 response = await client.request(method, path, headers=headers, **kwargs)
             response.raise_for_status()
             return response.json() if response.content else {}
