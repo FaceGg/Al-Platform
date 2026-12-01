@@ -51,7 +51,7 @@ export interface AgentRunDetail extends AgentRunItem {
         wide_table_note?: string;
       };
       s2?: { description?: string; generated_columns?: string[]; dropped_columns?: string[]; data_shape?: string; attempts?: number };
-      s3?: { metrics?: Record<string, number>; importance?: { feature?: string; importance?: number }[]; target_excluded_from_features?: string; ensemble?: { adopted?: boolean; voting?: string; reason?: string; members?: { name?: string; weight?: number }[]; metrics?: Record<string, number> } };
+      s3?: { metrics?: Record<string, number>; importance?: { feature?: string; importance?: number }[]; target_excluded_from_features?: string; ensemble?: { adopted?: boolean; voting?: string; reason?: string; members?: { name?: string; weight?: number }[]; metrics?: Record<string, number> }; feature_dataset?: { artifact_id?: string; name?: string; rows?: number; columns?: number } };
       s4?: {
         gates?: Record<string, number>;
         gate_passed?: boolean;

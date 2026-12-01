@@ -206,6 +206,8 @@ WEEK_TEST_MODULES: dict[int, list[str]] = {
         "test_anomaly_threshold_recalibration",
         "test_m6_precision_at_k",          # M6 判据② 验收证据（2026-11-13）
         # 2026-11-18 批次：无监督训练器缺席族跳过（193923b7 连续崩溃回归）
+        # 2026-12-01 批次：自动标注特征工程重放（智能体冠军模型消费链）
+        "test_annotation_feature_replay",
         "test_anomaly_trainer_unavailable",
         "test_label_schema",
         "test_label_schema_api",

@@ -383,6 +383,13 @@ function buildStreamLines(archive: AgentRunDetail, zh: boolean): StreamLine[] {
       if (s3.target_excluded_from_features) {
         push(sid, "text", `${zh ? "标签列已从特征矩阵剥离：" : "Target excluded from features: "}${s3.target_excluded_from_features}`, "dim");
       }
+      // 特征表工件（可追溯性）：模型实际输入的特征工程表，已落盘为数据集
+      // 工件——新建自动建模任务时在数据集下拉直接选用，列 schema 自动带出。
+      if (s3.feature_dataset) {
+        push(sid, "text",
+          `${zh ? "特征表工件" : "Feature table"}：${s3.feature_dataset.name}（${s3.feature_dataset.rows} ${zh ? "行" : "rows"} × ${s3.feature_dataset.columns} ${zh ? "列，数据集列表可选，自动建模可直接复用" : "cols; reusable in AutoML"}）`,
+          "ok");
+      }
       // 集成学习留痕：成员与权重、是否被采纳为冠军
       if (s3.ensemble?.members?.length) {
         push(sid, "text",

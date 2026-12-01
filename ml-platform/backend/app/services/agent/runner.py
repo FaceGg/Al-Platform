@@ -293,12 +293,17 @@ class AgentRunner:
         self._finalize_reports()
         return self.run
 
-    def _persist_s3_champion(self, trainer_result: dict) -> str | None:
+    def _persist_s3_champion(self, trainer_result: dict, feature_script: str | None = None) -> str | None:
         """验收通过的 S3 冠军模型物化为 joblib 工件（「直接部署本次模型」）。
 
         工件 metadata 带 feature_schema/算法/指标——cast-deployment 的 s3
         模式据此走 ModelLibrary→注册→ONNX 端口→部署链。任何失败只记日志，
         不改 accepted 终态（回落引擎铸造路径仍可用）。
+
+        feature_script（2026-12-01）：S2 定稿特征工程脚本随冠军工件留痕，
+        注册透传进版本 conversion_metadata → 自动标注等消费方按模型加载
+        特征工程重放（智能体模型的输入是特征工程后的表，原始数据缺 S2
+        生成列——缺它则「注册模型输入列不存在」）。
 
         无监督分支额外物化 score_stats 工件（§3.2「阈值随模型持久化」）：
         标定阈值 + 201 点分位表是推理判定锚点（§6.6A）与运行期 PSI 漂移
@@ -358,6 +363,13 @@ class AgentRunner:
                         "algorithm": champion.get("algorithm") or "",
                         "metrics": dict(trainer_result.get("metrics") or {}),
                         "feature_schema": champion.get("features") or [],
+                        # S2 定稿特征工程脚本随冠军工件（自动标注等消费方
+                        # 按「模型+特征工程」一体加载，见方法 docstring）
+                        **(
+                            {"feature_script": str(feature_script)[:20000]}
+                            if feature_script and str(feature_script).strip()
+                            else {}
+                        ),
                         "row_count": int((trainer_result.get("data_fidelity") or {}).get("total_rows") or 0),
                         # 无监督标定工件指针：注册阶段透传进 version.conversion_metadata，
                         # 推理侧据此解析版本标定阈值（anomaly_threshold_for_version）。
@@ -420,6 +432,83 @@ class AgentRunner:
             },
         )
         return str(artifact.id)
+
+    def _persist_feature_table(self, feature_df, feature_script, round_number: int) -> dict | None:
+        """S3 全量重放成功后把特征表落盘为数据集工件（2026-12-01 可追溯性）。
+
+        智能体模型的输入是 S2 特征工程后的表——此前只在内存喂训练器，任务
+        结束即消失：用户想用「模型实际吃的数据」新建自动建模任务时拿不到它，
+        只能选原始数据集 + 手填特征列名（S2 生成列在原始数据里不存在）→
+        执行报「AutoML input columns are missing」。落盘为 dataset 工件后
+        （source=agent_features，不在数据集列表的内部归一化过滤之列），
+        数据集下拉直接可选，列 schema 自动带出。
+        落盘形态 = S2 输出原样（含标签列，喂训练器剥离之前）——自动建模
+        可自行选目标列；定稿特征脚本随工件留痕（跨任务复现同一特征工程的
+        事实依据）。失败不阻断任务（可见性增强非训练依赖），留痕 memory。
+        """
+        import tempfile
+        from pathlib import Path
+
+        from app.services.artifact_service import build_artifact_service
+
+        if not self.run.project_id:
+            # 项目被删除的历史任务（FK ondelete=SET NULL）：无处挂工件，
+            # 跳过落盘并留痕（任务仍可正常完成）。
+            self.memory["feature_dataset_note"] = (
+                "任务无归属项目，特征表未落盘"
+            )
+            return None
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / f"agent-features-{str(self.run.id)[:8]}.csv"
+                feature_df.to_csv(path, index=False)
+                artifact_service = build_artifact_service(self.db)
+                artifact = artifact_service.create_from_file(
+                    self.run.project_id,
+                    path,
+                    f"智能体特征表-{str(self.run.id)[:8]}",
+                    "dataset",
+                    metadata={
+                        "source": "agent_features",
+                        "run_id": str(self.run.id),
+                        "round": int(round_number),
+                        "task_type": self.task_type,
+                        "target_column": self.run.target_column or None,
+                        # row_count 与平台工件惯例对齐（数据集预览快路径读它，
+                        # 免全量读盘回填）；rows 保留兼容展示口径。
+                        "row_count": int(len(feature_df)),
+                        "rows": int(len(feature_df)),
+                        "feature_columns": [str(name) for name in feature_df.columns],
+                        "generated_columns": list(
+                            getattr(feature_script, "generated_columns", None) or []
+                        )[:50],
+                        "dropped_columns": list(
+                            getattr(feature_script, "dropped_columns", None) or []
+                        )[:50],
+                        "feature_script": str(
+                            getattr(feature_script, "script", "") or ""
+                        )[:20000],
+                    },
+                )
+        except Exception:  # noqa: BLE001 - 落盘失败不阻断训练链
+            logger.warning(
+                "feature table persist failed for run %s", self.run.id, exc_info=True
+            )
+            self.memory["feature_dataset_note"] = "特征表工件落盘失败（不影响训练）"
+            return None
+        info = {
+            "artifact_id": str(artifact.id),
+            "name": artifact.name,
+            "rows": int(len(feature_df)),
+            "columns": int(feature_df.shape[1]),
+        }
+        # runner 权威记忆（_stage_digest 以 self.memory 整体覆盖 memory_json）；
+        # 立即落库一次：训练中崩溃也能在档案看到特征表工件。
+        self.memory["feature_dataset_artifact_id"] = info["artifact_id"]
+        self.memory["feature_dataset_name"] = info["name"]
+        self.run.memory_json = self.memory
+        self.db.commit()
+        return info
 
     def _l2_references(self) -> list[dict]:
         """§10.4 任务启动/S1 注入：检索 L2 经验（独立引述块）。
@@ -959,6 +1048,14 @@ class AgentRunner:
             target = self.run.target_column
             frame_columns = getattr(self.frame, "columns", [])
             y = self.frame[target] if target and target in frame_columns else None
+            # 特征表落盘（可追溯性）：模型实际输入的 S2 特征工程表此前只在
+            # 内存喂训练器——用户新建自动建模任务时拿不到它，只能选原始
+            # 数据集 + 手填特征列名（S2 生成列在原始数据里不存在）→ 执行报
+            # 「AutoML input columns are missing」。工件落盘后数据集列表
+            # 直接可选、列 schema 自动带出（失败不阻断训练链）。
+            feature_dataset = self._persist_feature_table(
+                feature_df, feature_script, round_number,
+            )
             # 标签列绝不进特征矩阵（真机 7c9415b1：target_must_survive 契约
             # 下 S2 输出保留 fault 列，全量重放后原样喂训练器 → 标签自泄漏，
             # 全指标 1.0 假完美、importance 首位是 fault 本身）。平台侧无
@@ -996,6 +1093,8 @@ class AgentRunner:
                 hints_payload["task_type"] = "anomaly"
             trainer_result = self.trainer(feature_df, y, hints_payload)
             s3_digest = self._s3_digest(trainer_result)
+            if feature_dataset:
+                s3_digest["feature_dataset"] = feature_dataset
             fidelity = trainer_result.get("data_fidelity")
             if fidelity:
                 s3_digest["data_fidelity"] = fidelity
@@ -1217,7 +1316,7 @@ class AgentRunner:
                     accepted_result["data_fidelity"] = fidelity
                 # 验收即物化 S3 冠军模型工件：「直接部署本次模型」的输入
                 # （秒级上线，无需引擎重训）。失败不阻断 accepted 终态。
-                champion_artifact_id = self._persist_s3_champion(trainer_result)
+                champion_artifact_id = self._persist_s3_champion(trainer_result, feature_script=str(getattr(feature_script, "script", "") or ""))
                 if champion_artifact_id:
                     accepted_result["s3_champion_artifact_id"] = champion_artifact_id
                 self.run.result_json = accepted_result
@@ -1248,7 +1347,7 @@ class AgentRunner:
                     # 立即可用——此前该路径漏物化，采纳后部署只能引擎重铸
                     # （任务 27b82af0 实测报「未物化 S3 冠军模型」）。失败不
                     # 阻断升级（回落引擎重铸路径仍可用）。
-                    champion_artifact_id = self._persist_s3_champion(trainer_result)
+                    champion_artifact_id = self._persist_s3_champion(trainer_result, feature_script=str(getattr(feature_script, "script", "") or ""))
                     escalate_detail = (
                         f"S3 冠军模型已随升级物化（artifact {champion_artifact_id}），"
                         "采纳后可直接部署本次模型。"

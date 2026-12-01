@@ -151,8 +151,34 @@ class TestAgentRunner(RunnerHarness, unittest.TestCase):
             calls["s4"] += 1
             return _verdict("pass"), None, {"total_tokens": 300}
 
+        from app.models.artifact import Artifact
+        from app.models.project import Project
+
+        def trainer_with_champion(feature_df, y, hints):
+            from sklearn.dummy import DummyClassifier
+
+            payload = dict(_trainer_passing(feature_df, y, hints))
+            payload["champion_model"] = DummyClassifier(strategy="most_frequent").fit(
+                feature_df, y
+            )
+            payload["champion_features"] = [str(name) for name in feature_df.columns]
+            payload["champion_algorithm"] = "dummy"
+            return payload
+
+        with SessionLocal() as db:
+            project = Project(name="runner-accepted-" + uuid4().hex[:6], owner_id=None)
+            db.add(project)
+            db.commit()
+            project_id = uuid.UUID(str(project.id))
+
         runner, db, run_id = self.build(
-            {"run_s1": fake_s1, "run_s2": lambda db, **kw: (_SCRIPT_OK, None, {"total_tokens": 200}), "run_s4": fake_s4}
+            {
+                "run_s1": fake_s1,
+                "run_s2": lambda db, **kw: (_SCRIPT_OK, None, {"total_tokens": 200}),
+                "run_s4": fake_s4,
+            },
+            run_kwargs={"project_id": project_id},
+            trainer=trainer_with_champion,
         )
         result = runner.run_to_completion()
         self.assertEqual(result.status, "accepted")
@@ -162,6 +188,98 @@ class TestAgentRunner(RunnerHarness, unittest.TestCase):
         self.assertEqual(result.token_used, 1000)
         self.assertTrue(result.memory_json["rounds"][0]["s2_attempts"][0]["ok"])
         self.assertEqual(calls["s1"], 1)
+        # 验收即物化冠军工件：S2 特征工程脚本随身（自动标注等消费方
+        # 按「模型+特征工程」一体加载——缺它则原始数据缺生成列报错）。
+        champion_artifact_id = (result.result_json or {}).get("s3_champion_artifact_id")
+        self.assertTrue(champion_artifact_id, "s3 champion artifact not persisted")
+        champion_artifact = db.get(Artifact, uuid.UUID(champion_artifact_id))
+        self.assertIsNotNone(champion_artifact)
+        self.assertIn(
+            "transform",
+            str((champion_artifact.metadata_ or {}).get("feature_script") or ""),
+        )
+
+    def test_s3_feature_table_persisted_as_dataset_artifact(self):
+        """特征表工件（可追溯性，2026-12-01）：S2 特征工程表落盘为 dataset。
+
+        此前特征表只在内存喂训练器——用户新建自动建模任务时拿不到模型
+        实际吃的数据，选原始数据集 + 手填特征列名 →「input columns are
+        missing」。落盘后：工件在项目数据集列表可见（source=agent_features
+        不被内部归一化过滤）、metadata 带真实列 schema 与定稿脚本、档案
+        rounds.s3.feature_dataset 与 memory 指针留痕。
+        """
+        from app.models.artifact import Artifact
+        from app.models.project import Project
+
+        with SessionLocal() as db:
+            project = Project(name="runner-features-" + uuid4().hex[:6], owner_id=None)
+            db.add(project)
+            db.commit()
+            project_id = str(project.id)
+
+        def fake_s1(db, **kwargs):
+            return _REPORT, None, {"total_tokens": 100}
+
+        runner, db, run_id = self.build(
+            {
+                "run_s1": fake_s1,
+                "run_s2": lambda db, **kw: (_SCRIPT_OK, None, {"total_tokens": 100}),
+                "run_s4": lambda db, **kw: (_verdict("pass"), None, {"total_tokens": 100}),
+            },
+            run_kwargs={"project_id": uuid.UUID(project_id)},
+        )
+        result = runner.run_to_completion()
+        self.assertEqual(result.status, "accepted")
+        artifact_id = result.memory_json.get("feature_dataset_artifact_id")
+        self.assertTrue(artifact_id, "feature dataset artifact id missing from memory")
+        self.assertEqual(
+            result.memory_json.get("feature_dataset_name"),
+            f"智能体特征表-{str(run_id)[:8]}",
+        )
+        artifact = db.get(Artifact, uuid.UUID(artifact_id))
+        self.assertIsNotNone(artifact)
+        self.assertEqual(artifact.type, "dataset")
+        metadata = artifact.metadata_ or {}
+        self.assertEqual(metadata.get("source"), "agent_features")
+        self.assertEqual(metadata.get("run_id"), str(run_id))
+        self.assertEqual(metadata.get("row_count"), 40)
+        # 落盘含标签列（S2 输出原样）：自动建模可自行选目标列
+        self.assertIn("DECIDE(判定结果)", metadata.get("feature_columns") or [])
+        self.assertIn("TORQUE_DEVIATION", metadata.get("feature_columns") or [])
+        self.assertIn("transform", metadata.get("feature_script") or "")
+        entry = result.memory_json["rounds"][0]["s3"]
+        self.assertEqual(entry["feature_dataset"]["artifact_id"], artifact_id)
+        self.assertEqual(entry["feature_dataset"]["columns"], 4)
+
+    def test_feature_table_persist_failure_does_not_block_training(self):
+        """落盘失败不阻断任务：训练链继续，memory 留痕失败事实。"""
+        from app.models.project import Project
+
+        def fake_s1(db, **kwargs):
+            return _REPORT, None, {"total_tokens": 100}
+
+        with SessionLocal() as db:
+            project = Project(name="runner-features-fail-" + uuid4().hex[:6], owner_id=None)
+            db.add(project)
+            db.commit()
+            project_id = uuid.UUID(str(project.id))
+
+        with mock.patch(
+            "app.services.artifact_service.build_artifact_service",
+            side_effect=RuntimeError("disk full"),
+        ):
+            runner, db, run_id = self.build(
+                {
+                    "run_s1": fake_s1,
+                    "run_s2": lambda db, **kw: (_SCRIPT_OK, None, {"total_tokens": 100}),
+                    "run_s4": lambda db, **kw: (_verdict("pass"), None, {"total_tokens": 100}),
+                },
+                run_kwargs={"project_id": project_id},
+            )
+            result = runner.run_to_completion()
+        self.assertEqual(result.status, "accepted")
+        self.assertIsNone(result.memory_json.get("feature_dataset_artifact_id"))
+        self.assertIn("落盘失败", result.memory_json.get("feature_dataset_note", ""))
 
     def test_stage_artifacts_persist_per_stage_into_round_memory(self):
         """§7 任务档案：S1 分析/S2 特征/S3 训练/S4 门禁与评审逐阶段落 memory。"""
@@ -457,7 +575,7 @@ class TestAgentRunnerAnomaly(RunnerHarness, unittest.TestCase):
         """无监督任务全链：无目标列、anomaly 门禁键、范式随 guidance 固化。"""
         runner, db, run_id = self.build_anomaly()
         # 冠军物化依赖 artifact 存储配置——patch 掉（本用例验证全链状态机）
-        with mock.patch.object(runner_module.AgentRunner, "_persist_s3_champion", lambda self_, _result: None):
+        with mock.patch.object(runner_module.AgentRunner, "_persist_s3_champion", lambda self_, _result, **kwargs: None):
             result = runner.run_to_completion()
         self.assertEqual(result.status, "accepted")
         self.assertIsNone(result.target_column)
@@ -549,7 +667,7 @@ class TestAgentRunnerAnomaly(RunnerHarness, unittest.TestCase):
         }
         # 冠军物化依赖 artifact 存储配置——本用例只验证检出率进 metrics，patch 掉
         with mock.patch.object(
-            runner_module.AgentRunner, "_persist_s3_champion", lambda self_, _result: None,
+            runner_module.AgentRunner, "_persist_s3_champion", lambda self_, _result, **kwargs: None,
         ):
             result = runner.run_to_completion()
         self.assertEqual(result.status, "accepted")

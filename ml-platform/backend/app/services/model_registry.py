@@ -521,7 +521,9 @@ class ModelRegistryService:
         return int(current or 0) + 1
 
     @staticmethod
-    def _conversion_metadata(result, *, anomaly_score_stats_artifact_id=None) -> dict[str, object]:
+    def _conversion_metadata(
+        result, *, anomaly_score_stats_artifact_id=None, feature_script=None,
+    ) -> dict[str, object]:
         metadata: dict[str, object] = {
             "converter": result.converter,
             "opset": result.opset,
@@ -532,6 +534,11 @@ class ModelRegistryService:
         }
         if anomaly_score_stats_artifact_id:
             metadata["anomaly_score_stats_artifact_id"] = str(anomaly_score_stats_artifact_id)
+        if feature_script and str(feature_script).strip():
+            # S2 特征工程脚本透传（2026-12-01）：智能体冠军的模型输入是特征
+            # 工程后的表——自动标注等消费方按版本加载特征工程重放后取数，
+            # 否则原始数据缺 S2 生成列 →「注册模型输入列不存在」。
+            metadata["feature_script"] = str(feature_script)[:20000]
         return metadata
 
     def register_platform_version(
@@ -744,6 +751,9 @@ class ModelRegistryService:
                     anomaly_score_stats_artifact_id=(
                         (artifact.metadata_ or {}).get("anomaly_score_stats_artifact_id")
                     ),
+                    # S2 特征工程脚本透传（自动标注等消费方按「模型+特征工程」
+                    # 一体加载；来源=冠军工件 metadata，见 runner._persist_s3_champion）
+                    feature_script=(artifact.metadata_ or {}).get("feature_script"),
                 ),
                 approval_status="pending",
                 created_by_id=actor_id,

@@ -947,9 +947,11 @@ class AgentLoopRetrain(unittest.TestCase):
         # —— 此前 runner 与 recipe 两处都硬编码 0.015（= contamination 0.01 的
         # 特例），用户改污染率后配方固化的门禁与实际训练判据脱节
         # （2026-11-14 第八轮审计 B15 收尾）。
+        # 默认门禁对齐 2026-12-01 放宽后的底线护栏（synthetic_auc 0.65/
+        # stability 0.6；normal_fpr = contamination 0.02 × 容差 3.0）
         self.assertEqual(
             content["acceptance_gates"],
-            {"synthetic_auc": 0.85, "normal_fpr": 0.03, "stability": 0.8},
+            {"synthetic_auc": 0.65, "normal_fpr": 0.06, "stability": 0.6},
         )
         # 无监督无目标语义
         self.assertIsNone(content["inputs"]["target_column"])

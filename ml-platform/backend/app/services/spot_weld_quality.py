@@ -21,6 +21,7 @@ import pandas as pd
 from sklearn.metrics import accuracy_score, classification_report
 from sklearn.preprocessing import StandardScaler
 
+from app.models.artifact import Artifact
 from app.models.model_library import ModelLibrary
 from app.models.model_registry import ModelVersion, RegisteredModel
 from app.models.spot_weld_quality import (
@@ -311,6 +312,36 @@ def annotation_feature_frame(frame: pd.DataFrame, bundle: Mapping[str, Any]) -> 
         except (QualityPipelineError, KeyError, TypeError, ValueError):
             # 重建失败将落到下方 QUALITY_INPUT_COLUMNS_INVALID 报错；留痕保留真实原因
             logger.debug("legacy feature frame reconstruction failed", exc_info=True)
+    if missing and str(bundle.get("feature_script") or "").strip():
+        # S2 特征工程重放（2026-12-01）：智能体冠军的输入是特征工程后的表，
+        # 标注数据集往往是原始数据（缺 S2 生成列）——按「模型+特征工程」
+        # 一体加载：随冠军工件落盘的定稿脚本在同一沙箱内重放（AST 约束与
+        # 训练期执行等价）后再取特征列。重放产物必须行数一致且特征列齐全，
+        # 否则视为失败保留原报错（真实原因进日志，不吞异常伪装成功）。
+        from app.services.agent.sandbox import run_sandbox
+
+        replay = run_sandbox(str(bundle["feature_script"]), frame, timeout_seconds=300)
+        if (
+            replay.ok
+            and isinstance(replay.output, pd.DataFrame)
+            and len(replay.output) == len(frame)
+            and all(name in replay.output.columns for name in feature_names)
+        ):
+            try:
+                return replay.output.loc[:, feature_names].apply(
+                    pd.to_numeric, errors="raise"
+                )
+            except (KeyError, TypeError, ValueError):
+                logger.warning(
+                    "feature engineering replay output not numeric-capable",
+                    exc_info=True,
+                )
+        else:
+            logger.warning(
+                "feature engineering replay failed: ok=%s rows_match=%s",
+                replay.ok,
+                isinstance(replay.output, pd.DataFrame) and len(replay.output) == len(frame),
+            )
     if not feature_names or missing:
         raise QualityPipelineError(
             "QUALITY_INPUT_COLUMNS_INVALID",
@@ -1014,6 +1045,14 @@ def load_registered_annotation_model(
     if not feature_names:
         raise QualityPipelineError("QUALITY_MODEL_FEATURE_SCHEMA_INVALID")
     bundle = {**bundle, "feature_schema_names": feature_names}
+    # S2 特征工程脚本随模型加载（2026-12-01）：智能体冠军的输入是特征工程
+    # 后的表——自动标注的数据集往往是原始数据（缺 S2 生成列）。脚本随冠军
+    # 工件 metadata 落盘（runner._persist_s3_champion），在此一并塞进 bundle
+    # 供 annotation_feature_frame 缺列时重放特征工程。
+    source_artifact = db.get(Artifact, model_library.model_artifact_id)
+    source_script = str((source_artifact.metadata_ or {}).get("feature_script") or "").strip() if source_artifact else ""
+    if source_script:
+        bundle = {**bundle, "feature_script": source_script}
     return model_library, bundle
 
 
