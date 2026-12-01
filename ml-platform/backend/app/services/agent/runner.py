@@ -1239,7 +1239,18 @@ class AgentRunner:
                     hints=list(verdict.next_iteration_hints),
                 )
                 if round_number >= rounds_cap:
-                    return self._escalate("AGENT_REVIEW_ESCALATE")
+                    # 转人工前物化 S3 冠军工件：人工采纳后「直接部署本次模型」
+                    # 立即可用——此前该路径漏物化，采纳后部署只能引擎重铸
+                    # （任务 27b82af0 实测报「未物化 S3 冠军模型」）。失败不
+                    # 阻断升级（回落引擎重铸路径仍可用）。
+                    champion_artifact_id = self._persist_s3_champion(trainer_result)
+                    escalate_detail = (
+                        f"S3 冠军模型已随升级物化（artifact {champion_artifact_id}），"
+                        "采纳后可直接部署本次模型。"
+                        if champion_artifact_id
+                        else None
+                    )
+                    return self._escalate("AGENT_REVIEW_ESCALATE", detail=escalate_detail)
                 # 硬门禁已过、评审保守升级且轮次未满：不再升级人工——评审
                 # hints 已随 _record_round 进入下一轮 memory digest（S1 参考），
                 # 继续迭代；仍未达预期且轮数耗尽才升级人工。
