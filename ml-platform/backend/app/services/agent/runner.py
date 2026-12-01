@@ -44,12 +44,16 @@ DEFAULT_GATES = {PRIMARY_METRIC: 0.90}
 # 重连不嵌套——网络失败（重连耗尽）计入同一总预算，达限直接升级人工，不再
 # 「8 轮生成 × 每轮 5 次重连」相乘成 40 次底层调用/80 分钟挂起。成功即清零。
 NETWORK_FAILURE_LIMIT = 8
-# 无监督（anomaly）默认门禁（技术方案 §3.3 第二层默认值，与引擎 M1 同源）：
-# normal_fpr 是反向键（越低越好，hard_gates.REVERSE_GATE_KEYS）。
+# 无监督（anomaly）默认门禁（2026-12-01 放宽，用户实测后裁定）：无监督无真值，
+# 合成基准指标只衡量「对合成扰动的可分性」——perturbation 低是数据特性非模型
+# 缺陷；用户没设置硬指标时不应该把每个任务都判不合格（数据不可增，判死=不可
+# 用）。底线只拦「接近随机的完全崩坏」：synthetic_auc 0.65（随机=0.5）、
+# stability 0.6；normal_fpr 不设固定键（与 contamination 强耦合，由
+# anomaly_default_gates 按污染率×容差动态给出自洽检查）。用户显式设置的
+# metric_gates 仍然完全生效（那是用户的验收意图）。
 DEFAULT_GATES_ANOMALY = {
-    "synthetic_auc": 0.85,
-    "normal_fpr": 0.015,
-    "stability": 0.8,
+    "synthetic_auc": 0.65,
+    "stability": 0.6,
 }
 ANOMALY_PRIMARY_METRIC = "synthetic_auc"
 # 无监督跨族方差阈值放宽：topk 只有 2 个异质族（树 vs 核方法），synthetic_auc
@@ -62,12 +66,13 @@ Trainer = Callable[[object, object, dict], dict]
 
 
 def anomaly_default_gates(contamination: float | None = None) -> dict:
-    """无监督 S4 默认门禁（技术方案 §3.3 第二层）：``normal_fpr ≤ contamination×1.5``。
+    """无监督 S4 默认门禁（2026-12-01 放宽）：``normal_fpr ≤ contamination×3``。
 
     contamination 取任务实际使用的污染率（训练器回传值优先，向导 hints 兜底）；
-    未知时回退既有默认值 0.015（= 引擎默认 contamination 0.01 × 1.5，与
-    DEFAULT_GATES_ANOMALY 一致）。容差系数复用引擎常量
-    ``ANOMALY_ACCEPTANCE_FPR_TOLERANCE``——不再硬编码 1.5。
+    未知时回退默认污染率 0.01（× 容差 3 = 0.03）。容差系数复用引擎常量
+    ``ANOMALY_ACCEPTANCE_FPR_TOLERANCE``。3 倍容差（原 1.5）允许标定扰动——
+    contamination 设 0.001 时原 1.5 倍容差（0.0015）会卡在千分位波动上
+    （任务 417041e5 实测：0.0023 的合理误报被判失败）。
     """
     gates = dict(DEFAULT_GATES_ANOMALY)
     value = None

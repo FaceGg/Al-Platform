@@ -462,7 +462,9 @@ class TestAgentRunnerAnomaly(RunnerHarness, unittest.TestCase):
         self.assertEqual(result.status, "accepted")
         self.assertIsNone(result.target_column)
         entry = result.memory_json["rounds"][0]
-        self.assertEqual(entry["s4"]["gates"].get("synthetic_auc"), 0.85)
+        # 放宽后的底线门禁（2026-12-01）：synthetic_auc 0.65、stability 0.6
+        self.assertEqual(entry["s4"]["gates"].get("synthetic_auc"), 0.65)
+        self.assertEqual(entry["s4"]["gates"].get("stability"), 0.6)
         self.assertIn("normal_fpr", entry["s4"]["gates"])
         self.assertNotIn("recall_minority", entry["s4"]["gates"])
         self.assertTrue(entry["s4"]["gate_passed"])

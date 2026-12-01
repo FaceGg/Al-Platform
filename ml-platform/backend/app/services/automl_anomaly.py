@@ -37,9 +37,12 @@ ANOMALY_STABILITY_SAMPLE_RATIO = 0.8
 # OC-SVM 训练成本随样本量平方级增长：>2 万行自动降采样（沿用 UMAP 路径既定策略）。
 ANOMALY_OCSVM_MAX_TRAIN_ROWS = 20000
 # 方案 §3.3 第二层默认验收门禁（M1 引擎侧冠军资格；S4 可配置在 M2 接入）。
-ANOMALY_ACCEPTANCE_SYNTHETIC_AUC = 0.85
-ANOMALY_ACCEPTANCE_STABILITY = 0.8
-ANOMALY_ACCEPTANCE_FPR_TOLERANCE = 1.5  # normal_fpr ≤ contamination × 1.5
+# 2026-12-01 放宽（用户实测后裁定）：无监督无真值，0.85/0.8 的严门禁会把
+# 「数据可分性一般」的每个任务都判死（数据不可增）——底线只拦接近随机的
+# 完全崩坏；AUC 0.65/稳定性 0.6 = 「弱可分即放行」，配合 S4 人工裁决。
+ANOMALY_ACCEPTANCE_SYNTHETIC_AUC = 0.65
+ANOMALY_ACCEPTANCE_STABILITY = 0.6
+ANOMALY_ACCEPTANCE_FPR_TOLERANCE = 3.0  # normal_fpr ≤ contamination × 3
 
 
 def normalize_anomaly_contamination(value) -> float:
