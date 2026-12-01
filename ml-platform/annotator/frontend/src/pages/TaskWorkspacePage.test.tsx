@@ -269,6 +269,19 @@ describe('TaskWorkspacePage', () => {
     await waitFor(() => expect(comments.createComment).toHaveBeenCalledWith('task-1', 'note', 's-1', 'assignment-2'))
   })
 
+  it('enables return directly when the task is already awaiting_return (confirmed state survives refresh)', async () => {
+    // 刷新后 confirmed 只存内存态曾恒 false →「发起回传」永久禁用，用户只能
+    // 反复点「确认任务」→ 后端 TASK_STATE_INVALID（awaiting_return 不允许
+    // 重复确认）。已确认事实必须从任务状态恢复。
+    vi.mocked(tasks.getTask).mockResolvedValue({ ...task, status: 'awaiting_return' })
+    render(<TaskWorkspacePage taskId="task-1" assignmentId="assignment-2" />)
+    await screen.findByLabelText('category-s-1')
+    openTab('回传')
+    await waitFor(() => expect(screen.getByRole('button', { name: '发起回传' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: '发起回传' }))
+    await waitFor(() => expect(tasks.returnTask).toHaveBeenCalledWith('task-1', 3, 'scope-1', 'assignment-2'))
+  })
+
   it('re-confirms and retries the return when a post-confirm edit invalidated it', async () => {
     vi.mocked(tasks.returnTask)
       .mockRejectedValueOnce(Object.assign(new Error('labels changed after confirmation; confirm the task again before return'), {

@@ -350,6 +350,12 @@ export default function TaskWorkspacePage({
         if (!active) return
         setTask(taskData)
         setLocked(Boolean(taskData.read_only))
+        // 已确认待回传（awaiting_return）是刷新后也能恢复的事实：confirmed
+        // 此前只存内存态，刷新后恒 false →「发起回传」永久禁用，用户只能
+        // 反复点「确认任务」→ 后端 TASK_STATE_INVALID（该状态不允许重复确认）。
+        // 从任务状态推导初值；确认后又改标签的场景由后端 ANNOTATION_NOT_READY
+        // → 自动重新确认兜底（sendReturn 已闭环）。
+        setConfirmed(taskData.status === 'awaiting_return')
         const items = sampleData.items.length ? sampleData.items : taskData.samples ?? []
         replacePage(items, sampleData.next_cursor)
         setBatchSamples(items)

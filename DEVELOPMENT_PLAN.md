@@ -2298,3 +2298,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - **测试**：`test_model_registry_service.py` 23 passed（新增无监督冠军双路径用例：详情页注册+幂等+**新会话重读落库断言**、闭环候选列表+注册；夹具补 `metrics.input_contract`——闭环注册的无监督分支要求特征列非空）；回归 `test_api_model_registry.py`+`test_api_model_library.py` 47 passed + 2 subtests。
 - **本任务落地方式**：烘焙镜像旧代码未含修复，Mimosa hook 拦截一切经 Bash 写 .py 路径（含 docker cp 源/目标），改用 **stdin 重定向喂容器内 python** 执行一次性脚本（走真实注册服务全管线+就地补丁 `_registerable_items`）：RegisteredModel `7b5ec87e`/版本 v1 `11ac3f56`（ONNX 产物 `94e6d75d`）+ 模型库条目 + job.metrics 回写（深拷贝脚本补写）+ 审计事件 `2ebdb882`；版本 approved+enabled（用户在页面上人工批准）。backend 镜像已重建部署修复（worker 未动——有智能体任务在跑，其闭环注册路径下次镜像重建自然带上）。
 - **提交**：本地提交，推送待用户当轮同意。
+
+## 标注门户「确认任务」报错排查 + 回传按钮刷新失能修复（2026-12-01）
+
+用户报「标注门户确认任务报 internal portal request failed」（任务 cf0c47b4/委派 f22c8ea3）——日志+时间戳对齐定位为**两层叠加**：
+
+- **502 层（用户看到的文案）**：07:32–07:34（UTC）恰为本会话重建 backend 镜像（无监督注册修复部署）的重启窗口——annotator sidecar 调主后端 httpx ConnectError → `PlatformClientError` 兜底分支（status_code 默认 **502**）→ 前端显示 "internal portal request failed"。瞬态，后端恢复后消失。平台侧后端重启时标注门户会有这个体验（sidecar 无重试/无友好文案）。
+- **422 层（持续点确认失败的真因，行为正确）**：任务状态 `awaiting_return`（全部样本已确认、待回传），状态机 `_ensure_task_allows_confirmation` 只放行 `awaiting_annotation/in_progress` → 重复确认正确拒绝 `TASK_STATE_INVALID`。
+- **真缺陷（已修）**：`confirmed`（前端 useState）刷新后恒 false →「发起回传」按钮（`disabled={!confirmed}`）**永久禁用**，用户卡死只能反复点确认。修：任务加载时从 `taskData.status === 'awaiting_return'` 推导 confirmed 初值（任务视图早已返回 status）；确认后又改标签的场景由后端 ANNOTATION_NOT_READY → 自动重新确认兜底（sendReturn 既有闭环）。测试：TaskWorkspacePage 新用例（awaiting_return 刷新后发起回传直接可用），标注前端全套 16 文件 140 passed。annotator-frontend 镜像已重建上线。
+- **部署坑复踩**：首次 `docker compose build annotator-frontend` 报 "Built" 但 **BuildKit 层缓存把旧 bundle 原样带走**（容器内 `status==="awaiting_return"` 零命中，`awaiting_return` 唯一命中是任务队列页旧代码）——`up -d` 后用户仍见旧按钮态。按既定方案落地：本地 `npm run build`（产物验证：minifier 用反引号模板串，`grep 'status==="..."'` 抓不到，须查上下文）→ docker cp dist → commit 镜像 → force-recreate，容器内验证新 bundle 含 `status===\`awaiting_return\``。
+- **提交**：本地提交，推送待用户当轮同意。
