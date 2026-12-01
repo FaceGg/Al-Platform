@@ -84,7 +84,8 @@ describe("PortalPage (v2 portal home)", () => {
     expect(await screen.findByText("智能体中心上线", { selector: "b" })).toBeInTheDocument();
     expect(apiGet).toHaveBeenCalledWith("/announcements");
     expect(apiGet).toHaveBeenCalledWith("/llm-profiles");
-    expect(await screen.findByText(/deepseek-chat/)).toBeInTheDocument();
+    // 新版门户 hero 状态胶囊与健康度面板都会展示当前模型（≥1 处即可）
+    expect((await screen.findAllByText(/deepseek-chat/)).length).toBeGreaterThanOrEqual(1);
     // The redesign-explanatory migration mapping is gone.
     expect(screen.queryByText(/迁移映射/)).not.toBeInTheDocument();
     // No hardcoded "already connected" claim when the panel now derives state.

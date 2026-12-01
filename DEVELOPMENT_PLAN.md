@@ -2313,3 +2313,7 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 ## 智能体 LLM 调用持事务锁死全平台写链路根修（2026-12-01）
 
 用户报告回传 502 后的全链追查发现 P0 级平台冻结：**任务 e0aa24ac（拧紧 tighten_test2 无监督）S2 阶段于 09:01:55 写阶段状态后未提交即进入分钟级 LLM 网络调用**——事务跨网络调用保持打开，`audit_chain_state` 行锁随之被持有，**全平台所有带审计写的 POST（登录/回传/确认/建任务等）在锁后排队**（pg_stat_activity 实证：1 个 idle-in-transaction 6 分钟 + 6 个会话 Lock: transactionid/tuple 排队；GET 不走审计链故正常）。此前 07:5x 的回传慢（14s 批次落库）/确认 502 与「uvicorn 全程零访问日志」同根因（handler 永不结束→响应永不发送）。处置：pg_terminate_backend 终止泄漏事务立即解锁（429 限流即时响应佐证写链路恢复）；根修 `runner.py` 三处（run_s1/run_s2/run_s4 调用入口前 `self.db.commit()`——阶段写入先落库再进网络调用，附带崩溃安全性收益：LLM 调用中断时阶段进度已持久）；runner 测试 19 passed。定位手法：任务 updated_at（09:01:55.141）与泄漏事务 xact_start（09:01:55.145）精确吻合锁定归属。
+
+## 首页门户重设计（2026-12-01）
+
+用户指令「重新设计首页门户布局与样式」——保持 v2 设计令牌与数据接线（测试合同 .v2-card/h3 标题/.v2-badge/空态文案全保留），四块重造：①**hero 升级为渐变横幅卡**（双 radial 品牌色晕+日期 overline+大标题问候+slogan 渐变 em；右侧裸文字改三枚状态胶囊「后端 API/基础服务/大模型」带状态点与发光）；②**快捷栏改「1 主 + 4 次」**——「新建智能体建模任务」蓝色渐变实底主按钮（flex 1.5+投影），其余白卡次级；③**中心卡重造**——卡根挂色类供 `--v2-band` 主题变量（覆盖回卡体背景防染色），::before 顶部 3px 主题色带、图标 40px、chips 限 4 个+「+N」虚线追加、stat 徽章化胶囊、go 悬停显形；**末卡落单横条版式**（`:last-child:nth-child(odd)` grid-column 1/-1 + grid-areas icon|title/stat|desc|chips——修复 4+1 布局右侧空缺）；④公告/健康度改列表行样式（.v2-anno-row/.v2-health-row，虚线分隔+日期右对齐）。前端 7 用例适配（deepseek-chat 断言改 findAll ≥1——hero 胶囊与健康度两处合法展示）、全量 675 passed+tsc 0 错；本地 build+docker cp+commit 部署（BuildKit 陈旧缓存规避），1440 视口整页截图验收。

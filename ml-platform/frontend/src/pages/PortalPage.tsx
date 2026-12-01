@@ -218,45 +218,61 @@ export default function PortalPage() {
   return (
     <AppLayout>
       <div className="v2-hero">
-        <div>
-          <h1>{greeting(zh)}，{username} —— {zh ? "一个平台，四大中心：" : "One platform, four centers: "}
+        <div className="v2-hero-main">
+          <div className="v2-hero-overline">
+            {new Date().toLocaleDateString(zh ? "zh-CN" : "en-US", { year: "numeric", month: "2-digit", day: "2-digit", weekday: "long" })}
+          </div>
+          <h1>{greeting(zh)}，{username}</h1>
+          <p className="v2-hero-slogan">
+            {zh ? "一个平台，四大中心：" : "One platform, four centers: "}
             <em>{zh ? "算法 · 智能体 · 质量 · 基础设施" : "Algorithms · Agents · Quality · Infra"}</em>
-          </h1>
+          </p>
         </div>
-        <div className="meta">
-          {new Date().toLocaleDateString(zh ? "zh-CN" : "en-US", { year: "numeric", month: "2-digit", day: "2-digit", weekday: "long" })}
-          <br />{zh ? "平台运行中" : "Platform up"}<br />
-          {zh ? "后端 API：" : "API: "}{health}
+        <div className="v2-hero-pills">
+          <span className={`v2-hpill${health === (zh ? "正常" : "OK") ? " ok" : " bad"}`}>
+            <i className="dot" />{zh ? `后端 API ${health}` : `API ${health}`}
+          </span>
+          <span className={`v2-hpill${services === (zh ? "正常" : "OK") ? " ok" : " warn"}`}>
+            <i className="dot" />{zh ? "基础服务 " : "Services "}{services}
+          </span>
+          <span className={`v2-hpill${gateway.ok ? " ok" : " warn"}`}>
+            <i className="dot" />{zh ? "大模型 " : "LLM "}{gateway.ok ? gateway.label.split(" · ")[0] : gateway.label}
+          </span>
         </div>
       </div>
 
       <div className="v2-quickbar">
-        {quickButtons.map((b) => (
-          <button type="button" key={b.title} className="v2-qbtn" onClick={() => go(b.path)}>
+        {quickButtons.map((b, i) => (
+          <button type="button" key={b.title} className={`v2-qbtn${i === 0 ? " primary" : ""}`} onClick={() => go(b.path)}>
             <span className={`ic ${b.cls}`}>{b.icon}</span>
             <div style={{ textAlign: "left" }}><b style={{ color: "inherit" }}>{b.title}</b><br />
-              <span style={{ fontSize: 11, color: "var(--v2-dim)" }}>{b.desc}</span></div>
+              <span style={{ fontSize: 11, color: i === 0 ? "rgba(255,255,255,.72)" : "var(--v2-dim)" }}>{b.desc}</span></div>
           </button>
         ))}
       </div>
 
       <div className="v2-cards">
-        {cards.map((c) => (
-          <div key={c.title} className="v2-card" role="button" tabIndex={0}
-            onClick={() => go(c.path)}
-            onKeyDown={(e) => { if (e.key === "Enter") go(c.path); }}>
-            <div className="go">{zh ? "进入 →" : "Open →"}</div>
-            {c.stat ? <div className="stat">{c.stat}</div> : null}
-            <div className={`icon ${c.cls}`}>{c.icon}</div>
-            <h3>{c.title}</h3>
-            <p>{c.desc}</p>
-            <div className="v2-chips">
-              {c.chips.map((chip, i) => (
-                <span key={chip} className={`v2-chip${(c as { hot?: number[] }).hot?.includes(i) ? " hot" : ""}`}>{chip}</span>
-              ))}
+        {cards.map((c) => {
+          const hot = (c as { hot?: number[] }).hot;
+          const extra = c.chips.length - 4;
+          return (
+            <div key={c.title} className={`v2-card ${c.cls}`} role="button" tabIndex={0}
+              onClick={() => go(c.path)}
+              onKeyDown={(e) => { if (e.key === "Enter") go(c.path); }}>
+              <div className="go">{zh ? "进入 →" : "Open →"}</div>
+              {c.stat ? <div className="stat">{c.stat}</div> : null}
+              <div className={`icon ${c.cls}`}>{c.icon}</div>
+              <h3>{c.title}</h3>
+              <p>{c.desc}</p>
+              <div className="v2-chips">
+                {c.chips.slice(0, 4).map((chip, i) => (
+                  <span key={chip} className={`v2-chip${hot?.includes(i) ? " hot" : ""}`}>{chip}</span>
+                ))}
+                {extra > 0 ? <span className="v2-chip more">+{extra}</span> : null}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div style={{ display: "flex", gap: 15, maxWidth: 1200, margin: "16px auto 0", flexWrap: "wrap" }}>
@@ -285,14 +301,15 @@ export default function PortalPage() {
         <div style={{ flex: 1, minWidth: 280, display: "flex", flexDirection: "column", gap: 15 }}>
           <div className="v2-panel" style={{ margin: 0 }}>
             <h4><span className="bar" />{zh ? "平台公告" : "Notices"}</h4>
-            <div style={{ fontSize: 12.5, lineHeight: 2 }}>
+            <div className="v2-anno-list">
               {announcements.length === 0 ? (
                 <div style={{ color: "var(--v2-dim)" }}>{zh ? "暂无公告" : "No notices"}</div>
               ) : announcements.map((item) => (
-                <div key={item.id}>
-                  {item.pinned ? <PushpinOutlined style={{ color: "var(--v2-gold)", fontSize: 12, marginRight: 6 }} /> : null}<b style={{ color: "var(--v2-txt)" }}>{item.title}</b>
-                  {item.content ? <span style={{ color: "var(--v2-dim)" }}> —— {item.content}</span> : null}
-                  <span style={{ color: "var(--v2-dim)", fontSize: 11, marginLeft: 6 }}>
+                <div key={item.id} className="v2-anno-row">
+                  {item.pinned ? <PushpinOutlined className="pin" /> : null}
+                  <b>{item.title}</b>
+                  {item.content ? <span className="abs"> —— {item.content}</span> : null}
+                  <span className="date">
                     {(() => { const d = parseBackendTime(item.created_at); return d ? d.toLocaleDateString(zh ? "zh-CN" : "en-US") : ""; })()}
                   </span>
                 </div>
@@ -301,17 +318,17 @@ export default function PortalPage() {
           </div>
           <div className="v2-panel" style={{ margin: 0 }}>
             <h4><span className="bar" />{zh ? "平台健康度" : "Health"}</h4>
-            <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 12, color: "var(--v2-sub)", borderBottom: "1px dashed rgba(36,52,79,.6)" }}>
+            <div className="v2-health-row">
               <span>· {zh ? "后端 API" : "Backend API"}</span>
-              <span style={{ color: health === (zh ? "正常" : "OK") ? "var(--v2-green)" : "var(--v2-red)" }}>{health}</span>
+              <span className={health === (zh ? "正常" : "OK") ? "ok" : "bad"}>{health}</span>
             </div>
-            <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 12, color: "var(--v2-sub)", borderBottom: "1px dashed rgba(36,52,79,.6)" }}>
+            <div className="v2-health-row">
               <span>· {zh ? "数据库 / 基础服务" : "DB / services"}</span>
-              <span style={{ color: services === (zh ? "正常" : "OK") ? "var(--v2-green)" : "var(--v2-gold, #faad14)" }}>{services}</span>
+              <span className={services === (zh ? "正常" : "OK") ? "ok" : "warn"}>{services}</span>
             </div>
-            <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 12, color: "var(--v2-sub)", borderBottom: "1px dashed rgba(36,52,79,.6)" }}>
+            <div className="v2-health-row">
               <span>· {zh ? "大模型配置" : "LLM config"}</span>
-              <span style={{ color: gateway.ok ? "var(--v2-green)" : "var(--v2-red)" }}>{gateway.label}</span>
+              <span className={gateway.ok ? "ok" : "bad"}>{gateway.label}</span>
             </div>
           </div>
         </div>
