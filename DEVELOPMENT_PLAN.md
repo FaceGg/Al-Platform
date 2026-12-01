@@ -2330,3 +2330,16 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 ## 标注门户大任务超时链路放宽（2026-12-01，流程实测驱动）
 
 70087 样本级自动标注任务的确认/回传在门户链路三处超时（服务端实际持续处理、客户端先收到错误——本日两次实证：确认 504/502 后任务仍照常流转）：①annotator-frontend nginx `/portal/` 默认 60s 读超时 → 504——补 `proxy_read/send_timeout 600s`（对齐主平台前端，nginx.conf 入库+容器内 cp+reload+commit 双落地）；②sidecar `ANNOTATOR_INTERNAL_TIMEOUT_SECONDS` 默认 60s → compose 缺省 600s（502 同理）。另实证：7 万样本确认是纯 Python 逐样本校验（~7 分钟 CPU 满载、PG 无查询活动）——大任务确认/回传的同步处理时长随样本数线性增长，异步化留作后续优化项。
+
+## 全流程贯通：无监督→固化→部署→自动标注→回传验收→存数据→监督建模（2026-12-01，用户全链实测指令）
+
+用户指令「用拧紧 tighten_test2.csv 测通整个流程，出问题就修」——全链已贯通至最后一步，实测修复五批（前四节）+ 本节流程记录：
+
+- **无监督任务** e5c0d43a（tighten_test2 70087×17，contamination 0.01，LLM 全流程）：S1→S4 一轮通过 **accepted**，冠军 IsolationForest（合成基准 synthetic_auc 0.9624 / normal_fpr 0.0101 / stability 0.9796；扰动检出 0.008=数据特性不构成 fail——即本日门禁放宽实测受益首例）。
+- **固化配方**：POST /agent/recipes/fixate → recipe 04f93ea3 v1（注意：中文 name 经 Git Bash -d 传体会炸 body 解析，--data-binary 文件方式即可）。
+- **部署**：cast-deployment mode=s3（注册→ONNX→批准→部署→启动全链）**HTTP 路径三次确定性段错误杀 uvicorn worker**（17s 处崩溃、每次带走一个 worker、DB 只落 ModelLibrary 行）——同链路独立进程探针全通，段错误仅 HTTP 线程上下文触发，根因未定位（P1 立案）。流程改经探针完成：注册版本 280318e5（approved）+ 部署 953f4d1d（running）+ 配方锚定 s3_deployment_id（UI 重按走幂等返回）；孤儿库条目清理+命名规范。
+- **自动标注**：三轮修复后创建+预览+执行全通（e9583dc8）；70087 样本模型标注 ~2 分钟。
+- **确认→回传**：指派 jing（重置口令 API）→ 工作区确认（70k 纯 Python 逐样本校验 ~7 分钟 CPU 满载）→ 发起回传（durable operation 283s 快照完成；期间 worker celery 消费停滞+租约悬挂一次，容器内补派因幂等 not_claimed 证实在跑）。大任务超时链路放宽（9e732e46）。
+- **验收→存数据**：accept 首试 4 分钟病态查询（批量插入后 PG 统计过期致坏计划）——ANALYZE 四表后 **21.6s 完成 accepted**（validated 70087）；export-dataset → 数据集 `拧紧-自动标注结果-e5c0d43a`（4bf1c00c，70087×18，标签列 anomaly：1.0=48817 / -1.0=21270）。
+- **监督建模**：实验 supervised-flow-e5c0 + AutoML 任务 249a4e13（target=anomaly，classification，light/600s）训练中。
+- **流程坑清单**：Git Bash 中文 body 必炸（--data-binary 文件）；批量插入后必 ANALYZE 再跑 join；uvicorn 段错误无堆栈只能 DB 产物断点定位；worker celery 消费停滞时先查 unacked 队列再补派（幂等护栏兜底）。
