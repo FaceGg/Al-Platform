@@ -132,8 +132,32 @@ def anomaly_predict_enrichment(runtime, runtime_key, records, result, *,
         return result
     metadata = conversion_metadata if isinstance(conversion_metadata, dict) else {}
     is_autoencoder = str(metadata.get("converter") or "") == "torch"
-    result["anomaly_score"] = [-float(value) for value in probabilities]
-    if threshold_score is not None:
+
+    def _anomaly_score_value(value):
+        """probabilities 端口标量化（2026-12-02 流程实测）：平台融合图是
+        decision_function 标量（正=正常）→ 取负统一「越高越异常」；通用
+        skl2onnx 转换（智能体冠军）每行是向量，两种实测形态：
+        - 单元素 [-0.21] = decision_function 包装（真值可越出 [0,1]）→ 取负；
+        - 多元素且和≈1 = 类概率向量（classes 排序 [-1=异常, 1=正常]，
+          sklearn IF 约定 -1=异常）→ 首列 P(异常)，方向同为「越高越异常」。"""
+        if isinstance(value, (list, tuple)):
+            if len(value) == 1:
+                return -float(value[0])
+            total = sum(float(item) for item in value)
+            if abs(total - 1.0) < 1e-6:
+                return float(value[0])
+            return -float(value[0])
+        return -float(value)
+
+    def _label_scalar(value):
+        """label 端口标量化：通用转换每行可能是 [label] 单元素向量。"""
+        if isinstance(value, (list, tuple)):
+            return value[0] if len(value) else 0
+        return value
+
+    vector_scale = any(isinstance(value, (list, tuple)) for value in probabilities)
+    result["anomaly_score"] = [_anomaly_score_value(value) for value in probabilities]
+    if threshold_score is not None and not vector_scale:
         result["is_anomaly"] = [
             float(value) >= float(threshold_score) for value in result["anomaly_score"]
         ]
@@ -148,12 +172,23 @@ def anomaly_predict_enrichment(runtime, runtime_key, records, result, *,
         )
         raise InferenceDeploymentError("ANOMALY_THRESHOLD_UNAVAILABLE")
     else:
-        logger.warning(
-            "anomaly threshold unavailable at runtime_key=%s; falling back to the "
-            "ONNX label port (offset semantics, not the calibrated threshold)",
-            runtime_key,
-        )
-        result["is_anomaly"] = [int(value) == -1 for value in predictions]
+        if vector_scale:
+            # 类概率向量的量纲是 [0,1] 概率，与标定阈值（decision_function
+            # 量纲）不可比——判定走 label 端口（sklearn predict 真实输出，
+            # 文档既定的 IF/OC-SVM 回退口径），不用概率硬凑阈值。
+            logger.warning(
+                "generic-converted anomaly ONNX at runtime_key=%s: probabilities "
+                "port carries class-probability vectors — is_anomaly falls back "
+                "to the ONNX label port (calibrated threshold not comparable)",
+                runtime_key,
+            )
+        else:
+            logger.warning(
+                "anomaly threshold unavailable at runtime_key=%s; falling back to the "
+                "ONNX label port (offset semantics, not the calibrated threshold)",
+                runtime_key,
+            )
+        result["is_anomaly"] = [int(_label_scalar(value)) == -1 for value in predictions]
     names = [
         str(item.get("name"))
         for item in (feature_schema or [])
@@ -183,8 +218,8 @@ def anomaly_predict_enrichment(runtime, runtime_key, records, result, *,
             up[name] = base_value + step
             down = dict(row)
             down[name] = base_value - step
-            up_score = -float(runtime.predict(runtime_key, [up])["probabilities"][0])
-            down_score = -float(runtime.predict(runtime_key, [down])["probabilities"][0])
+            up_score = _anomaly_score_value(runtime.predict(runtime_key, [up])["probabilities"][0])
+            down_score = _anomaly_score_value(runtime.predict(runtime_key, [down])["probabilities"][0])
             contributions.append({
                 "feature": name,
                 "contribution": (up_score - down_score) / (2.0 * step),

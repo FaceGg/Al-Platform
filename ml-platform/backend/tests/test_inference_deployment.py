@@ -397,17 +397,25 @@ class TestInferenceDeploymentService(unittest.TestCase):
 
 
 class _AnomalyRuntime:
-    """解析式 fake：anomaly_score = f0（probabilities=-score，ONNX 方向）；f1 无关。"""
+    """解析式 fake：anomaly_score = f0（probabilities=-score，ONNX 方向）；f1 无关。
 
-    def __init__(self):
+    vector_probabilities=True 时模拟通用 skl2onnx 分类式转换（智能体冠军）：
+    probabilities 端口每行是类概率向量 [P(异常), P(正常)]（首列=异常）。"""
+
+    def __init__(self, vector_probabilities: bool = False):
         self.calls = 0
+        self.vector_probabilities = vector_probabilities
 
     def predict(self, deployment_id, records):
         self.calls += 1
         scores = [float(record["f0"]) for record in records]
+        if self.vector_probabilities:
+            probabilities = [[max(0.0, min(1.0, score)), 1.0 - max(0.0, min(1.0, score))] for score in scores]
+        else:
+            probabilities = [-score for score in scores]
         return {
             "predictions": [-1 if score > 0.5 else 1 for score in scores],
-            "probabilities": [-score for score in scores],
+            "probabilities": probabilities,
             "duration_ms": 1,
         }
 
@@ -440,6 +448,36 @@ class TestAnomalyEnrichment(unittest.TestCase):
         self.assertAlmostEqual(float(top[0]["contribution"]), 1.0, places=6)
         self.assertAlmostEqual(float(top[1]["contribution"]), 0.0, places=6)
         # 中心差分 = 每特征 2 次扰动调用（基线 result 由调用方传入，不计数）
+        self.assertEqual(runtime.calls, 4)
+
+    def test_generic_converted_vector_probabilities_use_label_port(self):
+        """通用 skl2onnx 分类式转换（智能体冠军）：probabilities 端口每行是类
+        概率向量而非标量——曾 float(list) 直接 500。修后 P(异常)=首列作
+        anomaly_score，判定走 label 端口（量纲与标定阈值不可比），归因同口径。"""
+        from app.services.inference_deployment import anomaly_predict_enrichment
+
+        version = type("Version", (), {
+            "feature_schema": [
+                {"name": "f0", "dtype": "float64"},
+                {"name": "f1", "dtype": "float64"},
+            ],
+            "output_schema": {"name": "anomaly", "dtype": "float64", "task": "anomaly"},
+        })()
+        # classes 排序 [-1=异常, 1=正常] → 向量首列 = P(异常)；f0=0.8 解析自洽
+        runtime = _AnomalyRuntime(vector_probabilities=True)
+        result = {"predictions": [-1], "probabilities": [[0.8, 0.2]], "duration_ms": 1}
+        enriched = anomaly_predict_enrichment(
+            runtime, "key", [{"f0": 0.8, "f1": 5.0}], result,
+            feature_schema=version.feature_schema, output_schema=version.output_schema,
+            threshold_score=0.42,
+        )
+        # 阈值不可比：即便带了 threshold_score 也不按标量口径硬比，判定走 label
+        self.assertEqual(enriched["anomaly_score"], [0.8])
+        self.assertEqual(enriched["is_anomaly"], [True])  # label=-1 → 异常
+        top = enriched["top_contributors"]
+        self.assertEqual(top[0]["feature"], "f0")
+        # f0 贡献解析值恰为 1.0：P(x+δ)-P(x-δ) = 2δ
+        self.assertAlmostEqual(float(top[0]["contribution"]), 1.0, places=6)
         self.assertEqual(runtime.calls, 4)
 
     def test_batch_rows_skip_attribution_and_non_anomaly_passthrough(self):

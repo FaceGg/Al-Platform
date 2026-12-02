@@ -610,7 +610,14 @@ def cast_deployment(
     require_project_access(db, project_uuid, current_user.id, "deployment.create")
 
     # ---- s3 快路径：直接部署本次验收的冠军模型（无训练） ----
+    # 2026-12-01 段错误 P1 根修：部署链在 uvicorn 进程内执行曾三次确定性段
+    # 错误杀掉 worker（DB 断点=库条目 commit 后、独立进程/线程探针全通）——
+    # 现改 celery worker 执行：端点只做快速校验+入队+落「部署中」标记，
+    # 前端轮询 /cast-deployment/current 恢复状态（锚=deployed / s3_error=failed）。
     if payload.mode == "s3":
+        from app.models.model_registry import InferenceDeployment
+        from app.services.agent.recipe import get_current_version
+
         run_key = payload.run_id
         run_row = None
         if run_key and _is_uuid(run_key):
@@ -624,13 +631,35 @@ def cast_deployment(
                 "message": "该任务验收时未物化 S3 冠军模型（旧版本任务）——"
                            "请用引擎重铸模式，或重新提交任务后再直接部署",
             })
-        deployment_id = _deploy_s3_champion(
-            db, project_uuid=project_uuid, champion_artifact_id=champion_key,
-            actor_id=current_user.id, recipe_row=recipe_row, run_row=run_row,
+        # 幂等：已建部署直接返回（重按按钮/退出重进场景）
+        version_row = get_current_version(db, recipe_uuid)
+        cast_meta = dict((version_row.content_json or {}).get("cast_deployment") or {})
+        anchored = str(cast_meta.get("s3_deployment_id") or "")
+        if anchored and _is_uuid(anchored):
+            dep_row = db.get(InferenceDeployment, uuid_module.UUID(anchored))
+            if dep_row is not None:
+                return {"mode": "s3", "status": "deployed",
+                        "deployment_id": anchored,
+                        "recipe_id": str(recipe_uuid)}
+        if "s3_deploy_started" not in cast_meta:
+            # 入队前落「部署中」标记（同事务），防入队失败时静默无状态
+            from app.services.agent.recipe import update_recipe
+
+            cast_meta["s3_deploy_started"] = "1"
+            cast_meta.pop("s3_error", None)
+            updated = dict(version_row.content_json or {})
+            updated["cast_deployment"] = cast_meta
+            update_recipe(db, recipe_row.id, content=updated,
+                          change_note="s3 champion deploy queued")
+        else:
+            db.rollback()
+        from app.tasks.agent_s3_deploy_tasks import enqueue_deploy_s3_champion
+
+        enqueue_deploy_s3_champion(
+            recipe_uuid, project_uuid, run_row.id, champion_key, current_user.id,
         )
-        return {"mode": "s3", "status": "deployed",
-                "deployment_id": deployment_id,
-                "recipe_id": str(recipe_uuid)}
+        return {"mode": "s3", "status": "queued",
+                "recipe_id": str(recipe_uuid), "run_id": str(run_row.id)}
 
     # ---- engine 慢路径：按配方触发 AutoML 重铸（两段式轮询） ----
     try:
@@ -842,99 +871,6 @@ def cast_deployment(
 
 
 
-def _deploy_s3_champion(
-    db, *, project_uuid, champion_artifact_id: str, actor_id, recipe_row, run_row,
-) -> str:
-    """S3 冠军工件 → 库 → 注册（ONNX 端口）→ 批准 → 新建部署 → 启动。幂等：
-    同工件重复部署复用已建部署（配方 cast_deployment 元数据锚定）。"""
-    from app.models.model_library import ModelLibrary
-    from app.models.model_registry import InferenceDeployment, RegisteredModel
-    from app.services.artifact_service import build_artifact_service
-    from app.services.model_registry import ModelRegistryService
-
-    from app.services.agent.recipe import get_current_version
-
-    version_row = get_current_version(db, recipe_row.id)
-    meta = dict((version_row.content_json or {}).get("cast_deployment") or {})
-    # s3 直部署的幂等锚独立于 engine 铸造（deployment_id）——两种模式
-    # 各自的产物互不顶替：s3 部署记 s3_deployment_id，重复调用复用。
-    existing = str(meta.get("s3_deployment_id") or "")
-    if existing and _is_uuid(existing):
-        dep = db.get(InferenceDeployment, uuid_module.UUID(existing))
-        if dep is not None:
-            return str(dep.id)
-
-    artifact_service = build_artifact_service(db)
-    artifact = artifact_service.resolve(
-        uuid_module.UUID(champion_artifact_id), project_uuid, expected_type="model")
-    artifact_meta = dict(artifact.metadata_ or {})
-    library = ModelLibrary(
-        name=f"智能体S3-{str(run_row.id)[:8]}",
-        project_id=project_uuid,
-        owner_id=actor_id,
-        status="completed",
-        format="joblib",
-        framework="sklearn",
-        backbone=str(artifact_meta.get("algorithm") or "s3-champion"),
-        metrics=dict(artifact_meta.get("metrics") or {}),
-        params={},
-    )
-    db.add(library)
-    db.flush()
-    library.model_artifact_id = artifact.id
-    db.commit()
-
-    registered = RegisteredModel(
-        project_id=project_uuid, name=f"agent-s3-{str(run_row.id)[:8]}",
-        created_by_id=actor_id)
-    db.add(registered)
-    db.flush()
-    registry = ModelRegistryService(artifact_service=artifact_service)
-    try:
-        version = registry.register_platform_version(
-            db, model_id=registered.id,
-            source_model_library_id=library.id, actor_id=actor_id)
-    except Exception as error:  # noqa: BLE001 - 转换失败原样上抛（422 呈现）
-        db.rollback()
-        raise HTTPException(422, detail={
-            "code": "S3_DEPLOY_CONVERSION_FAILED",
-            "message": f"S3 冠军模型注册/ONNX 转换失败：{error}",
-        }) from error
-    if version.approval_status != "approved":
-        registry.transition_model_version(db, version.id, "approve", actor_id)
-
-    from app.services.demo_loop import _deployment_service
-
-    dep_service = _deployment_service()
-    if dep_service is None:
-        from app.config import settings
-        from app.services.inference_deployment import InferenceDeploymentService
-        from app.services.inference_runtime_client import InferenceRuntimeClient
-
-        dep_service = InferenceDeploymentService(
-            InferenceRuntimeClient(
-                settings.inference_runtime_url,
-                settings.resolved_inference_internal_secret.get_secret_value(),
-            ), SessionLocal_)
-    deployment = dep_service.create(
-        db, project_id=project_uuid, version_id=version.id, actor_id=actor_id,
-        name=f"智能体部署-{str(run_row.id)[:8]}", commit=True)
-    dep_service.start(db, deployment.id)
-    db.refresh(deployment)
-    # 配方锚定（幂等）+ 留档：s3 部署写独立锚，不覆盖 engine 铸造锚
-    updated = dict(version_row.content_json or {})
-    cast_meta = dict(updated.get("cast_deployment") or {})
-    cast_meta["s3_deployment_id"] = str(deployment.id)
-    cast_meta["mode"] = "s3"
-    cast_meta["s3_run_id"] = str(run_row.id)
-    updated["cast_deployment"] = cast_meta
-    from app.services.agent.recipe import update_recipe
-
-    update_recipe(db, recipe_row.id, content=updated,
-                  change_note="s3 champion deployed (direct)")
-    return str(deployment.id)
-
-
 @router.get("/servitize/cast-deployment/current")
 def cast_deployment_current(
     recipe_id: str,
@@ -958,6 +894,13 @@ def cast_deployment_current(
     meta = dict((version.content_json or {}).get("cast_deployment") or {})
     # s3 直部署锚优先（新默认路径），回落 engine 铸造锚
     dep_key = str(meta.get("s3_deployment_id") or meta.get("deployment_id") or "")
+    if not dep_key:
+        # s3 异步部署（celery）：失败原因优先于在途态（任务失败时清 started 落 s3_error）
+        s3_error = str(meta.get("s3_error") or "")
+        if s3_error:
+            return {"status": "failed", "mode": "s3", "error": s3_error}
+        if meta.get("s3_deploy_started"):
+            return {"status": "running", "mode": "s3"}
     if dep_key and _is_uuid(dep_key):
         dep = db.get(InferenceDeployment, uuid_module.UUID(dep_key))
         if dep is not None:

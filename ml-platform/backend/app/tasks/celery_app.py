@@ -21,6 +21,7 @@ celery_app = Celery(
         "app.tasks.model_export_tasks",
         "app.tasks.dataset_import_tasks",
         "app.tasks.annotation_return_tasks",
+        "app.tasks.agent_s3_deploy_tasks",
         "app.tasks.kubernetes_tasks",
         "app.tasks.kg_tasks",
         "app.tasks.quality_tasks",
@@ -149,6 +150,7 @@ from app.tasks import spot_weld_quality_tasks  # noqa: E402,F401
 from app.tasks import model_export_tasks  # noqa: E402,F401
 from app.tasks import dataset_import_tasks  # noqa: E402,F401
 from app.tasks import annotation_return_tasks  # noqa: E402,F401
+from app.tasks import agent_s3_deploy_tasks  # noqa: E402,F401
 from app.tasks import kubernetes_tasks  # noqa: E402,F401
 from app.tasks import quality_tasks  # noqa: E402,F401
 from app.tasks import qms_tasks  # noqa: E402,F401

@@ -93,12 +93,46 @@ export default function ServitizeActions({
 
   // 「② 直接部署本次模型」：S3 验收冠军工件 → 注册/ONNX/批准/部署，秒级
   // 零重训（部署的就是 S4 验收评的那个模型）。旧任务无工件回落引擎重铸。
+  // 2026-12-01 段错误 P1：部署链挪到 celery worker 后 POST 返回 queued，
+  // 前端轮询 /cast-deployment/current（锚=deployed / s3_error=failed）。
+  const startS3Polling = () => {
+    let attempts = 0;
+    const timer = window.setInterval(async () => {
+      attempts += 1;
+      try {
+        const status = await castDeploymentCurrent(recipeId ?? "");
+        if (status.status === "deployed" && status.deployment_id) {
+          window.clearInterval(timer);
+          setCastPhase("deployed");
+          setDeploymentId(status.deployment_id);
+          setCastNote(zh ? "本次模型已直接部署并自动选中" : "Accepted model deployed & selected");
+          setBusy(false);
+        } else if (status.status === "failed") {
+          window.clearInterval(timer);
+          setCastPhase("failed");
+          setCastNote("");
+          setError(String((status as { error?: string }).error ?? (zh ? "部署失败" : "deploy failed")));
+          setBusy(false);
+        } else if (attempts > 160) {
+          window.clearInterval(timer);
+          setCastPhase("failed");
+          setCastNote("");
+          setError(zh ? "部署超时（请刷新页面重试）" : "deploy timed out");
+          setBusy(false);
+        }
+      } catch {
+        // 单次轮询失败忽略，下一轮继续
+      }
+    }, 3000);
+    return timer;
+  };
+
   const deployS3 = async () => {
     if (!recipeId || !projectId) return;
     setBusy(true);
     setError("");
     setCastPhase("casting");
-    setCastNote(zh ? "正在直接部署本次验收的模型（注册→转换→上线，秒级）…" : "Deploying accepted model…");
+    setCastNote(zh ? "正在直接部署本次验收的模型（后台任务：注册→转换→上线，约 20-60 秒）…" : "Deploying accepted model in background…");
     try {
       const result = await castDeploymentStart({
         recipe_id: recipeId,
@@ -110,8 +144,10 @@ export default function ServitizeActions({
         setCastPhase("deployed");
         setDeploymentId(result.deployment_id);
         setCastNote(zh ? "本次模型已直接部署并自动选中" : "Accepted model deployed & selected");
+        setBusy(false);
+        return;
       }
-      setBusy(false);
+      startS3Polling();
     } catch (caught) {
       setCastPhase("failed");
       setCastNote("");
@@ -213,6 +249,12 @@ export default function ServitizeActions({
           setBusy(true);
           setCastNote(zh ? "铸造进行中（已恢复轮询）…" : "Casting (resumed)…");
           startPolling(state.job_id);
+        } else if (state.status === "running" && (state as { mode?: string }).mode === "s3") {
+          // s3 异步部署在途（celery 任务）：续接轮询直至 deployed/failed
+          setCastPhase("casting");
+          setBusy(true);
+          setCastNote(zh ? "正在直接部署本次验收的模型（后台任务续跑）…" : "Deploying accepted model (resumed)…");
+          startS3Polling();
         } else if (state.status === "failed" || state.status === "vetoed") {
           setCastPhase("failed");
           if (state.error) setError(state.error);

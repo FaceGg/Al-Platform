@@ -2349,3 +2349,9 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 ## 门户大模型状态胶囊假绿纠偏（2026-12-02，用户实测）
 
 用户在大模型管理停用 deepseek-flash、继而关闭整个 DeepSeek 供应商后，门户胶囊仍显示绿色「deepseek-flash」——根因：胶囊只查 /llm-profiles 里是否存在档案（取第一个即标绿），完全不读 enabled。修：只认 enabled !== false 的档案（profile.enabled 已随供应商开关联动——供应商全关→整组 false，any 语义），可用则绿显模型 id；有档案但全停用 → 黄点「不可用（全部已停用）」；无档案 → 「未配置」。健康度面板行同步口径（停用=黄 warn 非红）。说明：「后端 API/基础服务」两枚胶囊本就真实（/health 与 /ready 探活）；大模型胶囊现反映配置态真实状态（开关感知），不做过路的实时连通性探测（成本/时延考虑，真连通性测试在「大模型管理」页）。测试新增全停用态用例，门户 8 用例全绿。
+
+## 两项遗留根修：predict 500 + cast-deployment 段错误（2026-12-02，用户指令「先处理这两个问题」）
+
+- **②部署 predict 500 根修**（inference_deployment.py `anomaly_predict_enrichment`）：智能体冠军走通用 skl2onnx 转换，probabilities/label 端口每行是**向量**（平台融合图是标量）——`float(list)`/`int(list)` 两连崩。修：`_anomaly_score_value` 标量化（单元素向量=decision_function 包装取负；多元素和≈1=类概率取首列 P(异常)）；`_label_scalar` 处理 label 端口单元素向量；向量量纲与标定阈值不可比 → 判定走文档既定的 label 端口回退（留 WARNING）；归因中心差分同口径。真 HTTP 验证：500 → **200**（anomaly_score=+0.21 与 label=-1 方向一致 + top_contributors 3 条）。
+- **①cast-deployment 段错误根修=异步化**：线程+全 app 上下文探针全通 → 段错误仅在「活 event loop+并发流量」的 uvicorn 现场触发，根因定位成本过高——工程决策把部署链（注册→转换→批准→部署→启动）**挪到 celery worker**：`app/services/agent/s3_deploy.py`（自 agent_extras 迁出，HTTPException→S3DeployError 领域异常）+ `app/tasks/agent_s3_deploy_tasks.py`（新任务，失败落 s3_error 进配方元数据）+ POST 改入队返 queued（0.07s）+ GET current 上报 running/failed + 前端 ServitizeActions 轮询续接（3s×160 次，恢复路径同享）。真 HTTP 全链验证：queued → worker 21s 完成（**零段错误**）→ **deployed**（新部署 dcb12473）→ predict 200 联合验证。迭代中补三处幂等健壮性：PipelineRecipe 正确模块路径 / 同项目同名注册模型复用（uq_registered_models_project_name）/ 部署名加短后缀（uq_inference_deployments_project_name）。
+- 测试：inference_deployment 17 passed（新增向量概率回归用例：P(异常)=首列+label 判定+归因解析值 1.0）；前端组件族 200 passed；worker 上下文执行顺带消除大模型部署的网关超时形态。
