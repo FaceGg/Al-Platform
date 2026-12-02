@@ -60,28 +60,66 @@ describe("LabelSchemaEditor", () => {
     fireEvent.change(screen.getByLabelText("枚举值 1 值 1"), { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "添加枚举值 1" }));
     fireEvent.change(screen.getByLabelText("枚举值 1 值 2"), { target: { value: "1" } });
-    fireEvent.change(screen.getByLabelText("标签映射 1 值 1"), { target: { value: "合格" } });
-    fireEvent.change(screen.getByLabelText("标签映射 1 值 2"), { target: { value: "不合格" } });
+    // 每个标签值自动出现一组映射对：左=标签值，右=映射值
+    expect(screen.getByLabelText("映射源 1 值 1")).toHaveTextContent("0");
+    expect(screen.getByLabelText("映射源 1 值 2")).toHaveTextContent("1");
+    fireEvent.change(screen.getByLabelText("标签映射 1 映射值 1"), { target: { value: "合格" } });
+    fireEvent.change(screen.getByLabelText("标签映射 1 映射值 2"), { target: { value: "不合格" } });
     fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
     expect(onSave).toHaveBeenCalledWith([expect.objectContaining({
       machine_key: "label-1", enum_values: [0, 1], enum_mappings: { "0": "合格", "1": "不合格" },
     })], "annotation");
   });
 
-  it("migrates the mapping key when an enum value text is renamed and drops it when the row is removed", () => {
+  it("migrates the mapping pair when an enum value text is renamed and drops the pair when the row is removed", () => {
     const onSave = vi.fn();
     render(<LabelSchemaEditor onSave={onSave} initialColumns={[
       { machine_key: "label-1", display_name: "标签-1", value_type: "string", required: true, enum_values: ["ok", "ng"], enum_mappings: { ok: "合格", ng: "不合格" } },
     ]} />);
-    // 改名枚举值：映射键同步迁移
+    // 改名枚举值：映射对左侧与映射键同步迁移
     fireEvent.change(screen.getByLabelText("枚举值 1 值 1"), { target: { value: "pass" } });
-    expect(screen.getByLabelText("标签映射 1 值 1")).toHaveValue("合格");
+    expect(screen.getByLabelText("映射源 1 值 1")).toHaveTextContent("pass");
+    expect(screen.getByLabelText("标签映射 1 映射值 1")).toHaveValue("合格");
+    // 删除一枚举值：其映射对一并消失
     fireEvent.click(screen.getByRole("button", { name: "删除枚举值 1 值 2" }));
-    fireEvent.change(screen.getByLabelText("标签映射 1 值 1"), { target: { value: "OK" } });
+    expect(screen.queryByLabelText("标签映射 1 映射值 2")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("标签映射 1 映射值 1"), { target: { value: "OK" } });
     fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
     expect(onSave).toHaveBeenCalledWith([expect.objectContaining({
       enum_values: ["pass"], enum_mappings: { pass: "OK" },
     })], "annotation");
+  });
+
+  it("deletes a mapping pair and re-adds it with the 新增 button", () => {
+    const onSave = vi.fn();
+    render(<LabelSchemaEditor onSave={onSave} initialColumns={[
+      { machine_key: "label-1", display_name: "标签-1", value_type: "string", required: true, enum_values: ["ok", "ng"], enum_mappings: { ok: "合格", ng: "不合格" }, mapping_rows: ["ok", "ng"] },
+    ]} />);
+    // 删除一组映射对：枚举值仍在上方，映射输入消失
+    fireEvent.click(screen.getByRole("button", { name: "删除标签映射 1 映射值 2" }));
+    expect(screen.queryByLabelText("标签映射 1 映射值 2")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "新增映射对 1" }));
+    // 新增补回该枚举值的映射对
+    expect(screen.getByLabelText("标签映射 1 映射值 2")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("标签映射 1 映射值 2"), { target: { value: "不良" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
+    expect(onSave).toHaveBeenCalledWith([expect.objectContaining({
+      enum_mappings: { ok: "合格", ng: "不良" },
+    })], "annotation");
+  });
+
+  it("adds mapping rows automatically as enum values are added while mapping is on", () => {
+    const onSave = vi.fn();
+    render(<LabelSchemaEditor onSave={onSave} />);
+    fireEvent.click(screen.getByRole("button", { name: "添加列" }));
+    fireEvent.change(screen.getByLabelText("枚举值 1 值 1"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加枚举值 1" }));
+    fireEvent.change(screen.getByLabelText("枚举值 1 值 2"), { target: { value: "1" } });
+    // 上方加了两个标签值，下方自动出现两组映射对
+    expect(screen.getByLabelText("映射源 1 值 1")).toHaveTextContent("0");
+    expect(screen.getByLabelText("映射源 1 值 2")).toHaveTextContent("1");
+    // 新增按钮在所有枚举值都有映射对时不可用
+    expect(screen.getByRole("button", { name: "新增映射对 1" })).toBeDisabled();
   });
 
   it("turns the mapping off and omits it from the saved payload", () => {
@@ -89,10 +127,10 @@ describe("LabelSchemaEditor", () => {
     render(<LabelSchemaEditor onSave={onSave} initialColumns={[
       { machine_key: "label-1", display_name: "标签-1", value_type: "string", required: true, enum_values: ["ok"], enum_mappings: { ok: "合格" } },
     ]} />);
-    expect(screen.getByLabelText("标签映射 1 值 1")).toHaveValue("合格");
+    expect(screen.getByLabelText("标签映射 1 映射值 1")).toHaveValue("合格");
     // 关闭后映射输入隐藏、保存载荷不含 enum_mappings
     fireEvent.click(screen.getByLabelText("启用标签映射 1"));
-    expect(screen.queryByLabelText("标签映射 1 值 1")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("标签映射 1 映射值 1")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("枚举值 1 值 1"), { target: { value: "ng" } });
     fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
     const saved = onSave.mock.calls[0][0][0];

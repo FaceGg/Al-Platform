@@ -10,6 +10,9 @@ export type LabelColumnDraft = {
   /** 枚举值显示映射（键=枚举值的字符串形式）：仅标注员门户显示层使用，方便
    * 标注员识别；标签数据保存/训练用的仍是枚举值本身。null = 未启用映射 */
   enum_mappings?: Record<string, string> | null;
+  /** UI 态：当前显示映射对的枚举值键。未定义 = 按枚举值全量展示（默认）；
+   * 定义后 = 只展示其中仍在枚举值里的键（显式删除的映射对不再出现） */
+  mapping_rows?: string[];
   min_value?: number;
   max_value?: number;
   instruction?: string;
@@ -41,7 +44,7 @@ export function createLabelColumn(index: number): LabelColumnDraft {
     required: true,
     constraint_mode: "enum",
     enum_values: [""],
-    // 标签映射默认开启（空映射 = 门户显示枚举值本身）
+    // 标签映射默认开启（空映射 = 门户显示枚举值本身；mapping_rows 不预置 = 全量展示映射对）
     enum_mappings: {},
   };
 }
@@ -49,6 +52,7 @@ export function createLabelColumn(index: number): LabelColumnDraft {
 /** 自动任务的默认标签列：按模型输出契约预填（可改不可删）；无契约时与手动任务一样从一个空白列开始 */
 export function defaultLabelColumns(columns: Array<Pick<LabelColumnDraft, "machine_key" | "display_name" | "value_type" | "enum_values">>): LabelColumnDraft[] {
   if (!columns.length) return [createLabelColumn(1)];
+  // 契约预填列不带映射初始值（映射开关保持关闭，用户需要时手动开启）
   return columns.map((column) => ({
     machine_key: column.machine_key,
     display_name: column.display_name,
@@ -84,6 +88,51 @@ function validEnumValue(raw: string, value_type: LabelColumnDraft["value_type"])
   if (!Number.isFinite(numeric)) return false;
   if (value_type === "int" && !Number.isInteger(numeric)) return false;
   return true;
+}
+
+/** 枚举值改文本时迁移映射键，避免映射指向不存在的枚举值 */
+function migrateMappingKey(column: LabelColumnDraft, oldKey: string, newKey: string): Partial<LabelColumnDraft> {
+  const nextMappings = { ...(column.enum_mappings ?? {}) };
+  const mapped = nextMappings[oldKey];
+  delete nextMappings[oldKey];
+  if (newKey && mapped !== undefined) nextMappings[newKey] = mapped;
+  const patch: Partial<LabelColumnDraft> = { enum_mappings: nextMappings };
+  // mapping_rows 已定义（有显式删除的映射对）时同步改名保持隐藏状态；未定义保持全量展示
+  if (column.mapping_rows) patch.mapping_rows = column.mapping_rows.map((row) => (row === oldKey ? newKey : row));
+  return patch;
+}
+
+/** 删除一枚举值时同步清掉它的映射键与映射对行 */
+function withoutMappingEntry(column: LabelColumnDraft, key: string): Partial<LabelColumnDraft> {
+  const nextMappings = { ...(column.enum_mappings ?? {}) };
+  delete nextMappings[key];
+  const patch: Partial<LabelColumnDraft> = { enum_mappings: nextMappings };
+  if (column.mapping_rows) patch.mapping_rows = column.mapping_rows.filter((row) => row !== key);
+  return patch;
+}
+
+/** 删除一组映射对：枚举值保留、映射键清掉，该值不再显示映射输入 */
+function withoutMappingRow(column: LabelColumnDraft, key: string): Partial<LabelColumnDraft> {
+  const allKeys = (column.enum_values ?? []).map(String);
+  const nextMappings = { ...(column.enum_mappings ?? {}) };
+  delete nextMappings[key];
+  return {
+    enum_mappings: nextMappings,
+    mapping_rows: (column.mapping_rows ?? allKeys).filter((row) => row !== key),
+  };
+}
+
+/** 新增按钮补回一枚举值的映射对（从全量展示态进入按行展示态） */
+function withMappingRow(column: LabelColumnDraft, key: string): Partial<LabelColumnDraft> {
+  const allKeys = (column.enum_values ?? []).map(String);
+  return { mapping_rows: [...(column.mapping_rows ?? allKeys), key] };
+}
+
+/** 映射对行展示顺序：未定义 = 按枚举值全量；定义后 = 只展示仍在枚举值里的键 */
+function orderedMappingRows(column: LabelColumnDraft): string[] {
+  const enumKeys = (column.enum_values ?? []).map(String);
+  if (!column.mapping_rows) return enumKeys;
+  return enumKeys.filter((key) => column.mapping_rows!.includes(key));
 }
 
 export default function LabelSchemaEditor({ initialColumns = [], initialPurpose = "annotation", showPurpose = true, onSave }: Props) {
@@ -183,6 +232,8 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
       const enumValues = column.enum_values?.length ? column.enum_values.map(String) : [""];
       const mappingEnabled = column.enum_mappings != null;
       const mappingFor = (raw: string) => (column.enum_mappings ?? {})[raw] ?? "";
+      const mappingRows = orderedMappingRows(column);
+      const pendingRow = mappingEnabled ? enumValues.find((value) => value.trim() && !mappingRows.includes(value)) : undefined;
       const removable = !column.isDefault && columns.length > 1;
       // key 用 index：整卡状态都在受控 props 里，删除/重排按序号即正确
       return <div className="label-schema-editor__card" key={index}>
@@ -200,7 +251,7 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
           <select aria-label={`类型 ${index + 1}`} value={column.value_type} onChange={(event) => {
             const value_type = event.target.value as LabelColumnDraft["value_type"];
             // 切换类型后清空约束值与映射键（类型不匹配的旧值失效）；字符串列只有枚举约束，数值列间切换保留当前约束方式
-            update(index, { value_type, constraint_mode: value_type === "string" ? "enum" : mode, enum_values: [""], enum_mappings: mappingEnabled ? {} : null, min_value: undefined, max_value: undefined });
+            update(index, { value_type, constraint_mode: value_type === "string" ? "enum" : mode, enum_values: [""], enum_mappings: mappingEnabled ? {} : null, mapping_rows: undefined, min_value: undefined, max_value: undefined });
           }}>
             <option value="string">字符串</option><option value="int">整数</option><option value="float">浮点数</option>
           </select>
@@ -214,6 +265,7 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
               enum_values: next === "enum" ? (column.enum_values?.length ? column.enum_values : [""]) : [],
               // 范围约束没有枚举值可映射：切到范围即关闭标签映射
               enum_mappings: next === "enum" ? column.enum_mappings : null,
+              mapping_rows: next === "enum" ? column.mapping_rows : undefined,
               min_value: next === "range" ? column.min_value : undefined,
               max_value: next === "range" ? column.max_value : undefined,
             });
@@ -233,43 +285,44 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
               type={column.value_type === "string" ? "text" : "number"}
               step={column.value_type === "float" ? "any" : "1"}
               value={value}
-              onChange={(event) => {
-                const nextValue = event.target.value;
-                const nextValues = enumValues.map((item, itemIndex) => itemIndex === valueIndex ? nextValue : item);
-                // 枚举值文本变化时同步迁移映射键，避免映射指向不存在的枚举值
-                if (mappingEnabled && value && value !== nextValue && column.enum_mappings && column.enum_mappings[value] !== undefined) {
-                  const nextMappings = { ...column.enum_mappings };
-                  delete nextMappings[value];
-                  if (nextValue) nextMappings[nextValue] = column.enum_mappings[value];
-                  update(index, { enum_values: nextValues, enum_mappings: nextMappings });
-                  return;
-                }
-                update(index, { enum_values: nextValues });
-              }}
+              onChange={(event) => update(index, { enum_values: enumValues.map((item, itemIndex) => itemIndex === valueIndex ? event.target.value : item), ...(mappingEnabled ? migrateMappingKey(column, value, event.target.value) : {}) })}
             />
-            {enumValues.length > 1 && <button type="button" className="ant-btn ant-btn-sm" aria-label={`删除枚举值 ${index + 1} 值 ${valueIndex + 1}`} onClick={() => update(index, { enum_values: enumValues.filter((_, itemIndex) => itemIndex !== valueIndex) })}>删除</button>}
+            {enumValues.length > 1 && <button type="button" className="ant-btn ant-btn-sm" aria-label={`删除枚举值 ${index + 1} 值 ${valueIndex + 1}`} onClick={() => update(index, { enum_values: enumValues.filter((_, itemIndex) => itemIndex !== valueIndex), ...(mappingEnabled ? withoutMappingEntry(column, value) : {}) })}>删除</button>}
           </div>)}
           <button type="button" className="ant-btn ant-btn-sm label-schema-editor__enum-add" aria-label={`添加枚举值 ${index + 1}`} onClick={() => update(index, { enum_values: [...enumValues, ""] })}>+</button>
         </div>
       </div>}
       {mode === "enum" && <div className="label-schema-editor__field">
         <label>标签映射 <label className="label-schema-editor__hint">
-          <input type="checkbox" aria-label={`启用标签映射 ${index + 1}`} checked={mappingEnabled} onChange={(event) => update(index, { enum_mappings: event.target.checked ? {} : null })} />
-          为每个可选值建议一个更易识别的显示文本
+          <input type="checkbox" aria-label={`启用标签映射 ${index + 1}`} checked={mappingEnabled} onChange={(event) => update(index, event.target.checked
+            ? { enum_mappings: {}, mapping_rows: [...enumValues] }
+            : { enum_mappings: null, mapping_rows: undefined })} />
+          为每个标签值建议一个更易识别的显示文本
         </label></label>
-        {mappingEnabled && <div className="label-schema-editor__enum" aria-label={`标签映射 ${index + 1}`}>
-          {enumValues.map((value, valueIndex) => <div className="label-schema-editor__enum-row" key={valueIndex}>
+        {mappingEnabled && <div>
+        <div className="label-schema-editor__enum" aria-label={`标签映射 ${index + 1}`}>
+          {mappingRows.map((key, rowIndex) => <div className="label-schema-editor__enum-row" key={key}>
+            <span className="label-schema-editor__machine-key" aria-label={`映射源 ${index + 1} 值 ${rowIndex + 1}`}>{key || "（空）"}</span>
             <input
-              aria-label={`标签映射 ${index + 1} 值 ${valueIndex + 1}`}
+              aria-label={`标签映射 ${index + 1} 映射值 ${rowIndex + 1}`}
               type="text"
               maxLength={64}
-              value={mappingFor(value)}
-              placeholder={value || "映射显示文本"}
-              onChange={(event) => update(index, { enum_mappings: { ...(column.enum_mappings ?? {}), [value]: event.target.value } })}
+              value={mappingFor(key)}
+              placeholder={key || "映射显示文本"}
+              onChange={(event) => update(index, { enum_mappings: { ...(column.enum_mappings ?? {}), [key]: event.target.value } })}
             />
+            <button type="button" className="ant-btn ant-btn-sm" aria-label={`删除标签映射 ${index + 1} 映射值 ${rowIndex + 1}`} onClick={() => update(index, withoutMappingRow(column, key))}>删除</button>
           </div>)}
+          <button
+            type="button"
+            className="ant-btn ant-btn-sm label-schema-editor__enum-add"
+            aria-label={`新增映射对 ${index + 1}`}
+            disabled={pendingRow === undefined}
+            onClick={() => { if (pendingRow !== undefined) update(index, withMappingRow(column, pendingRow)); }}
+          >新增</button>
+        </div>
+        <span className="label-schema-editor__hint">标注员门户的标签选项按这里填写的映射文本显示（可用中文等），没填写的显示原标签值；保存与训练用的仍是标签值本身，映射不参与训练</span>
         </div>}
-        <span className="label-schema-editor__hint">标注员门户的标签选项按这里填写的映射文本显示（可用中文等），保存与训练用的仍是上面的可选值本身，映射不参与训练</span>
       </div>}
       {mode === "range" && <div className="label-schema-editor__field">
         <label>范围 <span className="label-schema-editor__hint">必须填写最小值和最大值，范围包含这两个值；标注员在范围内自行填写，保存时校验类型和范围</span></label>
