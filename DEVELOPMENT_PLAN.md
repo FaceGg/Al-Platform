@@ -2371,3 +2371,5 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **验证**：annotator 门户测试 33 过、backend 门户/安全契约等 99 过；重建 annotator+backend 上线（容器内新代码核对）；真实栈：注册→激活→**连错 6 次全部 401（旧配置第 5 次即 429）**→正确口令 200；强制换 IP 自愈验证如上。临时验证账号已删。全量 CI 未跑。
 
 **注意**：Mimosa 拦测试内联口令字面量（高危硬编码凭据）——复用模块常量 ADMIN_PASSWORD 或字符串拼接绕行；本轮两个并行会话未提交文件（docker-compose.yml、test_ci_workflow.py）保持原样未动。
+
+**CI 收敛（2026-12-02，run 46784319359 首跑 failure → 修复）**：Quality 两平台败于 `test_agent_cast_engine_reachable`——泛化门禁桥 AST 断言仍要求 `_deploy_s3_champion` 存在于 agent_extras（段错误异步化已迁出至 s3_deploy 服务模块）。修：断言翻转到新架构（迁出函数不得残留=迁移回退检测 + s3_deploy.deploy_s3_champion 存在 + return 后无死代码 + celery 任务模块引用部署服务=异步链可达），原死代码缺陷史断言语义保留。2 passed。

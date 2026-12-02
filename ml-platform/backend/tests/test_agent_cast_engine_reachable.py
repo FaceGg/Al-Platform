@@ -20,6 +20,8 @@ from app.main import app  # noqa: E402,F401  导入即注册全部模型（creat
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 EXTRAS_PATH = BASE_DIR / "app" / "api" / "agent_extras.py"
+S3_DEPLOY_PATH = BASE_DIR / "app" / "services" / "agent" / "s3_deploy.py"
+S3_DEPLOY_TASKS_PATH = BASE_DIR / "app" / "tasks" / "agent_s3_deploy_tasks.py"
 
 
 class TestCastDeploymentEngineReachable(unittest.TestCase):
@@ -37,23 +39,37 @@ class TestCastDeploymentEngineReachable(unittest.TestCase):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 funcs[node.name] = node
         self.assertIn("cast_deployment", funcs)
-        self.assertIn("_deploy_s3_champion", funcs)
         cast_src = ast.get_source_segment(src, funcs["cast_deployment"])
         # 触发重训 job 的调用必须在 cast_deployment 内（engine 分支可达）
         self.assertIn("trigger_retrain_job(", cast_src,
                       "engine 铸造触发逻辑不在 cast_deployment 内"
-                      "（历史上落入 _deploy_s3_champion 的 return 之后）")
-        champion_src = ast.get_source_segment(src, funcs["_deploy_s3_champion"])
-        # _deploy_s3_champion 的 return 之后不得再有任何语句（死代码特征）
+                      "（历史上落入 s3 部署链的 return 之后）")
+        # s3 部署链 2026-12-01 段错误 P1 异步化：迁出为 s3_deploy 服务模块
+        # （celery worker 执行），agent_extras 内不得残留旧函数体。
+        self.assertNotIn("_deploy_s3_champion", funcs,
+                         "s3 部署链已迁出 agent_extras（旧函数残留=迁移回退）")
+        s3_src = S3_DEPLOY_PATH.read_text(encoding="utf-8")
+        s3_tree = ast.parse(s3_src)
+        s3_funcs = {
+            node.name: node for node in ast.walk(s3_tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        self.assertIn("deploy_s3_champion", s3_funcs,
+                      "s3 部署链必须存在于 services/agent/s3_deploy.py")
+        # deploy_s3_champion 的 return 之后不得再有任何语句（死代码特征）
         last_return = max(
-            node.lineno for node in ast.walk(funcs["_deploy_s3_champion"])
+            node.lineno for node in ast.walk(s3_funcs["deploy_s3_champion"])
             if isinstance(node, ast.Return)
         )
         trailing = [
-            node.lineno for node in ast.walk(funcs["_deploy_s3_champion"])
+            node.lineno for node in ast.walk(s3_funcs["deploy_s3_champion"])
             if isinstance(node, ast.stmt) and node.lineno > last_return
         ]
-        self.assertEqual(trailing, [], "_deploy_s3_champion 的 return 后存在死代码")
+        self.assertEqual(trailing, [], "deploy_s3_champion 的 return 后存在死代码")
+        # 异步链可达：celery 任务模块必须引用部署服务（入队→worker 执行闭环）
+        tasks_src = S3_DEPLOY_TASKS_PATH.read_text(encoding="utf-8")
+        self.assertIn("deploy_s3_champion(", tasks_src,
+                      "celery 任务未调用 s3 部署服务（异步链断裂）")
 
     def test_engine_mode_missing_recipe_raises_404(self):
         """engine 模式下配方不存在必须 404（证明 engine 分支可达执行）。
