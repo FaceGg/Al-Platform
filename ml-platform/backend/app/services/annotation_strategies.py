@@ -36,6 +36,51 @@ from app.services.weighted_clustering import (
 logger = logging.getLogger(__name__)
 
 
+def _replay_feature_rows(package: Mapping[str, object], rows: Mapping[str, Mapping[str, object]]) -> Mapping[str, Mapping[str, object]]:
+    """弱监督聚类路径的特征重放（2026-12-02 用户实测 CLUSTER_FEATURE_MISSING）：
+    聚类在模型特征空间中进行——原始数据缺 S2 生成列时按随冠军工件的特征脚本
+    同沙箱重放补齐（与模型输出路径 _model_outputs_from_package 同口径）。
+    重放产物必须行数一致且特征列齐全且可数值化，否则原样返回 rows（保留真实
+    报错，不吞异常伪装成功）。"""
+    contract = package.get("input_contract") or {}
+    feature_columns = (
+        contract.get("feature_columns") or contract.get("input_columns")
+        if isinstance(contract, Mapping) else None
+    )
+    if not isinstance(feature_columns, (list, tuple)) or not feature_columns or not rows:
+        return rows
+    first = next(iter(rows.values())) or {}
+    missing = [c for c in feature_columns if c not in first]
+    script = str(package.get("feature_script") or "").strip()
+    if not missing or not script:
+        return rows
+    from app.services.agent.sandbox import run_sandbox
+
+    frame = pd.DataFrame.from_dict(rows, orient="index")
+    replay = run_sandbox(script, frame, timeout_seconds=300)
+    if (
+        replay.ok
+        and isinstance(replay.output, pd.DataFrame)
+        and len(replay.output) == len(frame)
+        and all(c in replay.output.columns for c in feature_columns)
+    ):
+        try:
+            out = replay.output.loc[:, list(feature_columns)].apply(
+                pd.to_numeric, errors="raise"
+            )
+            out.index = pd.Index(list(rows.keys()))
+            return out.to_dict(orient="index")
+        except (KeyError, TypeError, ValueError):
+            logger.warning("cluster feature replay output not numeric-capable", exc_info=True)
+    else:
+        logger.warning(
+            "cluster feature replay failed: ok=%s rows_match=%s",
+            replay.ok,
+            isinstance(replay.output, pd.DataFrame) and len(replay.output) == len(frame),
+        )
+    return rows
+
+
 class StrategyConfigError(ValueError):
     def __init__(self, message: str, code: str = "STRATEGY_CONFIG_INVALID"):
         super().__init__(message)
@@ -1069,7 +1114,7 @@ def apply_preview_annotation_strategy(
                 try:
                     cluster_artifact, cluster_artifact_payload = _cluster_artifact_from_package(
                         package,
-                        rows,
+                        _replay_feature_rows(package, rows),
                         int(configuration.get("random_seed", 42)),
                         task_revision,
                         cluster_method=str(configuration.get("cluster_method") or "weighted_kmeans"),

@@ -755,3 +755,37 @@ def test_permutation_importance_fallback_ranks_features_without_native_vector():
     assert artifact.importance_method == "permutation"
     assert artifact.weights["signal"] > artifact.weights["noise"]
     assert artifact.weights["signal"] == pytest.approx(sum(artifact.weights.values()))
+
+
+def test_replay_feature_rows_backfills_generated_columns_for_clustering():
+    """弱监督聚类+原始数据（缺 S2 生成列）：聚类特征重放（2026-12-02 用户实测
+    CLUSTER_FEATURE_MISSING）——按随冠军工件的特征脚本补齐生成列后再聚类，
+    与模型输出路径同口径；无脚本/无缺列时原样透传。"""
+    from app.services.annotation_strategies import _replay_feature_rows
+
+    script = (
+        "def transform(df):\n"
+        "    out = df.copy()\n"
+        "    out['dev'] = out['a'] - out['b']\n"
+        "    return out\n"
+    )
+    package = {
+        "input_contract": {"feature_columns": ["a", "dev"]},
+        "feature_script": script,
+    }
+    rows = {
+        "s-1": {"a": 3.0, "b": 1.0},
+        "特征-2": {"a": 5.0, "b": 2.0},
+    }
+    replayed = _replay_feature_rows(package, rows)
+    assert set(replayed["s-1"]) >= {"a", "dev"}
+    assert replayed["s-1"]["dev"] == 2.0
+    assert replayed["特征-2"]["dev"] == 3.0
+
+    # 无缺列（数据已是特征表）：原样透传
+    full = {"s-1": {"a": 1.0, "dev": 0.5}}
+    assert _replay_feature_rows(package, full) is full
+
+    # 缺列但无脚本：原样透传（保留真实报错，不伪装成功）
+    no_script = {"input_contract": {"feature_columns": ["a", "zzz"]}}
+    assert _replay_feature_rows(no_script, rows) is rows
