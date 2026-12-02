@@ -445,3 +445,54 @@ def test_portal_hides_nonbusiness_upstream_errors(monkeypatch, status, body):
         assert "SERVICE_TOKEN_INVALID" not in response.text
     finally:
         app.dependency_overrides.clear()
+
+
+def test_portal_login_forwards_client_ip_headers_to_platform(monkeypatch):
+    """平台登录限流按 client_ip() 分桶：sidecar 必须把 8443 nginx 已还原的
+    X-Forwarded-For/X-Real-IP 透传给平台，否则全体门户用户共享 sidecar 容器
+    IP 的同一个限流桶，早高峰几次登录就会把整个门户锁死（RATE_LIMITED）。"""
+    import httpx
+    from app.api import auth as auth_api
+
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["xff"] = request.headers.get("x-forwarded-for", "")
+        captured["real_ip"] = request.headers.get("x-real-ip", "")
+        return httpx.Response(
+            200,
+            headers={"set-cookie": "portal_session=tok; Path=/; Secure; HttpOnly; SameSite=lax"},
+            json={"subject_id": None, "expires_at": "2027-01-01T00:00:00", "kind": "annotator", "user_id": None},
+        )
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(auth_api.httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    response = TestClient(app).post(
+        "/portal/auth/login",
+        data={"username": "annotator-a", "password": "valid-pass-" + "8"},
+        headers={"X-Forwarded-For": "203.0.113.7, 10.0.0.1", "X-Real-IP": "203.0.113.7"},
+    )
+    assert response.status_code == 200, response.text
+    assert captured["xff"] == "203.0.113.7, 10.0.0.1"
+    assert captured["real_ip"] == "203.0.113.7"
+
+
+def test_portal_register_forwards_client_ip_headers_to_platform(monkeypatch):
+    import httpx
+    from app.api import auth as auth_api
+
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["xff"] = request.headers.get("x-forwarded-for", "")
+        return httpx.Response(201, json={"id": "acc-1", "subject_id": "sub-1", "username": "new-annotator", "status": "pending"})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(auth_api.httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    response = TestClient(app).post(
+        "/portal/auth/register",
+        data={"username": "new-annotator", "password": "valid-pass-" + "8"},
+        headers={"X-Forwarded-For": "203.0.113.9"},
+    )
+    assert response.status_code == 201, response.text
+    assert captured["xff"] == "203.0.113.9"

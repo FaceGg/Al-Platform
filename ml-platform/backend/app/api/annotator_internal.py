@@ -76,7 +76,9 @@ def portal_register(data: AnnotatorRegisterRequest, db: Session = Depends(get_db
 @router.post("/portal/auth/login")
 def portal_login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     # A-07：门户登录同时接受平台管理员口令，历史上无限流可在线爆破；
-    # 接入与主站同口径的 IP/账号双维度限流（client_ip 还原真实来源）
+    # 接入与主站同口径的 IP/账号双维度限流（client_ip 还原真实来源）。
+    # IP 维度用门户独立容量：门户用户天然多人在同一出口 IP 后面，平台口径
+    # 的 5/15min 会把整个班组锁死；账号维度仍按平台口径防爆破。
     from app.config import settings as _settings
     from app.services.security import (
         LOGIN_ACCOUNT_LIMIT,
@@ -88,7 +90,7 @@ def portal_login(request: Request, response: Response, form: OAuth2PasswordReque
 
     enforce_rate_limit(
         f"portal:login:ip:{client_ip(request)}",
-        RateLimitPolicy(_settings.login_ip_rate_limit_capacity, LOGIN_IP_LIMIT.window_seconds),
+        RateLimitPolicy(_settings.portal_login_ip_rate_limit_capacity, LOGIN_IP_LIMIT.window_seconds),
     )
     enforce_rate_limit(
         f"portal:login:account:{form.username.strip().casefold()}",

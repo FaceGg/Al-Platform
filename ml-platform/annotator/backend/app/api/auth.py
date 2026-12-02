@@ -1,22 +1,40 @@
-from fastapi import APIRouter, Depends, Form, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request, Response
 import httpx
 from app.config import settings
 from app.services.session import ADMIN_COOKIE_NAME, COOKIE_NAME, PortalPrincipal, cookie_options, require_portal_session
 
 router = APIRouter(prefix="/portal/auth", tags=["portal-auth"])
 
+
+def _client_ip_headers(request: Request) -> dict[str, str]:
+    """把 8443 nginx 已还原的真实客户端 IP 头透传给平台。
+
+    平台登录限流按 client_ip() 分桶：sidecar 不透传时主后端只能看到本容器
+    的内网 IP，全体门户用户共享同一个「5 次/15 分钟」桶，一次早高峰就能把
+    登录锁死（RATE_LIMITED）。nginx 已设 X-Forwarded-For/X-Real-IP，这里原样
+    转发；主后端对可信内网代理会校验并采用。
+    """
+    headers: dict[str, str] = {}
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        headers["X-Forwarded-For"] = forwarded
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        headers["X-Real-IP"] = real_ip
+    return headers
+
 @router.post("/register", status_code=201)
-async def register(username: str = Form(...), password: str = Form(...)):
+async def register(request: Request, username: str = Form(...), password: str = Form(...)):
     async with httpx.AsyncClient(base_url=settings.api_origin) as client:
-        response = await client.post("/portal/auth/register", json={"username": username, "password": password})
+        response = await client.post("/portal/auth/register", json={"username": username, "password": password}, headers=_client_ip_headers(request))
     if response.status_code >= 400:
         raise HTTPException(response.status_code, response.json().get("detail", "registration failed"))
     return response.json()
 
 @router.post("/login")
-async def login(response: Response, username: str = Form(...), password: str = Form(...)):
+async def login(request: Request, response: Response, username: str = Form(...), password: str = Form(...)):
     async with httpx.AsyncClient(base_url=settings.api_origin) as client:
-        upstream = await client.post("/portal/auth/login", data={"username": username, "password": password})
+        upstream = await client.post("/portal/auth/login", data={"username": username, "password": password}, headers=_client_ip_headers(request))
     if upstream.status_code >= 400:
         raise HTTPException(upstream.status_code, upstream.json().get("detail", "login failed"))
     payload = upstream.json()

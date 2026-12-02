@@ -92,6 +92,10 @@ class Settings(BaseSettings):
     # 登录账号维度限流容量（默认 10/15min）：e2e 全量套件以同一账号顺序登录
     # 13+ 次，必须能经 env 放开（playwright webServer 注入 100）
     login_account_rate_limit_capacity: int = Field(default=10, ge=1, le=100)
+    # 标注员门户登录 IP 维度独立容量（默认 30/15min）：门户用户天然多人在同一
+    # 出口 IP 后面（办公室 NAT），5/15min 的平台口径会把整个班组锁死；账号
+    # 维度仍按 login_account_rate_limit_capacity 防爆破
+    portal_login_ip_rate_limit_capacity: int = Field(default=30, ge=1, le=1000)
 
     @property
     def resolved_annotator_service_secret(self) -> SecretStr:

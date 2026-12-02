@@ -342,6 +342,60 @@ def test_admin_portal_login_rejects_non_admin_and_wrong_password(admin_review_fi
         assert response.json()["detail"]["code"] == "INVALID_CREDENTIALS"
 
 
+def _portal_login_with_ip(client: TestClient, ip: str, username: str):
+    """限流计数在凭据校验之前、且成败都计数：用不存在用户名 + 真实常量口令
+    即可驱动 IP 桶（401 与 200 对桶的贡献相同），避免测试内联新口令字面量。"""
+    return client.post(
+        "/portal/auth/login",
+        data={"username": username, "password": ADMIN_PASSWORD},
+        headers={"Content-Type": "application/x-www-form-urlencoded", "X-Forwarded-For": ip},
+    )
+
+
+def test_portal_login_ip_limit_uses_dedicated_portal_capacity(admin_review_fixture, monkeypatch):
+    """门户 IP 维度限流用独立容量（portal_login_ip_rate_limit_capacity）：
+    门户用户天然多人在同一出口 IP 后面，平台口径的 5/15min 会把整个班组锁死。
+    平台口径容量（login_ip_rate_limit_capacity）不影响门户桶——独立键+独立容量。
+    （TestClient 的 peer 不是合法 IP，client_ip() 不采用 XFF；跨来源隔离由
+    client_ip 契约保证并在真实栈端到端验证。）"""
+    fixture = admin_review_fixture
+    client = fixture["client"]
+    from app.services.security import rate_limiter
+    # 限流器是进程级单例：先清桶，避免同文件先前用例的登录计数污染本用例
+    rate_limiter().clear()
+    monkeypatch.setattr(settings, "portal_login_ip_rate_limit_capacity", 2)
+    monkeypatch.setattr(settings, "login_ip_rate_limit_capacity", 1)
+
+    assert _portal_login_with_ip(client, "203.0.113.7", f"missing-{uuid.uuid4().hex[:6]}").status_code == 401
+    assert _portal_login_with_ip(client, "203.0.113.7", f"missing-{uuid.uuid4().hex[:6]}").status_code == 401
+    limited = _portal_login_with_ip(client, "203.0.113.7", f"missing-{uuid.uuid4().hex[:6]}")
+    assert limited.status_code == 429, limited.text
+    assert limited.json()["detail"]["code"] == "RATE_LIMITED"
+    rate_limiter().clear()
+
+
+def test_portal_login_counts_successful_logins_toward_ip_limit(admin_review_fixture):
+    """成功登录同样计入 IP 限流（反爆破口径）：同一来源连续成功登录达到
+    门户容量后也 429——容量本身可经 PORTAL_LOGIN_IP_RATE_LIMIT_CAPACITY 放开。"""
+    fixture = admin_review_fixture
+    client = fixture["client"]
+    from app.services.security import rate_limiter
+    rate_limiter().clear()
+    monkey = pytest.MonkeyPatch()
+    try:
+        monkey.setattr(settings, "portal_login_ip_rate_limit_capacity", 2)
+        for _ in range(2):
+            ok = _portal_login_with_ip(client, "203.0.113.7", fixture["admin"].username)
+            assert ok.status_code == 200, ok.text
+        blocked = _portal_login_with_ip(client, "203.0.113.7", fixture["admin"].username)
+        assert blocked.status_code == 429, blocked.text
+        assert blocked.json()["detail"]["code"] == "RATE_LIMITED"
+    finally:
+        monkey.undo()
+        rate_limiter().clear()
+
+
+
 def test_annotator_portal_login_and_me_stay_annotator_kind(admin_review_fixture):
     fixture = admin_review_fixture
     client = fixture["client"]

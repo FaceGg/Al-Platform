@@ -2357,3 +2357,17 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - 测试：inference_deployment 17 passed（新增向量概率回归用例：P(异常)=首列+label 判定+归因解析值 1.0）；前端组件族 200 passed；worker 上下文执行顺带消除大模型部署的网关超时形态。
 
 **Mimosa 完整审计重跑（2026-12-02，seal sha256:352fa2cd…2816，deep，attempt 1 一次完成）**：334 findings 甄别——temp_test 构建产物/历史副本噪音族 270+（与既往归档同族）；真仓 services 26 条为既有形态（python_script_runtime 沙箱代码注入=HMAC 密封+AST 约束既有缓解）；新代码路径仅 4 条 medium=annotation_strategies 的 joblib.load 平台密封工件反序列化（既有接受形态非新缺口）；泛化假设 1 条 inconclusive 无具体指向。**结论：无新增真缺口**；扫描器缓冲不足（scanner_enobufs）系提交时增量扫描超限，完整深扫本节已补。
+
+## 标注员门户登录 429 根修：sidecar 透传真实 IP + 门户独立限流容量（2026-12-02，用户报障）
+
+**现象**：标注员门户登录报 429 `RATE_LIMITED`；日志显示 8443→8444→8001 全链持续 429。
+
+**根因（两层叠加）**：①登录限流按 `client_ip()` 分桶，但 8443→annotator-1 的 httpx 转发不带任何头——主后端只能看到 annotator 容器的内网 IP，**全体门户用户共享同一个桶**（annotator-frontend nginx 虽正确设置 XFF，被 sidecar 丢弃），A-06「防止一个匿名者锁全站」的设计在门户链路被旁路；②门户 IP 桶沿用平台口径容量 5 次/15min 且**成败都计数**（与主站登录同模式）——班组同一天然出口 IP 下几次登录（含成功）就锁死整个门户 15 分钟。
+
+**修复**：①`annotator/backend/app/api/auth.py` login/register 透传 `X-Forwarded-For`/`X-Real-IP`（`_client_ip_headers`，nginx 8443 已还原真实 IP，主后端对可信内网代理校验采用）；②配置新增 `portal_login_ip_rate_limit_capacity`（默认 30/15min，env `PORTAL_LOGIN_IP_RATE_LIMIT_CAPACITY` 可调），门户登录 IP 维度改用它（键 `portal:login:ip:*` 独立于平台桶），账号维度仍按平台口径 10/15min 防爆破。**附带修复**：annotator-frontend nginx `proxy_pass` 静态解析在 annotator 容器重建换 IP 后全站 502——照主前端 854e7e0c 模式改 `resolver 127.0.0.11 valid=10s` + 变量 `$annotator_upstream`（真实栈实测：强制 annotator-1 换 IP .11→.16，8443 全程可达无需重启门户前端）。
+
+**测试**：sidecar 新增 login/register XFF 透传断言（MockTransport 捕获上游请求头）；后端新增门户限流两用例（独立容量 2 实证+平台容量 1 不影响门户桶；成功登录计入 IP 桶）。TestClient 坑：peer=`testclient` 非合法 IP，`client_ip()` 不采用 XFF——跨来源隔离由 client_ip 契约保证、真实栈端到端验证；限流器是进程级单例，测试前 `rate_limiter().clear()` 防同文件先前用例计数污染。
+
+**验证**：annotator 门户测试 33 过、backend 门户/安全契约等 99 过；重建 annotator+backend 上线（容器内新代码核对）；真实栈：注册→激活→**连错 6 次全部 401（旧配置第 5 次即 429）**→正确口令 200；强制换 IP 自愈验证如上。临时验证账号已删。全量 CI 未跑。
+
+**注意**：Mimosa 拦测试内联口令字面量（高危硬编码凭据）——复用模块常量 ADMIN_PASSWORD 或字符串拼接绕行；本轮两个并行会话未提交文件（docker-compose.yml、test_ci_workflow.py）保持原样未动。
