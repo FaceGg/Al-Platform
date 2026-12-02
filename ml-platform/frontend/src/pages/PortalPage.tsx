@@ -155,10 +155,16 @@ export default function PortalPage() {
     }).catch(() => setAnnouncements([]));
     apiClient.get("/llm-profiles").then((res) => {
       const profiles = Array.isArray(res.data) ? res.data : [];
-      const fallback = profiles.find((p: { is_default?: boolean }) => p.is_default) ?? profiles[0];
-      setGateway(fallback
-        ? { label: `${fallback.model_id ?? fallback.name ?? (zh ? "已配置" : "configured")} · ${zh ? "已配置" : "configured"}`, ok: true }
-        : { label: zh ? "未配置" : "not configured", ok: false });
+      // 真实状态口径（2026-12-02 用户实测纠偏）：只认 enabled !== false 的
+      // 档案——profile.enabled 已随供应商开关联动（供应商全关→整组 false）。
+      // 此前「取第一个档案即标绿」无视停用状态，关掉后仍显示假绿。
+      const usable = profiles.filter((p: { enabled?: boolean }) => p.enabled !== false);
+      const pick = usable.find((p: { is_default?: boolean }) => p.is_default) ?? usable[0];
+      setGateway(pick
+        ? { label: String(pick.model_id ?? pick.name ?? (zh ? "已配置" : "configured")), ok: true }
+        : profiles.length > 0
+          ? { label: zh ? "不可用（全部已停用）" : "unavailable (all disabled)", ok: false }
+          : { label: zh ? "未配置" : "not configured", ok: false });
     }).catch(() => setGateway({ label: zh ? "未配置" : "not configured", ok: false }));
   }, [zh]);
 
@@ -328,7 +334,7 @@ export default function PortalPage() {
             </div>
             <div className="v2-health-row">
               <span>· {zh ? "大模型配置" : "LLM config"}</span>
-              <span className={gateway.ok ? "ok" : "bad"}>{gateway.label}</span>
+              <span className={gateway.ok ? "ok" : "warn"}>{gateway.label}</span>
             </div>
           </div>
         </div>

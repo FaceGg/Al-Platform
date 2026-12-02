@@ -105,6 +105,25 @@ describe("PortalPage (v2 portal home)", () => {
     expect(await screen.findByText(/暂无公告/)).toBeInTheDocument();
   });
 
+  it("marks the LLM gateway unavailable when every profile is disabled", async () => {
+    // 用户实测纠偏：大模型管理里停用档案/关闭供应商后，门户胶囊不得再显示
+    // 假绿——只有 enabled !== false 的档案才算可用，全停用必须显式示红。
+    apiGet.mockImplementation((url: string) => {
+      if (url === "/llm-profiles") {
+        return Promise.resolve({ data: [
+          { id: "p1", name: "DeepSeek", model_id: "deepseek-flash", is_default: true, enabled: false },
+          { id: "p2", name: "智谱 GLM", model_id: "GLM-5.3", enabled: false },
+        ] });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    render(<MemoryRouter><PortalPage /></MemoryRouter>);
+
+    expect((await screen.findAllByText(/不可用（全部已停用）/)).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/deepseek-flash/)).not.toBeInTheDocument();
+  });
+
   it("navigates to the agent center when its card is activated", async () => {
     const { container } = render(<MemoryRouter><PortalPage /></MemoryRouter>);
     const card = screen.getByText("智能体中心", { selector: "h3" }).closest(".v2-card") as HTMLElement;

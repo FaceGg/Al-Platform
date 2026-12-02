@@ -2345,3 +2345,7 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 - **流程坑清单**：Git Bash 中文 body 必炸（--data-binary 文件）；批量插入后必 ANALYZE 再跑 join；uvicorn 段错误无堆栈只能 DB 产物断点定位；worker celery 消费停滞时先查 unacked 队列再补派（幂等护栏兜底）。
 
 **全流程终态（同日续）**：监督任务 249a4e13 **completed**（~3 分钟，GBDT_v1/LightGBM 冠军：AUC 0.9891 / F1 0.9552 / 少数类召回 0.9074——自动标注数据闭环训练出高质量监督模型，全链 8 步全部贯通）。**遗留两项登记**：①cast-deployment HTTP 段错误（P1，uvicorn worker 确定性崩、仅 HTTP 线程上下文触发、探针全通、根因未定位）；②智能体冠军部署的在线 predict 500（TypeError float() got list——serving 层对 IF ONNX 输出形状/输入包装的处理问题，模式校验已过、推理崩溃；自动标注链不受影响——走注册模型加载非部署推理）。
+
+## 门户大模型状态胶囊假绿纠偏（2026-12-02，用户实测）
+
+用户在大模型管理停用 deepseek-flash、继而关闭整个 DeepSeek 供应商后，门户胶囊仍显示绿色「deepseek-flash」——根因：胶囊只查 /llm-profiles 里是否存在档案（取第一个即标绿），完全不读 enabled。修：只认 enabled !== false 的档案（profile.enabled 已随供应商开关联动——供应商全关→整组 false，any 语义），可用则绿显模型 id；有档案但全停用 → 黄点「不可用（全部已停用）」；无档案 → 「未配置」。健康度面板行同步口径（停用=黄 warn 非红）。说明：「后端 API/基础服务」两枚胶囊本就真实（/health 与 /ready 探活）；大模型胶囊现反映配置态真实状态（开关感知），不做过路的实时连通性探测（成本/时延考虑，真连通性测试在「大模型管理」页）。测试新增全停用态用例，门户 8 用例全绿。
