@@ -965,7 +965,12 @@ def load_registered_quality_model(
         identifier = uuid.UUID(str(model_id))
     except (TypeError, ValueError) as error:
         raise QualityPipelineError("QUALITY_MODEL_INVALID") from error
-    model_library = db.query(ModelLibrary).join(
+    # 两段查询（2026-12-02 任务 agent-s3-e5c0d43a 实测）：join 后 .distinct()
+    # 会把 model_libraries 整行（含 metrics/params/tags JSON 列）拉进等值
+    # 去重——PostgreSQL 的 json 类型没有等值运算符，直接 UndefinedFunction
+    # 崩（SQLite 无此差异，测试测不出）。改为先 distinct 查 id（可等值），
+    # 再按 id 取整行。
+    model_library_id = db.query(ModelLibrary.id).join(
         ModelVersion,
         ModelVersion.source_model_library_id == ModelLibrary.id,
     ).join(
@@ -978,7 +983,12 @@ def load_registered_quality_model(
         ModelLibrary.status.in_(("registered", "completed")),
         ModelLibrary.model_artifact_id.isnot(None),
         ModelVersion.source_kind == "platform_joblib",
-    ).distinct().one_or_none()
+    ).distinct().first()
+    model_library = (
+        db.query(ModelLibrary).filter(ModelLibrary.id == model_library_id[0]).one_or_none()
+        if model_library_id is not None
+        else None
+    )
     if model_library is None:
         raise QualityPipelineError("QUALITY_MODEL_INVALID")
     try:
@@ -1010,7 +1020,12 @@ def load_registered_annotation_model(
         identifier = uuid.UUID(str(model_id))
     except (TypeError, ValueError) as error:
         raise QualityPipelineError("QUALITY_MODEL_INVALID") from error
-    model_library = db.query(ModelLibrary).join(
+    # 两段查询（2026-12-02 任务 agent-s3-e5c0d43a 实测）：join 后 .distinct()
+    # 会把 model_libraries 整行（含 metrics/params/tags JSON 列）拉进等值
+    # 去重——PostgreSQL 的 json 类型没有等值运算符，直接 UndefinedFunction
+    # 崩（SQLite 无此差异，测试测不出）。改为先 distinct 查 id（可等值），
+    # 再按 id 取整行。
+    model_library_id = db.query(ModelLibrary.id).join(
         ModelVersion,
         ModelVersion.source_model_library_id == ModelLibrary.id,
     ).join(
@@ -1023,7 +1038,12 @@ def load_registered_annotation_model(
         ModelLibrary.status.in_(("registered", "completed")),
         ModelLibrary.model_artifact_id.isnot(None),
         ModelVersion.source_kind == "platform_joblib",
-    ).distinct().one_or_none()
+    ).distinct().first()
+    model_library = (
+        db.query(ModelLibrary).filter(ModelLibrary.id == model_library_id[0]).one_or_none()
+        if model_library_id is not None
+        else None
+    )
     if model_library is None:
         raise QualityPipelineError("QUALITY_MODEL_INVALID")
     try:

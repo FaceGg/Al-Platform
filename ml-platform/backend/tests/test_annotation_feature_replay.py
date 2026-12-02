@@ -86,5 +86,28 @@ class TestAnnotationFeatureReplay(unittest.TestCase):
             annotation_feature_frame(_raw_frame(), bundle)
 
 
+class TestModelLoaderDistinctSafety(unittest.TestCase):
+    """注册模型加载查询的 PG DISTINCT 安全性（2026-12-02 实测回归）。
+
+    join 后 `.distinct().one_or_none()` 会把 model_libraries 整行（含
+    metrics/params/tags JSON 列）拉进等值去重——PostgreSQL 的 json 类型
+    没有等值运算符，直接 UndefinedFunction 崩（SQLite 无此差异，功能测试
+    测不出，栈内 HTTP 复现验证）。回归锚=源码不得再出现整行 distinct。
+    """
+
+    def test_registered_model_loaders_do_not_distinct_whole_rows(self):
+        import inspect
+        from pathlib import Path
+
+        from app.services import spot_weld_quality
+
+        source = inspect.getsource(spot_weld_quality)
+        self.assertNotIn(
+            ".distinct().one_or_none()",
+            source,
+            "模型加载查询回到整行 DISTINCT——PG json 列无等值运算符会崩",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
