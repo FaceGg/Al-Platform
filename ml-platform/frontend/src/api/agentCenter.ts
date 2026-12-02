@@ -391,6 +391,7 @@ export async function castDeploymentCurrent(
 ): Promise<CastDeploymentStatusResult & {
   job_id?: string;
   servitize?: { status: string; model_api_id?: string; model_api_name?: string };
+  registered?: { status: string; name?: string; version?: number | string | null };
 }> {
   const response = await apiClient.get(
     `/agent/servitize/cast-deployment/current?recipe_id=${recipeId}`,

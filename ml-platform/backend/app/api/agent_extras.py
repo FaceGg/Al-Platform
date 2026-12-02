@@ -638,9 +638,20 @@ def cast_deployment(
         if anchored and _is_uuid(anchored):
             dep_row = db.get(InferenceDeployment, uuid_module.UUID(anchored))
             if dep_row is not None:
+                # registered 供前端第②步直接展示注册去向（部署即注册）
+                registered_name = str(cast_meta.get("s3_registered_model_name") or "")
                 return {"mode": "s3", "status": "deployed",
                         "deployment_id": anchored,
-                        "recipe_id": str(recipe_uuid)}
+                        "recipe_id": str(recipe_uuid),
+                        "registered": (
+                            {
+                                "status": "registered",
+                                "name": registered_name,
+                                "version": cast_meta.get("s3_model_version"),
+                            }
+                            if registered_name
+                            else {"status": "none"}
+                        )}
         if "s3_deploy_started" not in cast_meta:
             # 入队前落「部署中」标记（同事务），防入队失败时静默无状态
             from app.services.agent.recipe import update_recipe
@@ -926,11 +937,34 @@ def cast_deployment_current(
                 if api_row is not None
                 else {"status": "none"}
             )
+            # 注册去向（2026-12-01 用户反馈）：② 直接部署已在注册模型同步
+            # 落版本（agent-s3-{run[:8]}）——名字随 deployed 态返回，前端
+            # 展示「已注册到注册模型」，不再让用户到注册页猜技术名。
+            # meta 未记（旧部署）时从部署版本反查兜底。
+            registered_info = {"status": "none"}
+            registered_name = str(meta.get("s3_registered_model_name") or "")
+            registered_version = meta.get("s3_model_version")
+            if dep.model_version_id is not None:
+                from app.models.model_registry import ModelVersion, RegisteredModel
+
+                served = db.get(ModelVersion, dep.model_version_id)
+                if served is not None:
+                    reg_row = db.get(RegisteredModel, served.registered_model_id)
+                    if reg_row is not None:
+                        registered_name = registered_name or reg_row.name
+                        registered_version = registered_version or served.version_number
+            if registered_name:
+                registered_info = {
+                    "status": "registered",
+                    "name": registered_name,
+                    "version": registered_version,
+                }
             return {"status": "deployed", "job_id": meta.get("job_id"),
                     "deployment_id": dep_key,
                     "model_version_id": str(dep.model_version_id),
                     "deployment_state": dep.observed_state,
-                    "servitize": servitize_state}
+                    "servitize": servitize_state,
+                    "registered": registered_info}
     job_key = str(meta.get("job_id") or "")
     if job_key and _is_uuid(job_key):
         job = db.get(TrainingJob, uuid_module.UUID(job_key))

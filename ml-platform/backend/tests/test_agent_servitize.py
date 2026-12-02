@@ -257,6 +257,50 @@ class TestServitize(unittest.TestCase):
             self.assertEqual(draft.error_classes, ["1"])
             self.assertEqual(loop.error_classes, ["1"])
 
+    def test_anomaly_recipe_without_target_semantics_uses_placeholder_class(self):
+        """无监督配方服务化兜底（2026-12-01 任务 e5c0d43a 实测根因）。
+
+        无监督无目标列语义（target_semantics 恒空）——此前 derive_error_classes
+        推导失败直接 raise「cannot derive error classes」，一键服务化第③步
+        被阻断。闭环对 anomaly 部署的报警判定走标定阈值（§6.6A）不消费
+        error_classes，故取单一占位类满足闭环非空约束；监督配方缺语义仍
+        fail-closed。
+        """
+        content = {
+            **_RECIPE_CONTENT,
+            "target_semantics": {},
+            "inputs": {"target_column": None},
+            "anomaly": {"task_type": "anomaly_detection", "method": "iforest"},
+        }
+        with SessionLocal() as db:
+            draft = servitize_recipe(
+                db,
+                project_id=self.project_id,
+                actor_id=self.admin_id,
+                deployment_id=self.deployment_id,
+                recipe_content=content,
+                model_api_name="s5-anomaly-%s" % uuid4().hex[:6],
+            )
+            loop = db.get(DemoLoopConfig, uuid.UUID(draft.loop_config_id))
+        self.assertEqual(draft.error_classes, ["anomaly"])
+        self.assertEqual(loop.error_classes, ["anomaly"])
+
+    def test_supervised_recipe_without_semantics_still_fails_closed(self):
+        """监督配方缺目标语义（且无 override）：保持 fail-closed 不静默造类。"""
+        content = dict(_RECIPE_CONTENT, target_semantics={},
+                       inputs={"target_column": "DECIDE(判定结果)"})
+        with SessionLocal() as db:
+            with self.assertRaises(ValueError) as ctx:
+                servitize_recipe(
+                    db,
+                    project_id=self.project_id,
+                    actor_id=self.admin_id,
+                    deployment_id=self.deployment_id,
+                    recipe_content=content,
+                    model_api_name="s5-supervised-%s" % uuid4().hex[:6],
+                )
+        self.assertIn("cannot derive error classes", str(ctx.exception))
+
     def _source_run(self, db, *, dataset_exists=True):
         """配方源 run：其数据集就是部署模型的原始训练集。"""
         from app.models.agent_run import AgentRun

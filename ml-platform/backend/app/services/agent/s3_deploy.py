@@ -109,12 +109,18 @@ def deploy_s3_champion(db, *, project_uuid, champion_artifact_id: str,
         commit=True)
     dep_service.start(db, deployment.id)
     db.refresh(deployment)
-    # 配方锚定（幂等）+ 留档：s3 部署写独立锚，不覆盖 engine 铸造锚
+    # 配方锚定（幂等）+ 留档：s3 部署写独立锚，不覆盖 engine 铸造锚。
+    # 注册模型信息随锚落档（2026-12-01 用户反馈「部署模型也应在注册模型
+    # 可见」）：注册在本链内同步完成（agent-s3-{run[:8]} + 版本 + 批准），
+    # 前端第②步完成态据此展示注册去向，用户不必到注册模型页猜名字。
     updated = dict(version_row.content_json or {})
     cast_meta = dict(updated.get("cast_deployment") or {})
     cast_meta["s3_deployment_id"] = str(deployment.id)
     cast_meta["mode"] = "s3"
     cast_meta["s3_run_id"] = str(run_row.id)
+    cast_meta["s3_registered_model_id"] = str(registered.id)
+    cast_meta["s3_registered_model_name"] = registered.name
+    cast_meta["s3_model_version"] = int(version.version_number)
     updated["cast_deployment"] = cast_meta
     from app.services.agent.recipe import update_recipe
 

@@ -105,7 +105,15 @@ export default function ServitizeActions({
           window.clearInterval(timer);
           setCastPhase("deployed");
           setDeploymentId(status.deployment_id);
-          setCastNote(zh ? "本次模型已直接部署并自动选中" : "Accepted model deployed & selected");
+          // 注册去向（2026-12-01 用户反馈）：② 部署时已同步注册模型落版本
+          const registered = status.registered;
+          const registeredNote =
+            registered?.status === "registered" && registered.name
+              ? zh
+                ? `；已同步注册模型「${registered.name}」（版本 ${registered.version ?? "—"}，可在算法平台→注册模型查看）`
+                : `; registered as "${registered.name}" (v${registered.version ?? "-"})`
+              : "";
+          setCastNote((zh ? "本次模型已直接部署并自动选中" : "Accepted model deployed & selected") + registeredNote);
           setBusy(false);
         } else if (status.status === "failed") {
           window.clearInterval(timer);

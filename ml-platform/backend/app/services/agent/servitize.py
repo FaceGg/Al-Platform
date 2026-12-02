@@ -195,9 +195,24 @@ def servitize_recipe(
                 recipe_content.get("minority_label"),
             )
         if not error_classes:
-            raise ValueError(
-                "cannot derive error classes: provide target_semantics or an override"
+            # 无监督配方兜底（2026-12-01 任务 e5c0d43a 实测）：无目标列语义
+            # 可推导——闭环对 anomaly 部署的报警判定走标定阈值（§6.6A），不
+            # 消费 error_classes；此处取单一占位类满足闭环配置非空约束与
+            # 阈值法对比回退口径。仅配方确属无监督时兜底；监督配方保持
+            # fail-closed（缺语义必须显式 override，不静默造类误导回流分类）。
+            anomaly_recipe = (
+                str((recipe_content.get("anomaly") or {}).get("task_type") or "")
+                == "anomaly_detection"
+                or str((recipe_content.get("guidance") or {}).get("task_type") or "")
+                == "anomaly"
             )
+            if anomaly_recipe:
+                error_classes = ["anomaly"]
+                ambiguous = []
+            else:
+                raise ValueError(
+                    "cannot derive error classes: provide target_semantics or an override"
+                )
 
         gates = recipe_content.get("acceptance_gates") or {}
         loop_data = {
