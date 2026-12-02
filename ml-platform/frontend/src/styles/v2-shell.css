@@ -240,6 +240,9 @@
 .v2-hero {
   display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;
   max-width: 1200px; margin: 22px auto 18px; padding: 26px 28px;
+  /* border-box：缺省 content-box 会把 padding+border 加在 1200 之外（实宽
+     1258），左右各凸出下方区块 ~29px（用户实测反馈对齐问题根因）。 */
+  box-sizing: border-box;
   border-radius: 16px; border: 1px solid var(--v2-line);
   background:
     radial-gradient(520px 160px at 88% -20%, rgba(155, 123, 255, .16), transparent 65%),
