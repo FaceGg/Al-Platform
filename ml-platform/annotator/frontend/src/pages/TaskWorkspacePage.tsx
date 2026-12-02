@@ -200,8 +200,9 @@ export default function TaskWorkspacePage({
   const [commentScope, setCommentScope] = useState('sample')
   const [replyTo, setReplyTo] = useState<string | undefined>()
   const [batchIds, setBatchIds] = useState<string[]>([])
-  const [batchField, setBatchField] = useState('')
-  const [batchValue, setBatchValue] = useState('')
+  // 批量写入值表：键=标签列 machine_key，值=待应用的原始文本；缺省/空串=「不修改」（该列保持样本原值）。
+  // 多标签列任务可逐列设置后一次应用——旧版单列下拉+完整标签校验会对空样本死锁（填 A 报 B 必填、填 B 报 A 必填）。
+  const [batchValues, setBatchValues] = useState<Record<string, string>>({})
   const [batchOverwrite, setBatchOverwrite] = useState(false)
   const [batchConfirm, setBatchConfirm] = useState(false)
   const [batchSaving, setBatchSaving] = useState(false)
@@ -276,8 +277,13 @@ export default function TaskWorkspacePage({
     }
     return errors
   }, [schema, draft])
-  const batchColumn = schema.find(column => column.machine_key === batchField) ?? schema[0]
-  const batchParsed = batchColumn ? parseValue(batchColumn, batchValue) : { error: '请选择标签列' }
+  // 批量条目：仅收集「不修改」之外的列并逐列解析类型/范围；第一条解析错误即阻断应用
+  const batchEntries = useMemo(() => schema
+    .filter((column) => (batchValues[column.machine_key] ?? '') !== '')
+    .map((column) => ({ column, parsed: parseValue(column, batchValues[column.machine_key]) })),
+  [schema, batchValues])
+  const batchEntryError = batchEntries.find((entry) => entry.parsed.error)?.parsed.error ?? ''
+  const batchHasValues = batchEntries.length > 0
   const numberedOptions = useMemo<NumberedOption[]>(
     () => schema
       .flatMap(column => (column.enum_values ?? []).map(value => ({ column, value: String(value) })))
@@ -785,11 +791,13 @@ export default function TaskWorkspacePage({
   }
 
   async function applyBatch(overwriteConfirmed = false) {
-    if (!task || locked || blockers || batchSavingRef.current || !batchColumn || batchParsed.error || !batchIds.length) return
+    if (!task || locked || blockers || batchSavingRef.current || !batchIds.length) return
     // Safety net for the render-lag race: a debounced auto-save that just fired
     // (savingRef set) may not have re-rendered `blockers` yet when the user
     // clicks; applying now would send stale base revisions.
     if (Object.values(savingRef.current).some(Boolean)) return
+    if (!batchHasValues) { setError('请先为至少一个标签列选择要应用的值'); return }
+    if (batchEntryError) { setError(batchEntryError); return }
     if (batchOverwrite && !overwriteConfirmed) {
       setBatchConfirm(true)
       return
@@ -798,12 +806,17 @@ export default function TaskWorkspacePage({
     setError('')
     const items: Array<{ sample_id: string; values: Record<string, unknown>; base_revision: number }> = []
     for (const row of batchIds.map(id => sampleCacheRef.current.get(id) ?? batchRowsRef.current.get(id)).filter((item): item is Sample => Boolean(item))) {
-      const existing = row.labels[batchColumn.machine_key]
-      const existingParsed = parseValue(batchColumn, existing)
-      if (!batchOverwrite && existingParsed.value !== undefined && !existingParsed.error) continue
+      // 逐列合并：留空（不修改）的列保持样本原值；「覆盖」关闭时已有合法值的列同样保留。
+      // 全部设置列都被跳过的样本等于零改动，不进入写入清单。
       const values = { ...row.labels }
-      if (batchParsed.value === undefined) delete values[batchColumn.machine_key]
-      else values[batchColumn.machine_key] = batchParsed.value
+      let changed = false
+      for (const { column, parsed } of batchEntries) {
+        const existingParsed = parseValue(column, values[column.machine_key])
+        if (!batchOverwrite && existingParsed.value !== undefined && !existingParsed.error) continue
+        values[column.machine_key] = parsed.value
+        changed = true
+      }
+      if (!changed) continue
       const complete = normalizeDraft(schema, values)
       if (complete.error) {
         setError(`${row.sample_id}: ${complete.error}`)
@@ -812,7 +825,7 @@ export default function TaskWorkspacePage({
       items.push({ sample_id: row.sample_id, values: complete.values, base_revision: row.revision })
     }
     if (!items.length) {
-      setMessage('所选样本已有合法标签，无需修改')
+      setMessage('所选样本在设置的标签列上已有合法值，无需修改')
       return
     }
     batchSavingRef.current = true
@@ -1110,49 +1123,45 @@ export default function TaskWorkspacePage({
           <section>
             <h3>标签设置</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-              <label>
-                标签列
-                <select
-                  aria-label="批量标签列"
-                  disabled={locked || batchSaving}
-                  value={batchColumn?.machine_key ?? ''}
-                  onChange={(event) => { setBatchField(event.target.value); setBatchValue(''); setBatchConfirm(false) }}
-                >
-                  {schema.map((column) => (
-                    <option key={column.machine_key} value={column.machine_key}>
-                      {column.display_name ?? column.machine_key}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                标签值
-                {batchColumn?.enum_values?.length ? (
-                  <select
-                    aria-label="批量标签值"
-                    disabled={locked || batchSaving}
-                    value={batchValue}
-                    onChange={(event) => setBatchValue(event.target.value)}
-                  >
-                    <option value="">请选择</option>
-                    {batchColumn.enum_values.map((value) => (
-                      <option key={String(value)} value={String(value)}>{enumDisplayText(batchColumn, value)}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    aria-label="批量标签值"
-                    disabled={locked || batchSaving}
-                    value={batchValue}
-                    type={batchColumn?.value_type === 'string' ? 'text' : 'number'}
-                    step={batchColumn?.value_type === 'float' ? 'any' : '1'}
-                    min={batchColumn?.min_value ?? undefined}
-                    max={batchColumn?.max_value ?? undefined}
-                    onChange={(event) => setBatchValue(event.target.value)}
-                  />
-                )}
-                {batchColumn && rangeHint(batchColumn) && <span className="muted">{rangeHint(batchColumn)}</span>}
-              </label>
+              {schema.map((column) => (
+                <label key={column.machine_key}>
+                  {column.display_name ?? column.machine_key}
+                  {column.enum_values?.length ? (
+                    <select
+                      aria-label={`批量标签值 ${column.machine_key}`}
+                      disabled={locked || batchSaving}
+                      value={batchValues[column.machine_key] ?? ''}
+                      onChange={(event) => {
+                        setBatchValues((current) => ({ ...current, [column.machine_key]: event.target.value }))
+                        setBatchConfirm(false)
+                      }}
+                    >
+                      <option value="">不修改</option>
+                      {column.enum_values.map((value) => (
+                        <option key={String(value)} value={String(value)}>{enumDisplayText(column, value)}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span>
+                      <input
+                        aria-label={`批量标签值 ${column.machine_key}`}
+                        disabled={locked || batchSaving}
+                        value={batchValues[column.machine_key] ?? ''}
+                        type={column.value_type === 'string' ? 'text' : 'number'}
+                        step={column.value_type === 'float' ? 'any' : '1'}
+                        min={column.min_value ?? undefined}
+                        max={column.max_value ?? undefined}
+                        placeholder="不修改（留空）"
+                        onChange={(event) => {
+                          setBatchValues((current) => ({ ...current, [column.machine_key]: event.target.value }))
+                          setBatchConfirm(false)
+                        }}
+                      />
+                      {rangeHint(column) && <span className="muted">{rangeHint(column)}</span>}
+                    </span>
+                  )}
+                </label>
+              ))}
               <label className="check">
                 <input
                   type="checkbox"
@@ -1163,10 +1172,10 @@ export default function TaskWorkspacePage({
                 />
                 覆盖已有合法标签
               </label>
-              {batchParsed.error && batchValue && <p className="error">{batchParsed.error}</p>}
+              {batchEntryError && <p className="error">{batchEntryError}</p>}
               <button
                 className="primary"
-                disabled={locked || blockers || !batchIds.length || Boolean(batchParsed.error)}
+                disabled={locked || blockers || !batchIds.length || !batchHasValues || Boolean(batchEntryError)}
                 onClick={() => void applyBatch()}
               >
                 应用到所选样本
@@ -1420,7 +1429,12 @@ export default function TaskWorkspacePage({
         <div className="dialog" role="dialog" aria-label="批量覆盖确认">
           <section>
             <h2>确认覆盖 {batchIds.length} 条样本的标签</h2>
-            <p>{batchColumn?.display_name ?? batchColumn?.machine_key}: {batchValue || '空值'}</p>
+            {batchEntries.map(({ column, parsed }) => (
+              <p key={column.machine_key}>
+                {column.display_name ?? column.machine_key}: {parsed.value === undefined ? '空值' : String(parsed.value)}
+              </p>
+            ))}
+            <p className="muted">「覆盖已有合法标签」开启时，上述值将覆盖选中样本里已填写的合法标签。</p>
             <div className="dialog-actions">
               <button onClick={() => setBatchConfirm(false)}>取消覆盖</button>
               <button disabled={blockers || locked} onClick={() => void applyBatch(true)}>

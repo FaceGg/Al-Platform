@@ -172,7 +172,7 @@ describe('TaskWorkspacePage', () => {
     await openWorkspace()
     openTab('批量')
     fireEvent.click(screen.getByLabelText('选择当前页全部样本'))
-    fireEvent.change(screen.getByLabelText('批量标签值'), { target: { value: 'C' } })
+    fireEvent.change(screen.getByLabelText('批量标签值 category'), { target: { value: 'C' } })
     fireEvent.click(screen.getByRole('button', { name: '应用到所选样本' }))
     await waitFor(() => expect(tasks.bulkLabels).toHaveBeenCalledWith('task-1', [
       { sample_id: 's-2', values: { category: 'C' }, base_revision: 1 },
@@ -180,6 +180,58 @@ describe('TaskWorkspacePage', () => {
     expect(screen.getByLabelText('category-s-1')).toHaveValue('A')
     fireEvent.click(screen.getByRole('button', { name: '下一条 →' }))
     expect(screen.getByLabelText('category-s-2')).toHaveValue('C')
+  })
+
+  it('bulk fills multiple required columns of unlabeled samples in one apply', async () => {
+    // 回归：旧版单列批量对空样本死锁——填 A 列报 B 列必填、填 B 列报 A 列必填。
+    // 现在逐列设置后一次应用，两列同时写入。
+    vi.mocked(tasks.getTask).mockResolvedValue({
+      ...task,
+      label_schema: { columns: [
+        { machine_key: 'category', display_name: 'Category', value_type: 'string', enum_values: ['A', 'B', 'C'], required: true },
+        { machine_key: 'grade', display_name: 'Grade', value_type: 'int', enum_values: [0, 1], required: true },
+      ] },
+    } as tasks.Task)
+    vi.mocked(tasks.listSamples).mockResolvedValue({ items: [{ ...firstSample, labels: {} }, { ...secondSample, labels: {} }] })
+    vi.mocked(tasks.bulkLabels).mockResolvedValue({ items: [
+      { sample_id: 's-1', values: { category: 'C', grade: 1 }, revision: 2 },
+      { sample_id: 's-2', values: { category: 'C', grade: 1 }, revision: 2 },
+    ] })
+    await openWorkspace()
+    openTab('批量')
+    fireEvent.click(screen.getByLabelText('选择当前页全部样本'))
+    fireEvent.change(screen.getByLabelText('批量标签值 category'), { target: { value: 'C' } })
+    fireEvent.change(screen.getByLabelText('批量标签值 grade'), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: '应用到所选样本' }))
+    await waitFor(() => expect(tasks.bulkLabels).toHaveBeenCalledWith('task-1', [
+      { sample_id: 's-1', values: { category: 'C', grade: 1 }, base_revision: 3 },
+      { sample_id: 's-2', values: { category: 'C', grade: 1 }, base_revision: 1 },
+    ]))
+  })
+
+  it('keeps unset columns untouched and skips samples that need no change', async () => {
+    // 双列任务只设置其中一列：另一列保持样本原值参与完整性校验；全部设置列均已有合法值的样本被跳过。
+    vi.mocked(tasks.getTask).mockResolvedValue({
+      ...task,
+      label_schema: { columns: [
+        { machine_key: 'category', display_name: 'Category', value_type: 'string', enum_values: ['A', 'B', 'C'], required: true },
+        { machine_key: 'grade', display_name: 'Grade', value_type: 'int', enum_values: [0, 1], required: true },
+      ] },
+    } as tasks.Task)
+    vi.mocked(tasks.listSamples).mockResolvedValue({
+      items: [{ ...firstSample, labels: { category: 'A', grade: 1 } }, { ...secondSample, labels: { grade: 0 } }],
+    })
+    vi.mocked(tasks.bulkLabels).mockResolvedValue({ items: [
+      { sample_id: 's-2', values: { category: 'B', grade: 0 }, revision: 2 },
+    ] })
+    await openWorkspace()
+    openTab('批量')
+    fireEvent.click(screen.getByLabelText('选择当前页全部样本'))
+    fireEvent.change(screen.getByLabelText('批量标签值 category'), { target: { value: 'B' } })
+    fireEvent.click(screen.getByRole('button', { name: '应用到所选样本' }))
+    await waitFor(() => expect(tasks.bulkLabels).toHaveBeenCalledWith('task-1', [
+      { sample_id: 's-2', values: { category: 'B', grade: 0 }, base_revision: 1 },
+    ]))
   })
 
   it('shows mapped display text in the batch select and saves the original enum value', async () => {
@@ -193,10 +245,10 @@ describe('TaskWorkspacePage', () => {
     await screen.findByLabelText('verdict-s-1')
     openTab('批量')
     fireEvent.click(screen.getByLabelText('选择当前页全部样本'))
-    const valueSelect = screen.getByLabelText('批量标签值')
-    // 下拉显示映射文本，选项值仍是枚举值本身
+    const valueSelect = screen.getByLabelText('批量标签值 verdict')
+    // 下拉显示映射文本，选项值仍是枚举值本身；空选项=不修改
     expect(within(valueSelect).getAllByRole('option').map((option) => [option.textContent, option.getAttribute('value')]))
-      .toEqual([['请选择', ''], ['合格', 'pass'], ['不合格', 'fail']])
+      .toEqual([['不修改', ''], ['合格', 'pass'], ['不合格', 'fail']])
     fireEvent.change(valueSelect, { target: { value: 'fail' } })
     fireEvent.click(screen.getByRole('button', { name: '应用到所选样本' }))
     await waitFor(() => expect(tasks.bulkLabels).toHaveBeenCalledWith('task-1', expect.arrayContaining([
@@ -210,14 +262,14 @@ describe('TaskWorkspacePage', () => {
     await screen.findByLabelText('category-s-1')
     openTab('批量')
     fireEvent.click(screen.getByLabelText('选择样本 s-1'))
-    fireEvent.change(screen.getByLabelText('批量标签值'), { target: { value: 'C' } })
+    fireEvent.change(screen.getByLabelText('批量标签值 category'), { target: { value: 'C' } })
     fireEvent.click(screen.getByLabelText('覆盖已有合法标签'))
     fireEvent.click(screen.getByRole('button', { name: '应用到所选样本' }))
     expect(tasks.bulkLabels).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '确认批量覆盖' }))
     expect(await screen.findByText('batch offline')).toBeVisible()
     expect(screen.getByLabelText('选择样本 s-1')).toBeChecked()
-    expect(screen.getByLabelText('批量标签值')).toHaveValue('C')
+    expect(screen.getByLabelText('批量标签值 category')).toHaveValue('C')
     expect(screen.getByLabelText('category-s-1')).toHaveValue('A')
     expect(tasks.bulkLabels).toHaveBeenCalledWith('task-1', [
       { sample_id: 's-1', values: { category: 'C' }, base_revision: 3 },
@@ -231,7 +283,7 @@ describe('TaskWorkspacePage', () => {
     await openWorkspace()
     openTab('批量')
     fireEvent.click(screen.getByLabelText('选择样本 s-1'))
-    fireEvent.change(screen.getByLabelText('批量标签值'), { target: { value: 'C' } })
+    fireEvent.change(screen.getByLabelText('批量标签值 category'), { target: { value: 'C' } })
     fireEvent.click(screen.getByRole('button', { name: '应用到所选样本' }))
     expect(screen.getByLabelText('category-s-1')).toBeDisabled()
     expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled()
@@ -259,7 +311,7 @@ describe('TaskWorkspacePage', () => {
     fireEvent.click(screen.getByRole('button', { name: '下一页' }))
     await screen.findByLabelText('选择样本 s-2')
     fireEvent.click(screen.getByLabelText('选择样本 s-2'))
-    fireEvent.change(screen.getByLabelText('批量标签值'), { target: { value: 'C' } })
+    fireEvent.change(screen.getByLabelText('批量标签值 category'), { target: { value: 'C' } })
     fireEvent.click(screen.getByLabelText('覆盖已有合法标签'))
     fireEvent.click(screen.getByRole('button', { name: '应用到所选样本' }))
     fireEvent.click(screen.getByRole('button', { name: '确认批量覆盖' }))
@@ -452,7 +504,7 @@ describe('TaskWorkspacePage', () => {
     await screen.findByText('标签已保存')
     openTab('批量')
     fireEvent.click(screen.getByLabelText('选择样本 s-2'))
-    fireEvent.change(screen.getByLabelText('批量标签值'), { target: { value: 'C' } })
+    fireEvent.change(screen.getByLabelText('批量标签值 category'), { target: { value: 'C' } })
     fireEvent.click(screen.getByLabelText('覆盖已有合法标签'))
     fireEvent.click(screen.getByRole('button', { name: '应用到所选样本' }))
     fireEvent.click(screen.getByRole('button', { name: '确认批量覆盖' }))
@@ -614,8 +666,7 @@ describe('TaskWorkspacePage', () => {
     } as tasks.Task)
     await openWorkspace()
     openTab('批量')
-    fireEvent.change(screen.getByLabelText('批量标签列'), { target: { value: 'count' } })
-    const batchInput = screen.getByLabelText('批量标签值')
+    const batchInput = screen.getByLabelText('批量标签值 count')
     expect(batchInput).toHaveAttribute('max', '10')
     fireEvent.change(batchInput, { target: { value: '15' } })
     const batchField = batchInput.closest('label') as HTMLElement
