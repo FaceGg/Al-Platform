@@ -90,36 +90,17 @@ describe("LabelSchemaEditor", () => {
     })], "annotation");
   });
 
-  it("deletes a mapping pair and re-adds it with the 新增 button", () => {
-    const onSave = vi.fn();
-    render(<LabelSchemaEditor onSave={onSave} initialColumns={[
-      { machine_key: "label-1", display_name: "标签-1", value_type: "string", required: true, enum_values: ["ok", "ng"], enum_mappings: { ok: "合格", ng: "不合格" }, mapping_rows: ["ok", "ng"] },
-    ]} />);
-    // 删除一组映射对：枚举值仍在上方，映射输入消失
-    fireEvent.click(screen.getByRole("button", { name: "删除标签映射 1 映射值 2" }));
-    expect(screen.queryByLabelText("标签映射 1 映射值 2")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "新增映射对 1" }));
-    // 新增补回该枚举值的映射对
-    expect(screen.getByLabelText("标签映射 1 映射值 2")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("标签映射 1 映射值 2"), { target: { value: "不良" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
-    expect(onSave).toHaveBeenCalledWith([expect.objectContaining({
-      enum_mappings: { ok: "合格", ng: "不良" },
-    })], "annotation");
-  });
-
-  it("adds mapping rows automatically as enum values are added while mapping is on", () => {
+  it("shows no mapping pair for a blank enum placeholder and hints instead", () => {
     const onSave = vi.fn();
     render(<LabelSchemaEditor onSave={onSave} />);
     fireEvent.click(screen.getByRole("button", { name: "添加列" }));
-    fireEvent.change(screen.getByLabelText("枚举值 1 值 1"), { target: { value: "0" } });
-    fireEvent.click(screen.getByRole("button", { name: "添加枚举值 1" }));
-    fireEvent.change(screen.getByLabelText("枚举值 1 值 2"), { target: { value: "1" } });
-    // 上方加了两个标签值，下方自动出现两组映射对
-    expect(screen.getByLabelText("映射源 1 值 1")).toHaveTextContent("0");
-    expect(screen.getByLabelText("映射源 1 值 2")).toHaveTextContent("1");
-    // 新增按钮在所有枚举值都有映射对时不可用
-    expect(screen.getByRole("button", { name: "新增映射对 1" })).toBeDisabled();
+    // 标签映射默认开启；空占位枚举值不生成映射对（避免「（空）」误导），显示引导提示
+    expect(screen.getByLabelText("启用标签映射 1")).toBeChecked();
+    expect(screen.queryByLabelText("映射源 1 值 1")).not.toBeInTheDocument();
+    expect(screen.getByText("先在上方「枚举值」里填写标签值，映射输入框会按标签值自动出现")).toBeInTheDocument();
+    // 删除/新增映射对按钮已退役：清空映射文本即等于不映射
+    expect(screen.queryByRole("button", { name: "删除标签映射 1 映射值 1" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "新增映射对 1" })).not.toBeInTheDocument();
   });
 
   it("turns the mapping off and omits it from the saved payload", () => {

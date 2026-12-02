@@ -2269,6 +2269,62 @@ td.training-operation-column .table-row-actions {
   font-weight: 650;
 }
 
+/* 标签映射：开关行（复选框紧跟「标签映射」文字，不参与通用 input 的大尺寸样式） */
+.label-schema-editor__mapping-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.label-schema-editor input[type="checkbox"] {
+  min-height: 0;
+  min-width: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--brand-primary, #2563eb);
+}
+
+/* 标签映射对：每对独占一行（左=标签值，右=映射文本），纵向堆叠便于对位阅读 */
+.label-schema-editor__mappings {
+  display: grid;
+  gap: 6px;
+  justify-content: start;
+}
+
+.label-schema-editor__mapping-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--surface-muted, #f7f8fa);
+}
+
+.label-schema-editor__mapping-row .label-schema-editor__machine-key {
+  min-width: 48px;
+  max-width: 160px;
+  text-align: center;
+  padding: 4px 8px;
+}
+
+.label-schema-editor__mapping-row input {
+  width: 200px;
+  min-height: 30px;
+}
+
+.label-schema-editor__mapping-arrow {
+  color: var(--text-tertiary);
+}
+
 
 /* ---------- 聚类预览与策略配置左右分栏 ---------- */
 .data-annotation__cluster-split {
