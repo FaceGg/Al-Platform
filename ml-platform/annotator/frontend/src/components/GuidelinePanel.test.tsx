@@ -37,4 +37,11 @@ describe('GuidelinePanel', () => {
     ] }} />)
     expect(screen.getByText('按质检标准填写')).toBeVisible()
   })
+
+  it('shows enum mappings next to the original values in the label guide', () => {
+    render(<GuidelinePanel schema={{ columns: [
+      { machine_key: 'verdict', display_name: '判定', value_type: 'string' as const, required: true, enum_values: ['pass', 'fail'], enum_mappings: { pass: '合格', fail: '不合格' } },
+    ] }} />)
+    expect(screen.getByText('可选值：pass（合格）、fail（不合格）')).toBeVisible()
+  })
 })

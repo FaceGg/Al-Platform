@@ -7,6 +7,9 @@ export type LabelColumnDraft = {
   required: boolean;
   max_length?: number;
   enum_values?: Array<number | string>;
+  /** 枚举值显示映射（键=枚举值的字符串形式）：仅标注员门户显示层使用，方便
+   * 标注员识别；标签数据保存/训练用的仍是枚举值本身。null = 未启用映射 */
+  enum_mappings?: Record<string, string> | null;
   min_value?: number;
   max_value?: number;
   instruction?: string;
@@ -30,12 +33,16 @@ type Props = {
 
 export function createLabelColumn(index: number): LabelColumnDraft {
   return {
+    // 机器键固定按序生成（label-1/label-2…），不随标签名称变化：它是数据集
+    // 列名与训练用标识（不能中文）；用户在「标签名称」里填的名称用于展示
     machine_key: `label-${index}`,
     display_name: `标签-${index}`,
     value_type: "string",
     required: true,
     constraint_mode: "enum",
     enum_values: [""],
+    // 标签映射默认开启（空映射 = 门户显示枚举值本身）
+    enum_mappings: {},
   };
 }
 
@@ -50,12 +57,6 @@ export function defaultLabelColumns(columns: Array<Pick<LabelColumnDraft, "machi
     isDefault: true,
     ...(column.enum_values?.length ? { enum_values: column.enum_values } : {}),
   }));
-}
-
-/** 机器键由标签名称生成：去除首尾空白、空白串转下划线；名称为空时保留占位键 */
-export function machineKeyFromName(raw: string, fallback: string): string {
-  const key = raw.trim().replace(/\s+/g, "_");
-  return key || fallback;
 }
 
 /** 与后端 `LabelColumnCreate.validate_key` 一致：Unicode 文字/数字/下划线/中划线，不以中划线开头 */
@@ -92,18 +93,12 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
   const add = () => setColumns((items) => [...items, createLabelColumn(nextColumnIndex(items))]);
   const update = (index: number, patch: Partial<LabelColumnDraft>) => setColumns((items) => items.map((item, itemIndex) => {
     if (itemIndex !== index) return item;
-    const next = { ...item, ...patch };
-    // 机器键随标签名称生成（空白转下划线），保证保存到数据管理的标签列名就是用户输入的名称；
-    // 名称被清空时保留原键占位，保存前仍会要求名称非空。
-    if (patch.display_name !== undefined) {
-      next.machine_key = machineKeyFromName(patch.display_name, item.machine_key);
-    }
-    return next;
+    return { ...item, ...patch };
   }));
   const save = () => {
     const keys = columns.map((column) => column.machine_key.trim());
     if (new Set(keys).size !== keys.length || columns.some((column) => !column.display_name.trim())) {
-      setError("机器键（随标签名称生成）必须唯一，标签名称不能为空");
+      setError("机器键必须唯一，标签名称不能为空");
       return;
     }
     const invalidKey = columns.find((column) => !MACHINE_KEY_PATTERN.test(column.machine_key.trim()));
@@ -152,7 +147,18 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
         required: true,
       };
       if (mode === "enum") {
-        normalized.enum_values = (column.enum_values || []).map((value) => column.value_type === "string" ? String(value).trim() : Number(value));
+        const normalizedValues = (column.enum_values || []).map((value) => column.value_type === "string" ? String(value).trim() : Number(value));
+        normalized.enum_values = normalizedValues;
+        // 标签映射随枚举值归一化迁移（键=归一化后的枚举值），空映射文本视为未映射
+        if (column.enum_mappings != null) {
+          const rawValues = (column.enum_values || []).map((value) => String(value));
+          const mappings: Record<string, string> = {};
+          normalizedValues.forEach((normalizedValue, valueIndex) => {
+            const mapped = column.enum_mappings?.[rawValues[valueIndex]];
+            if (mapped && mapped.trim()) mappings[String(normalizedValue)] = mapped.trim();
+          });
+          normalized.enum_mappings = mappings;
+        }
       }
       if (mode === "range") {
         normalized.min_value = column.min_value;
@@ -175,11 +181,13 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
     {columns.map((column, index) => {
       const mode = constraintMode(column);
       const enumValues = column.enum_values?.length ? column.enum_values.map(String) : [""];
+      const mappingEnabled = column.enum_mappings != null;
+      const mappingFor = (raw: string) => (column.enum_mappings ?? {})[raw] ?? "";
       const removable = !column.isDefault && columns.length > 1;
-      // key 不能含 machine_key：它随标签名称逐字重新生成，进 key 会让整卡每次键入都重挂、输入框失焦
+      // key 用 index：整卡状态都在受控 props 里，删除/重排按序号即正确
       return <div className="label-schema-editor__card" key={index}>
       <div className="label-schema-editor__card-head">
-        {/* 机器键随标签名称自动生成（空白转下划线），只读不可修改；与标签名称同行 */}
+        {/* 机器键固定按序生成（label-1/label-2…），是数据集列名与训练用标识，不随标签名称变化 */}
         <div className="label-schema-editor__identity">
           <span className="label-schema-editor__machine-key" aria-label={`机器键 ${index + 1}`}>{column.machine_key}</span>
           <input className="label-schema-editor__name-input" aria-label={`标签名称 ${index + 1}`} value={column.display_name} onChange={(event) => update(index, { display_name: event.target.value })} placeholder="标签名称" />
@@ -191,8 +199,8 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
           <label>值类型</label>
           <select aria-label={`类型 ${index + 1}`} value={column.value_type} onChange={(event) => {
             const value_type = event.target.value as LabelColumnDraft["value_type"];
-            // 切换类型后清空约束值（类型不匹配的旧值失效）；字符串列只有枚举约束，数值列间切换保留当前约束方式
-            update(index, { value_type, constraint_mode: value_type === "string" ? "enum" : mode, enum_values: [""], min_value: undefined, max_value: undefined });
+            // 切换类型后清空约束值与映射键（类型不匹配的旧值失效）；字符串列只有枚举约束，数值列间切换保留当前约束方式
+            update(index, { value_type, constraint_mode: value_type === "string" ? "enum" : mode, enum_values: [""], enum_mappings: mappingEnabled ? {} : null, min_value: undefined, max_value: undefined });
           }}>
             <option value="string">字符串</option><option value="int">整数</option><option value="float">浮点数</option>
           </select>
@@ -204,6 +212,8 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
             update(index, {
               constraint_mode: next,
               enum_values: next === "enum" ? (column.enum_values?.length ? column.enum_values : [""]) : [],
+              // 范围约束没有枚举值可映射：切到范围即关闭标签映射
+              enum_mappings: next === "enum" ? column.enum_mappings : null,
               min_value: next === "range" ? column.min_value : undefined,
               max_value: next === "range" ? column.max_value : undefined,
             });
@@ -223,12 +233,43 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
               type={column.value_type === "string" ? "text" : "number"}
               step={column.value_type === "float" ? "any" : "1"}
               value={value}
-              onChange={(event) => update(index, { enum_values: enumValues.map((item, itemIndex) => itemIndex === valueIndex ? event.target.value : item) })}
+              onChange={(event) => {
+                const nextValue = event.target.value;
+                const nextValues = enumValues.map((item, itemIndex) => itemIndex === valueIndex ? nextValue : item);
+                // 枚举值文本变化时同步迁移映射键，避免映射指向不存在的枚举值
+                if (mappingEnabled && value && value !== nextValue && column.enum_mappings && column.enum_mappings[value] !== undefined) {
+                  const nextMappings = { ...column.enum_mappings };
+                  delete nextMappings[value];
+                  if (nextValue) nextMappings[nextValue] = column.enum_mappings[value];
+                  update(index, { enum_values: nextValues, enum_mappings: nextMappings });
+                  return;
+                }
+                update(index, { enum_values: nextValues });
+              }}
             />
             {enumValues.length > 1 && <button type="button" className="ant-btn ant-btn-sm" aria-label={`删除枚举值 ${index + 1} 值 ${valueIndex + 1}`} onClick={() => update(index, { enum_values: enumValues.filter((_, itemIndex) => itemIndex !== valueIndex) })}>删除</button>}
           </div>)}
           <button type="button" className="ant-btn ant-btn-sm label-schema-editor__enum-add" aria-label={`添加枚举值 ${index + 1}`} onClick={() => update(index, { enum_values: [...enumValues, ""] })}>+</button>
         </div>
+      </div>}
+      {mode === "enum" && <div className="label-schema-editor__field">
+        <label>标签映射 <label className="label-schema-editor__hint">
+          <input type="checkbox" aria-label={`启用标签映射 ${index + 1}`} checked={mappingEnabled} onChange={(event) => update(index, { enum_mappings: event.target.checked ? {} : null })} />
+          为每个可选值建议一个更易识别的显示文本
+        </label></label>
+        {mappingEnabled && <div className="label-schema-editor__enum" aria-label={`标签映射 ${index + 1}`}>
+          {enumValues.map((value, valueIndex) => <div className="label-schema-editor__enum-row" key={valueIndex}>
+            <input
+              aria-label={`标签映射 ${index + 1} 值 ${valueIndex + 1}`}
+              type="text"
+              maxLength={64}
+              value={mappingFor(value)}
+              placeholder={value || "映射显示文本"}
+              onChange={(event) => update(index, { enum_mappings: { ...(column.enum_mappings ?? {}), [value]: event.target.value } })}
+            />
+          </div>)}
+        </div>}
+        <span className="label-schema-editor__hint">标注员门户的标签选项按这里填写的映射文本显示（可用中文等），保存与训练用的仍是上面的可选值本身，映射不参与训练</span>
       </div>}
       {mode === "range" && <div className="label-schema-editor__field">
         <label>范围 <span className="label-schema-editor__hint">必须填写最小值和最大值，范围包含这两个值；标注员在范围内自行填写，保存时校验类型和范围</span></label>

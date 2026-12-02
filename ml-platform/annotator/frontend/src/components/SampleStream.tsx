@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { LabelColumn, Sample } from '../api/tasks'
-import { rangeHint } from '../utils/labelConstraints'
+import { enumDisplayText, rangeHint } from '../utils/labelConstraints'
 import WaveformChart from './WaveformChart'
 
 export type NumberedOption = { column: LabelColumn; value: string; index: number }
@@ -187,6 +187,8 @@ export default function SampleStream({
                   <div className="option-chips" role="group" aria-label={fieldLabel} title="点击选择标签值；键盘数字键 1-9 可快捷选择">
                     {column.enum_values.map(option => {
                       const optionValue = String(option)
+                      // 管理员配了「标签映射」时显示映射文本方便标注；点选/保存的仍是枚举值本身
+                      const display = enumDisplayText(column, optionValue)
                       const shortcut = numberedOptions.find(item => item.column.machine_key === column.machine_key && item.value === optionValue)
                       return (
                         <button
@@ -201,7 +203,7 @@ export default function SampleStream({
                             // 鼠标点选后释放焦点，Enter/空格继续走「保存并下一条/跳过」全局快捷键
                             if (event.detail > 0) event.currentTarget.blur()
                           }}
-                        >{optionValue}</button>
+                        >{enumDisplayText(column, optionValue)}</button>
                       )
                     })}
                   </div>

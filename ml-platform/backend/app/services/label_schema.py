@@ -145,6 +145,7 @@ def label_schema_snapshot(schema: LabelSchema) -> dict[str, object]:
                 "value_type": column.value_type,
                 "required": column.required,
                 "enum_values": list(column.enum_values or []),
+                "enum_mappings": dict(column.enum_mappings or {}),
                 "min_value": column.min_value,
                 "max_value": column.max_value,
                 "max_length": column.max_length,

@@ -13,6 +13,9 @@ class LabelColumnCreate(BaseModel):
     value_type: Literal["int", "float", "string"]
     required: bool = True
     enum_values: list[int | float | str] = Field(default_factory=list)
+    # 枚举值显示映射（键=枚举值的字符串形式）：仅标注员门户显示层使用，方便
+    # 标注员识别；标签数据保存/训练用的仍是枚举值本身，映射不参与训练
+    enum_mappings: dict[str, str] = Field(default_factory=dict)
     min_value: int | float | None = None
     max_value: int | float | None = None
     max_length: int | None = Field(default=None, ge=1, le=65536)
@@ -53,6 +56,16 @@ class LabelColumnCreate(BaseModel):
                 raise ValueError("float constraints must contain finite numbers")
         if self.min_value is not None and self.max_value is not None and self.min_value > self.max_value:
             raise ValueError("min_value must not exceed max_value")
+        # 枚举值显示映射：仅限枚举列，键必须落在枚举值内，映射文本非空且限长
+        if self.enum_mappings:
+            if not self.enum_values:
+                raise ValueError("enum mappings require enum values")
+            enum_keys = {str(value) for value in self.enum_values}
+            for key, mapped in self.enum_mappings.items():
+                if key not in enum_keys:
+                    raise ValueError("enum mapping key must be one of enum values")
+                if not isinstance(mapped, str) or not mapped.strip() or len(mapped) > 64:
+                    raise ValueError("enum mapping must be a non-empty string of at most 64 characters")
         return self
 
 

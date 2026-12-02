@@ -365,6 +365,7 @@ def get_label_schema(schema_id: str, db: Session = Depends(get_db), current_user
         "columns": [
             {"machine_key": item.machine_key, "display_name": item.display_name, "ordinal": item.ordinal,
              "value_type": item.value_type, "required": item.required, "enum_values": item.enum_values or [],
+             "enum_mappings": dict(item.enum_mappings or {}),
              "min_value": item.min_value, "max_value": item.max_value, "max_length": item.max_length,
              "instruction": item.instruction}
             for item in sorted(schema.columns, key=lambda value: value.ordinal)

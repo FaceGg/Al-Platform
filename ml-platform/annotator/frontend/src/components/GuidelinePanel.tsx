@@ -1,4 +1,5 @@
 import { LabelColumn, LabelSchema } from '../api/tasks'
+import { enumDisplayText } from '../utils/labelConstraints'
 
 const typeLabels: Record<LabelColumn['value_type'], string> = { int: '整数', float: '数值', string: '文本' }
 
@@ -28,7 +29,10 @@ export default function GuidelinePanel({ instructions, schema }: { instructions?
               <span className="muted">{column.machine_key} · {columnDetail(column)}</span>
               {column.instruction ? <span>{column.instruction}</span> : null}
               {column.enum_values?.length ? (
-                <span>可选值：{column.enum_values.map(String).join('、')}</span>
+                <span>可选值：{column.enum_values.map(value => {
+                  const mapped = column.enum_mappings?.[String(value)]
+                  return mapped && mapped !== String(value) ? `${String(value)}（${mapped}）` : String(value)
+                }).join('、')}</span>
               ) : null}
             </div>
           )) : <p className="muted">暂无标签说明</p>}

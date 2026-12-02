@@ -17,22 +17,22 @@ describe("LabelSchemaEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: "添加枚举值 1" }));
     fireEvent.change(screen.getByLabelText("枚举值 1 值 2"), { target: { value: "1" } });
     fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
-    expect(onSave).toHaveBeenCalledWith([{ machine_key: "label-1", display_name: "标签-1", value_type: "int", required: true, enum_values: [0, 1] }], "annotation");
+    expect(onSave).toHaveBeenCalledWith([{ machine_key: "label-1", display_name: "标签-1", value_type: "int", required: true, enum_values: [0, 1], enum_mappings: {} }], "annotation");
   });
 
-  it("derives the machine key from the user-entered label name", () => {
+  it("keeps the fixed machine key while the label name is edited freely", () => {
     const onSave = vi.fn();
     render(<LabelSchemaEditor onSave={onSave} />);
     fireEvent.click(screen.getByRole("button", { name: "添加列" }));
-    fireEvent.change(screen.getByLabelText("标签名称 1"), { target: { value: "质量等级" } });
-    // 机器键实时跟随标签名称（空白转下划线）
-    expect(screen.getByText("质量等级")).toBeInTheDocument();
+    // 机器键固定 label-N 不随名称变化：名称可以是任意文字（含中文与符号）
+    fireEvent.change(screen.getByLabelText("标签名称 1"), { target: { value: "质量(A)" } });
+    expect(screen.getByText("label-1")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("标签名称 1"), { target: { value: "quality level" } });
-    expect(screen.getByText("quality_level")).toBeInTheDocument();
+    expect(screen.getByText("label-1")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("枚举值 1 值 1"), { target: { value: "ok" } });
     fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
     expect(onSave).toHaveBeenCalledWith(
-      [expect.objectContaining({ machine_key: "quality_level", display_name: "quality level" })],
+      [expect.objectContaining({ machine_key: "label-1", display_name: "quality level" })],
       "annotation",
     );
   });
@@ -50,15 +50,81 @@ describe("LabelSchemaEditor", () => {
     );
   });
 
-  it("rejects label names that cannot become machine keys", () => {
+  it("edits enum mappings and saves them for the annotator portal", () => {
+    const onSave = vi.fn();
+    render(<LabelSchemaEditor onSave={onSave} />);
+    fireEvent.click(screen.getByRole("button", { name: "添加列" }));
+    // 标签映射默认开启
+    expect(screen.getByLabelText("启用标签映射 1")).toBeChecked();
+    fireEvent.change(screen.getByLabelText("类型 1"), { target: { value: "int" } });
+    fireEvent.change(screen.getByLabelText("枚举值 1 值 1"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加枚举值 1" }));
+    fireEvent.change(screen.getByLabelText("枚举值 1 值 2"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("标签映射 1 值 1"), { target: { value: "合格" } });
+    fireEvent.change(screen.getByLabelText("标签映射 1 值 2"), { target: { value: "不合格" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
+    expect(onSave).toHaveBeenCalledWith([expect.objectContaining({
+      machine_key: "label-1", enum_values: [0, 1], enum_mappings: { "0": "合格", "1": "不合格" },
+    })], "annotation");
+  });
+
+  it("migrates the mapping key when an enum value text is renamed and drops it when the row is removed", () => {
+    const onSave = vi.fn();
+    render(<LabelSchemaEditor onSave={onSave} initialColumns={[
+      { machine_key: "label-1", display_name: "标签-1", value_type: "string", required: true, enum_values: ["ok", "ng"], enum_mappings: { ok: "合格", ng: "不合格" } },
+    ]} />);
+    // 改名枚举值：映射键同步迁移
+    fireEvent.change(screen.getByLabelText("枚举值 1 值 1"), { target: { value: "pass" } });
+    expect(screen.getByLabelText("标签映射 1 值 1")).toHaveValue("合格");
+    fireEvent.click(screen.getByRole("button", { name: "删除枚举值 1 值 2" }));
+    fireEvent.change(screen.getByLabelText("标签映射 1 值 1"), { target: { value: "OK" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
+    expect(onSave).toHaveBeenCalledWith([expect.objectContaining({
+      enum_values: ["pass"], enum_mappings: { pass: "OK" },
+    })], "annotation");
+  });
+
+  it("turns the mapping off and omits it from the saved payload", () => {
+    const onSave = vi.fn();
+    render(<LabelSchemaEditor onSave={onSave} initialColumns={[
+      { machine_key: "label-1", display_name: "标签-1", value_type: "string", required: true, enum_values: ["ok"], enum_mappings: { ok: "合格" } },
+    ]} />);
+    expect(screen.getByLabelText("标签映射 1 值 1")).toHaveValue("合格");
+    // 关闭后映射输入隐藏、保存载荷不含 enum_mappings
+    fireEvent.click(screen.getByLabelText("启用标签映射 1"));
+    expect(screen.queryByLabelText("标签映射 1 值 1")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("枚举值 1 值 1"), { target: { value: "ng" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
+    const saved = onSave.mock.calls[0][0][0];
+    expect(saved.enum_values).toEqual(["ng"]);
+    expect("enum_mappings" in saved).toBe(false);
+    // 空映射文本视为未映射：保存时被剔除
+  });
+
+  it("disables the mapping when the constraint switches to range", () => {
+    const onSave = vi.fn();
+    render(<LabelSchemaEditor onSave={onSave} initialColumns={[
+      { machine_key: "label-1", display_name: "标签-1", value_type: "int", required: true, enum_values: [0, 1], enum_mappings: { "0": "合格", "1": "不合格" } },
+    ]} />);
+    expect(screen.getByLabelText("启用标签映射 1")).toBeChecked();
+    fireEvent.change(screen.getByLabelText("约束方式 1"), { target: { value: "range" } });
+    expect(screen.queryByLabelText("启用标签映射 1")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("最小值 1"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("最大值 1"), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
+    const saved = onSave.mock.calls[0][0][0];
+    expect("enum_mappings" in saved).toBe(false);
+  });
+
+  it("accepts free-form label names including punctuation", () => {
     const onSave = vi.fn();
     render(<LabelSchemaEditor onSave={onSave} />);
     fireEvent.click(screen.getByRole("button", { name: "添加列" }));
     fireEvent.change(screen.getByLabelText("标签名称 1"), { target: { value: "质量(A)" } });
     fireEvent.change(screen.getByLabelText("枚举值 1 值 1"), { target: { value: "ok" } });
     fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
-    expect(screen.getByRole("alert")).toBeInTheDocument();
-    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onSave).toHaveBeenCalledWith([expect.objectContaining({ machine_key: "label-1", display_name: "质量(A)" })], "annotation");
   });
 
   it("blocks duplicate machine keys before submission", () => {
@@ -169,18 +235,17 @@ describe("LabelSchemaEditor", () => {
     }], "annotation");
   });
 
-  it("keeps focus in the label name input while typing changes the machine key", () => {
+  it("keeps focus in the label name input while typing the label name", () => {
     render(<LabelSchemaEditor onSave={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "添加列" }));
     const input = screen.getByLabelText("标签名称 1");
     input.focus();
-    // 逐字输入：每个字符都会重新生成机器键，输入框不能因此被重挂
     fireEvent.change(input, { target: { value: "质" } });
-    expect(screen.getByText("质")).toBeInTheDocument();
+    expect(input).toHaveValue("质");
     expect(screen.getByLabelText("标签名称 1")).toBe(input);
     expect(document.activeElement).toBe(input);
     fireEvent.change(input, { target: { value: "质量" } });
-    expect(screen.getByText("质量")).toBeInTheDocument();
+    expect(input).toHaveValue("质量");
     expect(document.activeElement).toBe(input);
   });
 

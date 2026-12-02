@@ -48,6 +48,23 @@ describe('SampleStream', () => {
     expect(props.onToggleOption).toHaveBeenCalledWith(columns[0], 'B')
   })
 
+  it('shows mapped display text on the chips and toggles with the original enum value', () => {
+    const grade: LabelColumn = { machine_key: 'grade', display_name: '等级', value_type: 'int', required: true, enum_values: [0, 1], enum_mappings: { '0': '合格', '1': '不合格' } }
+    const props = renderStream({
+      columns: [grade],
+      draft: { grade: 0 },
+      numberedOptions: [{ column: grade, value: '0', index: 1 }, { column: grade, value: '1', index: 2 }],
+    })
+    const group = screen.getByRole('group', { name: 'grade-s-1' })
+    // 选项显示映射文本，键盘序号徽标不再显示
+    expect(within(group).getByRole('button', { name: '快捷选项 1 0' })).toHaveTextContent('合格')
+    expect(within(group).getByRole('button', { name: '快捷选项 2 1' })).toHaveTextContent('不合格')
+    expect(within(group).getByRole('button', { name: '快捷选项 1 0' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(group).getByRole('button', { name: '快捷选项 2 1' }))
+    // 点选传给保存的仍是枚举值本身（映射不参与训练）
+    expect(props.onToggleOption).toHaveBeenCalledWith(grade, '1')
+  })
+
   it('renders the progress footer and stream actions', () => {
     const props = renderStream()
     expect(screen.getByText('第 1/3 条')).toBeVisible()

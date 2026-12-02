@@ -91,6 +91,38 @@ def test_column_constraints_match_the_declared_value_type():
         LabelColumnCreate(machine_key="count", display_name="Count", value_type="int", min_value=0.5)
 
 
+def test_enum_mappings_validation_and_persistence(db):
+    # 合法映射：键=枚举值字符串，映射文本非空
+    column = LabelColumnCreate(
+        machine_key="verdict", display_name="Verdict", value_type="string",
+        enum_values=["pass", "fail"], enum_mappings={"pass": "合格", "fail": "不合格"},
+    )
+    assert column.enum_mappings == {"pass": "合格", "fail": "不合格"}
+    # 键不在枚举值内 → 拒绝
+    with pytest.raises(ValueError):
+        LabelColumnCreate(
+            machine_key="verdict", display_name="Verdict", value_type="string",
+            enum_values=["pass", "fail"], enum_mappings={"other": "x"},
+        )
+    # 空映射文本 / 超长 → 拒绝
+    with pytest.raises(ValueError):
+        LabelColumnCreate(
+            machine_key="verdict", display_name="Verdict", value_type="string",
+            enum_values=["pass"], enum_mappings={"pass": "  "},
+        )
+    with pytest.raises(ValueError):
+        LabelColumnCreate(
+            machine_key="verdict", display_name="Verdict", value_type="string",
+            enum_values=["pass"], enum_mappings={"pass": "x" * 65},
+        )
+    # 范围列（无枚举值）不允许映射
+    with pytest.raises(ValueError):
+        LabelColumnCreate(
+            machine_key="score", display_name="Score", value_type="float",
+            min_value=0, max_value=1, enum_mappings={"0": "零"},
+        )
+
+
 def test_partial_edit_preserves_unmodified_label_columns(db):
     schema = LabelSchema(name="quality", version=1, project_id=uuid.uuid4())
     db.add(schema)

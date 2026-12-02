@@ -26,6 +26,9 @@ export type LabelColumn = {
   value_type: 'int' | 'float' | 'string'
   required?: boolean
   enum_values?: Array<string | number>
+  /** 枚举值显示映射（键=枚举值字符串）：仅门户显示层使用，方便标注员识别；
+   * 保存/训练用的仍是枚举值本身 */
+  enum_mappings?: Record<string, string> | null
   min_value?: number
   max_value?: number
   max_length?: number

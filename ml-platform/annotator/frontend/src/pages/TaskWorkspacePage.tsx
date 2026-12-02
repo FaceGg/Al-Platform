@@ -16,7 +16,7 @@ import { Comment, createComment, listComments } from '../api/comments'
 import GuidelinePanel from '../components/GuidelinePanel'
 import SampleStream, { NumberedOption } from '../components/SampleStream'
 import ShortcutHelp from '../components/ShortcutHelp'
-import { rangeHint } from '../utils/labelConstraints'
+import { enumDisplayText, rangeHint } from '../utils/labelConstraints'
 
 type Conflict = { revision: number; labels: Record<string, unknown> }
 type SaveState = 'clean' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict'
@@ -1136,7 +1136,7 @@ export default function TaskWorkspacePage({
                   >
                     <option value="">请选择</option>
                     {batchColumn.enum_values.map((value) => (
-                      <option key={String(value)} value={String(value)}>{String(value)}</option>
+                      <option key={String(value)} value={String(value)}>{enumDisplayText(batchColumn, value)}</option>
                     ))}
                   </select>
                 ) : (

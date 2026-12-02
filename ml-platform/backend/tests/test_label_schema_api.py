@@ -50,7 +50,7 @@ def _schema_payload(project_id):
         "project_id": str(project_id),
         "name": "quality-labels",
         "columns": [
-            {"machine_key": "status", "display_name": "Status", "value_type": "string", "required": True, "enum_values": ["ok", "ng"]},
+            {"machine_key": "status", "display_name": "Status", "value_type": "string", "required": True, "enum_values": ["ok", "ng"], "enum_mappings": {"ok": "合格", "ng": "不合格"}},
             {"machine_key": "score", "display_name": "Score", "value_type": "int", "required": True},
         ],
     }
@@ -149,6 +149,9 @@ def test_generic_task_creation_freezes_schema_binding(api_context):
     binding = db.query(AnnotationTaskLabel).filter_by(task_id=uuid.UUID(response.json()["id"])).one()
     assert str(binding.schema_id) == schema_id
     assert [column["machine_key"] for column in binding.schema_snapshot["columns"]] == ["status", "score"]
+    # 标签映射随 schema 保存并冻结进任务快照（门户显示层用，不参与训练）
+    assert binding.schema_snapshot["columns"][0]["enum_mappings"] == {"ok": "合格", "ng": "不合格"}
+    assert binding.schema_snapshot["columns"][1]["enum_mappings"] == {}
 
 
 def test_sample_api_rejects_task_without_schema_binding(api_context):

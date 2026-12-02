@@ -182,6 +182,28 @@ describe('TaskWorkspacePage', () => {
     expect(screen.getByLabelText('category-s-2')).toHaveValue('C')
   })
 
+  it('shows mapped display text in the batch select and saves the original enum value', async () => {
+    vi.mocked(tasks.getTask).mockResolvedValue({
+      ...task,
+      label_schema: { columns: [{ machine_key: 'verdict', display_name: '判定', value_type: 'string', enum_values: ['pass', 'fail'], enum_mappings: { pass: '合格', fail: '不合格' }, required: true }] },
+    } as tasks.Task)
+    vi.mocked(tasks.listSamples).mockResolvedValue({ items: [{ ...firstSample, labels: {} }, { ...secondSample, labels: {} }] })
+    vi.mocked(tasks.bulkLabels).mockResolvedValue({ items: [{ sample_id: 's-2', values: { verdict: 'fail' }, revision: 2 }] })
+    render(<TaskWorkspacePage taskId="task-1" />)
+    await screen.findByLabelText('verdict-s-1')
+    openTab('批量')
+    fireEvent.click(screen.getByLabelText('选择当前页全部样本'))
+    const valueSelect = screen.getByLabelText('批量标签值')
+    // 下拉显示映射文本，选项值仍是枚举值本身
+    expect(within(valueSelect).getAllByRole('option').map((option) => [option.textContent, option.getAttribute('value')]))
+      .toEqual([['请选择', ''], ['合格', 'pass'], ['不合格', 'fail']])
+    fireEvent.change(valueSelect, { target: { value: 'fail' } })
+    fireEvent.click(screen.getByRole('button', { name: '应用到所选样本' }))
+    await waitFor(() => expect(tasks.bulkLabels).toHaveBeenCalledWith('task-1', expect.arrayContaining([
+      expect.objectContaining({ values: { verdict: 'fail' } }),
+    ])))
+  })
+
   it('requires explicit overwrite confirmation and retains selection on batch failure', async () => {
     vi.mocked(tasks.bulkLabels).mockRejectedValueOnce(new Error('batch offline'))
     render(<TaskWorkspacePage taskId="task-1" assignmentId="assignment-2" />)

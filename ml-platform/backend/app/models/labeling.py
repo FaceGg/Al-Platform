@@ -35,6 +35,9 @@ class LabelColumn(Base):
     value_type = Column(String(16), nullable=False)
     required = Column(Boolean, nullable=False, default=True)
     enum_values = Column(JSON, nullable=False, default=list)
+    # 枚举值显示映射（键=枚举值字符串）：仅标注员门户显示层使用，不参与标签
+    # 数据保存与训练；null = 未启用映射
+    enum_mappings = Column(JSON, nullable=True)
     min_value = Column(JSON, nullable=True)
     max_value = Column(JSON, nullable=True)
     max_length = Column(Integer, nullable=True)

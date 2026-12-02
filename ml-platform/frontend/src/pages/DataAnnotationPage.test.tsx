@@ -540,7 +540,7 @@ describe("DataAnnotationPage", () => {
       expect.objectContaining({
         project_id: "project-1",
         name: "Q3 复检任务-labels",
-        columns: [expect.objectContaining({ machine_key: "质量", instruction: "按质检标准填写", enum_values: ["ok"] })],
+        columns: [expect.objectContaining({ machine_key: "label-1", display_name: "质量", instruction: "按质检标准填写", enum_values: ["ok"] })],
       }),
     ));
     fireEvent.click(screen.getByRole("button", { name: "创建通用任务" }));
