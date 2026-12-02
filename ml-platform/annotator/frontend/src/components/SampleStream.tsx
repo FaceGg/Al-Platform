@@ -158,8 +158,7 @@ export default function SampleStream({
         </div>
         <div className="stream-labels">
           <h3>{hasAutomaticResult ? '标注员修改（人工结果）' : '标签'}</h3>
-          {/* 枚举值常是 0/1 这样的数字，要和旁边的快捷键序号区分开 */}
-          {numberedOptions.length > 0 && <p className="muted">点击选项选择标签值；选项前的灰色序号是键盘快捷键，不是标签值</p>}
+          {numberedOptions.length > 0 && <p className="muted">点击选项选择标签值；按键盘数字 1-9 可快速选择对应选项</p>}
           {inferenceFields.length > 0 && (
             <div className="field-group automatic-labels" aria-label="模型推理输出">
               <h4>模型推理输出（参考）</h4>
@@ -185,7 +184,7 @@ export default function SampleStream({
               return (
                 <div className="stream-label-field" key={column.machine_key}>
                   {column.display_name ?? column.machine_key}
-                  <div className="option-chips" role="group" aria-label={fieldLabel} title="点击选择标签值；徽标数字为键盘快捷键">
+                  <div className="option-chips" role="group" aria-label={fieldLabel} title="点击选择标签值；键盘数字键 1-9 可快捷选择">
                     {column.enum_values.map(option => {
                       const optionValue = String(option)
                       const shortcut = numberedOptions.find(item => item.column.machine_key === column.machine_key && item.value === optionValue)
@@ -202,7 +201,7 @@ export default function SampleStream({
                             // 鼠标点选后释放焦点，Enter/空格继续走「保存并下一条/跳过」全局快捷键
                             if (event.detail > 0) event.currentTarget.blur()
                           }}
-                        >{shortcut && <span className="badge">{shortcut.index}</span>}{optionValue}</button>
+                        >{optionValue}</button>
                       )
                     })}
                   </div>

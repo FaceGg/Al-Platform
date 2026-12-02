@@ -36,10 +36,14 @@ describe('SampleStream', () => {
     expect(screen.getByText('焊点')).toBeVisible()
   })
 
-  it('shows number badges on enum options and forwards toggles', () => {
+  it('shows enum options as value-only chips and forwards toggles', () => {
     const props = renderStream()
     expect(screen.getByRole('button', { name: '快捷选项 1 A' })).toBeVisible()
     expect(screen.getByRole('button', { name: '快捷选项 2 B' })).toBeVisible()
+    // 按钮可见文本只有标签值：序号徽标已移除（键盘快捷键仍可用，见 F1 帮助）
+    expect(within(screen.getByRole('button', { name: '快捷选项 2 B' })).queryByText('2')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '快捷选项 2 B' })).toHaveTextContent('B')
+    expect(screen.queryByText('点击选项选择标签值；选项前的灰色序号是键盘快捷键，不是标签值')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '快捷选项 2 B' }))
     expect(props.onToggleOption).toHaveBeenCalledWith(columns[0], 'B')
   })
@@ -152,7 +156,7 @@ describe('SampleStream', () => {
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'grade-s-1' })).not.toBeInTheDocument()
     expect(screen.queryByText(/允许范围/)).not.toBeInTheDocument()
-    expect(screen.getByText('点击选项选择标签值；选项前的灰色序号是键盘快捷键，不是标签值')).toBeVisible()
+    expect(screen.getByText('点击选项选择标签值；按键盘数字 1-9 可快速选择对应选项')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: '2' }))
     expect(props.onToggleOption).toHaveBeenCalledWith(grade, '2')
     // 点标题文字不能误触选项
