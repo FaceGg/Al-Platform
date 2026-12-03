@@ -813,7 +813,7 @@ test "$(env_key LLM_MASTER_KEY)" = "$existing_llm_key"
         self.assertEqual(exception["expires_on"], "2026-12-12")
         self.assertEqual(
             exception["package_versions"],
-            {"react-router": "7.18.2", "react-router-dom": "7.18.2"},
+            {"react-router": "7.18.7", "react-router-dom": "7.18.7"},
         )
         self.assertEqual(exception["advisory_sources"], [1138769])
         self.assertIn("BrowserRouter", exception["mitigation"])
