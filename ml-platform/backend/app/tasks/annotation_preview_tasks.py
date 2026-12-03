@@ -16,6 +16,7 @@ from app.models.platform_models import AnnotationTaskPreview, AnnotationTaskPrev
 from app.services.annotation_strategies import (
     StrategyConfigError,
     _artifact_model_package,
+    _replay_feature_frame,
     apply_preview_annotation_strategy,
     build_streaming_cluster_artifact_from_package,
 )
@@ -233,7 +234,12 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                                     task.dataset_version_id,
                                     sample_id_batch,
                                 )
-                                yield tuple(sample_id_batch), pd.DataFrame.from_dict(source_values, orient="index")
+                                frame = pd.DataFrame.from_dict(source_values, orient="index")
+                                # 聚类在模型特征空间进行：原始数据缺 S2 生成列时按随
+                                # 冠军工件的特征脚本同沙箱重放补齐（与策略决策路径
+                                # _replay_feature_rows 同口径；重放失败原样返回 frame，
+                                # 下游按真实缺列报 CLUSTER_FEATURE_MISSING）
+                                yield tuple(sample_id_batch), _replay_feature_frame(model_package, frame)
 
                         try:
                             frozen_cluster_artifact, frozen_cluster_payload = (

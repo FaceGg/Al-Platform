@@ -36,40 +36,33 @@ from app.services.weighted_clustering import (
 logger = logging.getLogger(__name__)
 
 
-def _replay_feature_rows(package: Mapping[str, object], rows: Mapping[str, Mapping[str, object]]) -> Mapping[str, Mapping[str, object]]:
-    """弱监督聚类路径的特征重放（2026-12-02 用户实测 CLUSTER_FEATURE_MISSING）：
-    聚类在模型特征空间中进行——原始数据缺 S2 生成列时按随冠军工件的特征脚本
-    同沙箱重放补齐（与模型输出路径 _model_outputs_from_package 同口径）。
-    重放产物必须行数一致且特征列齐全且可数值化，否则原样返回 rows（保留真实
-    报错，不吞异常伪装成功）。"""
+def _replay_feature_frame(package: Mapping[str, object], frame: pd.DataFrame) -> pd.DataFrame:
+    """流式聚类批次的特征重放（与 _replay_feature_rows 同口径，输入输出都是
+    DataFrame）：原始数据缺 S2 生成列时按随冠军工件的特征脚本同沙箱重放补齐。
+    重放产物必须行数一致且特征列齐全，否则原样返回 frame（保留真实报错）。"""
     contract = package.get("input_contract") or {}
-    feature_columns = (
-        contract.get("feature_columns") or contract.get("input_columns")
-        if isinstance(contract, Mapping) else None
-    )
-    if not isinstance(feature_columns, (list, tuple)) or not feature_columns or not rows:
-        return rows
-    first = next(iter(rows.values())) or {}
-    missing = [c for c in feature_columns if c not in first]
+    if not isinstance(contract, Mapping):
+        return frame
+    feature_columns = contract.get("feature_columns") or contract.get("input_columns")
+    if not isinstance(feature_columns, (list, tuple)) or not feature_columns or frame.empty:
+        return frame
+    missing = [column for column in feature_columns if column not in frame.columns]
     script = str(package.get("feature_script") or "").strip()
     if not missing or not script:
-        return rows
+        return frame
     from app.services.agent.sandbox import run_sandbox
 
-    frame = pd.DataFrame.from_dict(rows, orient="index")
-    replay = run_sandbox(script, frame, timeout_seconds=300)
+    replay = run_sandbox(script, frame.copy(), timeout_seconds=300)
     if (
         replay.ok
         and isinstance(replay.output, pd.DataFrame)
         and len(replay.output) == len(frame)
-        and all(c in replay.output.columns for c in feature_columns)
+        and all(column in replay.output.columns for column in feature_columns)
     ):
         try:
-            out = replay.output.loc[:, list(feature_columns)].apply(
-                pd.to_numeric, errors="raise"
-            )
-            out.index = pd.Index(list(rows.keys()))
-            return out.to_dict(orient="index")
+            out = replay.output.loc[:, list(feature_columns)].apply(pd.to_numeric, errors="raise")
+            out.index = frame.index
+            return out
         except (KeyError, TypeError, ValueError):
             logger.warning("cluster feature replay output not numeric-capable", exc_info=True)
     else:
@@ -78,6 +71,34 @@ def _replay_feature_rows(package: Mapping[str, object], rows: Mapping[str, Mappi
             replay.ok,
             isinstance(replay.output, pd.DataFrame) and len(replay.output) == len(frame),
         )
+    return frame
+
+
+def _replay_feature_rows(package: Mapping[str, object], rows: Mapping[str, Mapping[str, object]]) -> Mapping[str, Mapping[str, object]]:
+    """弱监督聚类路径的特征重放（2026-12-02 用户实测 CLUSTER_FEATURE_MISSING）：
+    聚类在模型特征空间中进行——原始数据缺 S2 生成列时按随冠军工件的特征脚本
+    同沙箱重放补齐（与模型输出路径 _model_outputs_from_package 同口径）。
+    重放产物必须行数一致且特征列齐全且可数值化，否则原样返回 rows（保留真实
+    报错，不吞异常伪装成功）。"""
+    if not rows:
+        return rows
+    contract = package.get("input_contract") or {}
+    feature_columns = (
+        contract.get("feature_columns") or contract.get("input_columns")
+        if isinstance(contract, Mapping) else None
+    )
+    first = next(iter(rows.values())) or {}
+    if not isinstance(feature_columns, (list, tuple)) or not feature_columns:
+        return rows
+    if not any(column not in first for column in feature_columns):
+        # 数据已是特征表（无缺列）：原对象透传，不做帧往返
+        return rows
+    if not str(package.get("feature_script") or "").strip():
+        # 缺列但无特征脚本（历史注册版本/平台引擎模型）：原样透传，保留真实缺列报错
+        return rows
+    replayed = _replay_feature_frame(package, pd.DataFrame.from_dict(rows, orient="index"))
+    if isinstance(replayed, pd.DataFrame):
+        return replayed.to_dict(orient="index")
     return rows
 
 

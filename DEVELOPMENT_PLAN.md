@@ -2423,3 +2423,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①`_freeze_return_batch` 页级 IntegrityError 捕获——回退本页后重跑 `_validate_and_freeze_page` 验证复用（已冻结行同修订同值即跳过、不一致仍报 FROZEN_REVISION_CONFLICT），与既有「retry 可安全复用不可变行」的设计闭环；②页内重复样本行守卫（`seen_in_page` 集合，同页重复行跳过）；③恢复处置：部署后把失败操作复位 queued 交 recovery 按 30s 租约重派，冻结复用已落库行补齐剩余页。
 
 **测试**：`test_return_freeze_reuses_concurrently_frozen_rows`（预置并发冻结行→冻结完成、行数=2、operation completed），验收+并发套件 53 过。
+
+## 2026-12-03 预览发现阶段流式聚类补特征重放（新自动任务 CLUSTER_FEATURE_MISSING 真因）
+
+**现象**：新建自动标注任务（聚类开启+模型特征空间）预览 0.1 秒即失败 CLUSTER_FEATURE_MISSING——2026-12-02 fb6c7f3d 只补了策略决策路径的重放（annotation_strategies），预览「发现阶段」的流式聚类（annotation_preview_tasks → build_streaming_cluster_artifact_from_package）批次帧没接重放，原始数据缺 S2 生成列时未到重放即抛错。此前 70087 任务幸免因其 clustering=False。
+
+**实现**：①抽帧级重放助手 `_replay_feature_frame(package, frame)`（同冠军特征脚本同沙箱重放；产物须行数一致+特征列齐全+可数值化，失败/无脚本/无缺列原样返回 frame，下游按真实缺列 fail-closed）；②`_replay_feature_rows` 改委托并保留两条快路径（无缺列/无脚本原对象透传——原测试以 `is` 断言锚定该优化）；③预览任务 `cluster_source_batches` 批次帧统一过 `_replay_feature_frame`。
+
+**测试**：新增 `test_cluster_feature_replay` 四用例（原始帧重放补齐/列齐全脚本不执行/重放失败原样返回/无脚本原样返回），replay+strategies 47 过。
