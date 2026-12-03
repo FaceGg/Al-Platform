@@ -20,6 +20,8 @@ import {
   listLegacyApprovals,
   rejectApproval,
 } from "../api/approvals";
+import AppLayout from "../components/AppLayout";
+import V2PageFrame from "../components/V2PageFrame";
 import { apiErrorText } from "../api/qualityAlerts";
 import { useI18n } from "../i18n";
 
@@ -275,21 +277,28 @@ export default function ApprovalCenterPage() {
   );
 
   return (
-    <div className="v2-legacy" data-testid="v2-approval-center" style={{ padding: 16 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-        <Button
-          type="text"
-          icon={<ArrowLeftOutlined />}
-          aria-label={zh ? "返回" : "Back"}
-          onClick={() => navigate(-1)}
-        />
-        <h2 style={{ margin: 0 }}>{zh ? "审批中心" : "Approval Center"}</h2>
-        <span style={{ color: "#888", fontSize: 12 }}>
-          {zh
-            ? "四眼原则：审批人与发起人必须不同；72h 未处理自动过期回收"
-            : "Four-eyes: approver must differ from initiator; pending expires in 72h"}
-        </span>
-      </div>
+    <AppLayout>
+      {/* 2026-12-03 重设计：与主平台统一形制（AppLayout + V2PageFrame +
+          PageHeading「首页门户/审批中心」，parent 可点返回 + actions 显式
+          「返回主平台」按钮带来源记忆）——曾自绘 v2-legacy 页框与主平台
+          观感割裂。 */}
+      <V2PageFrame
+        section="portal"
+        navKey="approvals"
+        testId="v2-approval-center"
+        desc={zh
+          ? "四眼原则：审批人与发起人必须不同；72h 未处理自动过期回收"
+          : "Four-eyes: approver must differ from initiator; pending expires in 72h"}
+        actions={
+          <Button
+            icon={<ArrowLeftOutlined />}
+            data-testid="back-to-portal"
+            onClick={() => navigate((location.state as { from?: string } | null)?.from ?? "/")}
+          >
+            {zh ? "返回主平台" : "Back to portal"}
+          </Button>
+        }
+      >
       <Tabs
         defaultActiveKey={location.state?.tab === "legacy" ? "legacy" : "queue"}
         onChange={(key) => { if (key === "legacy") loadLegacy(); }}
@@ -379,7 +388,8 @@ export default function ApprovalCenterPage() {
           onChange={(event) => setRejectNote(event.target.value)}
         />
       </Modal>
-    </div>
+      </V2PageFrame>
+    </AppLayout>
   );
 }
 

@@ -71,6 +71,7 @@ const ZH = {
     quality_fmea: "FMEA",
     quality_iqc: "来料检验与 SCAR",
     help_center: "帮助中心",
+    approvals: "审批中心",
   },
   demo_loop: {
     project: "项目", choose_project: "选择项目", refresh: "刷新",
@@ -934,7 +935,7 @@ const EN: Record<string, any> = {
     quality_scenes: "Quality Scenes", quality_stations: "Stations & Devices", quality_production_records: "Production Records",
     quality_dashboard: "Quality Cockpit", quality_monitor: "Realtime Monitoring", quality_trends: "Trends & Pareto",
     quality_spc: "SPC Control", drift_monitor: "Drift Monitoring", release_governance: "Release Governance & Shadow", audit_qa: "Audit QA",
-    quality_alerts: "Alert Center", quality_disposition: "Disposition Workbench", quality_sops: "SOP Maintenance", help_center: "Help Center",
+    quality_alerts: "Alert Center", quality_disposition: "Disposition Workbench", quality_sops: "SOP Maintenance", help_center: "Help Center", approvals: "Approval Center",
     quality_ncr: "NCR-CAPA", quality_d8: "8D Reports", quality_cases: "Case Center",
     quality_knowledge: "Quality Knowledge", quality_trace: "Traceability", quality_reports: "Quality Reports",
     quality_control_plans: "Control Plans", quality_msa: "MSA", quality_fmea: "FMEA", quality_iqc: "IQC & SCAR" },

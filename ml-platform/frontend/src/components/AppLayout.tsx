@@ -344,7 +344,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               className="v2-topbar-tool"
               aria-label={zh ? "帮助中心" : "Help center"}
               title={zh ? "帮助中心" : "Help center"}
-              onClick={() => navigate(`/help?page=${encodeURIComponent(location.pathname)}`)}
+              onClick={() => navigate(`/help?page=${encodeURIComponent(location.pathname)}`, { state: { from: location.pathname } })}
             >
               <QuestionCircleOutlined />
               <span>{zh ? "帮助" : "Help"}</span>
@@ -356,7 +356,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               aria-label={zh ? "审批中心" : "Approval center"}
               title={zh ? "审批中心" : "Approval center"}
               data-testid="topbar-approvals"
-              onClick={() => navigate("/approvals")}
+              onClick={() => navigate("/approvals", { state: { from: location.pathname } })}
             >
               <Badge count={approvalPending} size="small" offset={[-2, 2]}>
                 <AuditOutlined />

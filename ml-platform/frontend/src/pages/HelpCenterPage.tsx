@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { App as AntApp, Card, Empty, Input, List, Space, Tag } from "antd";
-import { SearchOutlined } from "@ant-design/icons";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { App as AntApp, Button, Card, Empty, Input, List, Space, Tag } from "antd";
+import { ArrowLeftOutlined, SearchOutlined } from "@ant-design/icons";
 import { marked } from "marked";
 import AppLayout from "../components/AppLayout";
 import V2PageFrame from "../components/V2PageFrame";
@@ -21,6 +21,8 @@ export default function HelpCenterPage() {
   const { lang } = useI18n();
   const zh = lang === "zh";
   const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const pageParam = searchParams.get("page") || "";
   const located = useMemo(() => (pageParam ? findChapterByPage(pageParam) : undefined), [pageParam]);
   const [selectedId, setSelectedId] = useState<string | null>(located?.id ?? null);
@@ -57,9 +59,18 @@ export default function HelpCenterPage() {
         <PageHeading
           section="portal"
           navKey="help_center"
-          desc={zh
+            desc={zh
             ? (located ? `本页帮助：${located.titleZh}` : "产品内帮助：章节目录、全文搜索与各页面操作指引。")
             : (located ? `Page help: ${located.titleEn}` : "In-product help: chapters, full-text search and page guides.")}
+          actions={
+            <Button
+              icon={<ArrowLeftOutlined />}
+              data-testid="back-to-portal"
+              onClick={() => navigate((location.state as { from?: string } | null)?.from ?? "/")}
+            >
+              {zh ? "返回主平台" : "Back to portal"}
+            </Button>
+          }
         />
         <Space direction="vertical" style={{ width: "100%" }} size={16}>
           <Input
