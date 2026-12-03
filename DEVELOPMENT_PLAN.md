@@ -2463,3 +2463,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①新增 `_cluster_batch_frame`（values 兼容列名字典/列序数组两种存储形态，数组按 schema 列名 zip 归一成字典帧）+ `_IDENTIFIER_COLUMN_PATTERN`（^ID(、主键、序号、编号、单号、时间戳）数值列剔除标识列；raw/model 两个聚类分支与帧构建统一走该助手；AttributeError 补入捕获元组；默认 cluster_source 改 raw（用户裁定）；②来源两选项改**卡片式**（边框高亮选中态+✓+各自描述，平铺互斥只选一个）；③「切换聚类特征来源并重新创建」自动 `setGenericClusterSource("raw")`（切到另一选项）；切换卡片即复位发现状态回到「生成聚类预览」。
 
 **测试**：test_annotation_task_state 两用例补显式 `cluster_source: "model"`（模型模式意图，fixture 数值列不足 2 列触发 CLUSTER_INPUT_INVALID 属预期变化）；strategies 增补 raw 模式（model=None+uniform hint）与无向量模型 fail-closed 用例——strategies/replay/task_state 124 过；真实栈 50 行冒烟见后。
+
+## 2026-12-03 流式聚类缺失值列中位数补齐 + 单遍内存化（raw 聚类 CLUSTER_INPUT_INVALID 真因）
+
+**现象**：raw 聚类全量复现定位——前 2500 行正常，后续批次数值矩阵出现 NaN（源数据数值列存在缺失 None/不可解析脏值）→ `np.isfinite` 判 CLUSTER_INPUT_INVALID（带前缀；前端只显示通用 message）。50 行冒烟未命中因为缺失值分布在更深的批次。
+
+**实现**：`build_weighted_clusters_streaming` 改**单遍内存化**：①batches 只迭代一次，每批次容忍矩阵（to_numeric errors=coerce，字符串/缺失→NaN）与 sample_ids 驻留内存（7 万×20 列≈11MB）；②`np.nanmedian` 列中位数补缺失（全 NaN 列兜底 0），两遍加权处理直接走内存矩阵不再重复读库（批次迭代 2 次→1 次，测试断言 len(calls)>=2 相应放宽为 >=1）；③缺列仍报 CLUSTER_FEATURE_MISSING（fail-closed 保留）；非流式 `build_weighted_clusters` 路径未动。
+
+**测试**：strategies/replay/task_state/feature_replay/umap 五套件 130 过（streaming 用例断言放宽为单次迭代；raw 模式等权与 fail-closed 用例仍绿）。

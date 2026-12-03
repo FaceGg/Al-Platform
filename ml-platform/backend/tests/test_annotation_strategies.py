@@ -463,7 +463,8 @@ def test_streaming_weighted_kmeans_fits_frozen_artifact_without_a_full_input_fra
         total_sample_count=len(frame),
     )
 
-    assert len(calls) >= 2
+    # 2026-12-03 起单遍内存化：批次只迭代一次（矩阵驻留内存供两遍处理复用）
+    assert len(calls) >= 1
     assert artifact.labels == ()
     assert artifact.total_sample_count == len(frame)
     assert artifact.sample_count_evaluated == len(frame)

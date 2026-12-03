@@ -719,22 +719,54 @@ def build_weighted_clusters_streaming(
         raw_importance = _frozen_importance_values(feature_importance, columns)
         importance_method = importance_method_hint or "frozen_artifact"
 
-    scaler = StandardScaler()
+    # 预取全部批次的容忍矩阵：原始生产数据常含缺失（None→NaN）与脏值字符串
+    # （to_numeric 强转 → NaN）——按列中位数补缺失后继续聚类，不再打断自动
+    # 标注创建（2026-12-03 用户实测 7 万样本 raw 聚类被缺失值卡死）。矩阵驻留
+    # 内存（7 万×20 列≈11MB），后续两遍处理直接走内存不再重复读库。
+    collected: list[tuple[list[str], np.ndarray]] = []
     observed_count = 0
-    raw_eval_collector = _EvalRowCollector(expected_count, task_revision=task_revision, seed=seed) if raw_importance is None else None
     for sample_ids, frame in batches():
         if len(sample_ids) != len(frame):
             raise ValueError("CLUSTER_SAMPLE_ID_COUNT_MISMATCH")
-        matrix = _numeric_feature_matrix(frame, columns)
-        scaler.partial_fit(matrix)
-        if raw_eval_collector is not None:
-            for sample_id, vector in zip(sample_ids, matrix):
-                raw_eval_collector.add(sample_id, vector)
+        missing = [column for column in columns if column not in frame.columns]
+        if missing:
+            raise ValueError(f"CLUSTER_FEATURE_MISSING:{','.join(missing)}")
+        matrix = frame.loc[:, list(columns)].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+        collected.append(([str(sample_id) for sample_id in sample_ids], matrix))
         observed_count += len(matrix)
         if on_batch is not None:
             on_batch()
     if observed_count != expected_count:
         raise ValueError("CLUSTER_SAMPLE_ID_COUNT_MISMATCH")
+    if not collected:
+        raise ValueError("CLUSTER_INPUT_EMPTY")
+    sample_ids_all: list[str] = []
+    matrices: list[np.ndarray] = []
+    imputation_values: np.ndarray | None = None
+    all_matrix: np.ndarray | None = None
+    for sample_ids, matrix in collected:
+        sample_ids_all.extend(sample_ids)
+        matrices.append(matrix)
+    if matrices:
+        all_matrix = np.vstack(matrices)
+        imputation_values = np.nanmedian(all_matrix, axis=0)
+        imputation_values = np.where(np.isfinite(imputation_values), imputation_values, 0.0)
+        for index, matrix in enumerate(matrices):
+            bad_mask = ~np.isfinite(matrix)
+            if bad_mask.any():
+                matrices[index] = np.where(bad_mask, np.take(imputation_values, np.where(bad_mask)[1]), matrix)
+    sample_iter = list(zip(
+        [ids for ids, _ in collected],
+        matrices,
+    ))
+
+    scaler = StandardScaler()
+    raw_eval_collector = _EvalRowCollector(expected_count, task_revision=task_revision, seed=seed) if raw_importance is None else None
+    for sample_ids, matrix in sample_iter:
+        scaler.partial_fit(matrix)
+        if raw_eval_collector is not None:
+            for sample_id, vector in zip(sample_ids, matrix):
+                raw_eval_collector.add(sample_id, vector)
 
     if raw_importance is None:
         raw_rows = raw_eval_collector.rows() if raw_eval_collector is not None else []
@@ -751,10 +783,7 @@ def build_weighted_clusters_streaming(
     weighted_space_has_distinct = False
     first_weighted_row: np.ndarray | None = None
     density_rows: list[np.ndarray] = [] if cluster_method == CLUSTER_METHOD_UMAP_HDBSCAN else None
-    for sample_ids, frame in batches():
-        if len(sample_ids) != len(frame):
-            raise ValueError("CLUSTER_SAMPLE_ID_COUNT_MISMATCH")
-        matrix = _numeric_feature_matrix(frame, columns)
+    for sample_ids, matrix in sample_iter:
         weighted = scaler.transform(matrix) * weights_root
         if first_weighted_row is None and len(weighted):
             first_weighted_row = weighted[0]
