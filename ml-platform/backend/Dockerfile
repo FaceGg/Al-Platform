@@ -17,14 +17,12 @@ RUN set -eu; \
         fi; \
         sleep "$attempt"; \
     done
-    # 〔2026-12-03 trivy HIGH 修复〕wolfi 已发布安全更新：定点升级到
+    # 〔2026-12-03 trivy HIGH 修复〕定点升级 openssl/postgresql-client 到
     # openssl-4.0.4-r0 / postgresql-16.15-r0（CVE-2026-107494/124709 与
-    # postgresql-16-client 18 项 CVE；点名单独升级不影响 python/pin）。
-    if apk upgrade --no-cache \
-        openssl-4.0-libcrypto openssl-4.0-libssl \
-        postgresql-16-client postgresql-16-client-base; then \
-        :; \
-    fi
+    # postgresql-16-client 18 项 CVE）；升级失败降级为告警不阻断构建。
+    RUN apk upgrade --no-cache openssl-4.0-libcrypto openssl-4.0-libssl \
+        postgresql-16-client postgresql-16-client-base || \
+        echo "[cve-upgrade] partial/failed - non-blocking"
 RUN python3.11 -c "import sqlite3"
 RUN addgroup -S -g 1000 app && adduser -S -D -H -h /home/app -u 1000 -G app app
 COPY requirements.txt .
