@@ -49,8 +49,9 @@ test("portal renders announcements and gateway state from live APIs", async ({ p
   // 公告来自接口而非硬编码文案。
   await expect(page.locator("#root")).toContainText("e2e-门户公告");
   await expect(page.locator("#root")).toContainText("来自接口的真实公告");
-  // 健康度大模型行由 /api/llm-profiles 推导。
-  await expect(page.locator("#root")).toContainText("deepseek-chat · 已配置");
+  // 健康度大模型行由 /api/llm-profiles 推导（2026-12-02 假绿纠偏后 label=
+  // model_id，无「· 已配置」尾缀——同步断言口径）。
+  await expect(page.locator("#root")).toContainText("大模型 deepseek-chat");
   // 改版说明性内容（迁移映射表）不复存在。
   await expect(page.locator("#root")).not.toContainText("迁移映射");
 });
