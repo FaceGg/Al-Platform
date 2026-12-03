@@ -757,6 +757,25 @@ def test_permutation_importance_fallback_ranks_features_without_native_vector():
     assert artifact.weights["signal"] == pytest.approx(sum(artifact.weights.values()))
 
 
+def test_unsupervised_model_falls_back_to_uniform_importance():
+    """无监督模型（predict 对置换不敏感，如自编码器）置换重要性退化全零：
+    等权兜底 importance_method="uniform"，聚类不再 FEATURE_IMPORTANCE_UNAVAILABLE
+    （2026-12-03 用户实测：新自动任务配无监督冠军必现）。"""
+    frame = pd.DataFrame({"x": np.r_[np.zeros(12), np.ones(12)], "y": np.r_[np.zeros(12), np.ones(12)]})
+    contract = InputContract(feature_columns=("x", "y"))
+
+    class UnsupervisedModel:
+        # 无 feature_importances_/coef_；predict 恒定输出 → 置换重要性全零
+        def predict(self, values):
+            return np.zeros((len(values), 1))
+
+    artifact = build_weighted_clusters(frame, UnsupervisedModel(), contract, seed=7)
+    assert artifact.importance_method == "uniform"
+    assert artifact.weights["x"] == pytest.approx(0.5)
+    assert artifact.weights["y"] == pytest.approx(0.5)
+    assert len(artifact.labels) == len(frame)
+
+
 def test_replay_feature_rows_backfills_generated_columns_for_clustering():
     """弱监督聚类+原始数据（缺 S2 生成列）：聚类特征重放（2026-12-02 用户实测
     CLUSTER_FEATURE_MISSING）——按随冠军工件的特征脚本补齐生成列后再聚类，

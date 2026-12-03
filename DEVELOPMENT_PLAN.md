@@ -2431,3 +2431,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①抽帧级重放助手 `_replay_feature_frame(package, frame)`（同冠军特征脚本同沙箱重放；产物须行数一致+特征列齐全+可数值化，失败/无脚本/无缺列原样返回 frame，下游按真实缺列 fail-closed）；②`_replay_feature_rows` 改委托并保留两条快路径（无缺列/无脚本原对象透传——原测试以 `is` 断言锚定该优化）；③预览任务 `cluster_source_batches` 批次帧统一过 `_replay_feature_frame`。
 
 **测试**：新增 `test_cluster_feature_replay` 四用例（原始帧重放补齐/列齐全脚本不执行/重放失败原样返回/无脚本原样返回），replay+strategies 47 过。
+
+## 2026-12-03 无监督模型聚类重要性等权兜底（FEATURE_IMPORTANCE_UNAVAILABLE 语义细化）
+
+**现象**：用户新自动任务（聚类开启+无监督冠军）特征重放修复后又报 FEATURE_IMPORTANCE_UNAVAILABLE——重放补齐特征列后，重要性解析失败：无监督模型无 feature_importances_/coef_，置换重要性因 predict 对置换不敏感退化全零，归一化判 sum<=0 抛错。
+
+**实现**：流式与非流式两条聚类路径统一细化语义——**等权兜底仅限「模型根本没有重要性向量」的无监督模型**（`importance_method="uniform"` 如实入档，聚类继续）；**自带重要性向量但退化（全零）维持 fail-closed**（不造权重掩盖退化模型，既有决策 test_unavailable_model_importance_marks_review_instead_of_fabricating_weights 保留并仍通过）。判定用 estimator 是否具有 feature_importances_/coef_ 属性区分。
+
+**测试**：新增 `test_unsupervised_model_falls_back_to_uniform_importance`（无向量模型→uniform 等权 0.5/0.5、labels 齐全）；既有 fail-closed 用例仍过——strategies/replay/umap 四套件 54 过。
