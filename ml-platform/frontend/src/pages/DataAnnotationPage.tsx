@@ -2646,8 +2646,15 @@ export default function DataAnnotationPage() {
             <label htmlFor="quality-registered-model">{copy.chooseModel}</label>
             <select id="quality-registered-model" aria-label={copy.chooseModel} value={selectedModelId} onChange={(event) => setSelectedModelId(event.target.value)}>
               <option value="">{copy.chooseModelOption}</option>
-              {qualityModels.map((model) => <option key={model.id} value={model.id}>{model.name} · {model.version || "v1"} · {model.framework || "-"}</option>)}
+              {qualityModels.map((model) => <option key={model.id} value={model.id}>{model.name} · {model.version || "v1"} · {model.framework || "-"}{model.feature_engineering ? (lang === "zh" ? " · 特征工程" : " · fe") : ""}</option>)}
             </select>
+            {selectedModel?.feature_engineering && (
+              <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.7, color: "#1668dc" }}>
+                {lang === "zh"
+                  ? "该模型来自智能体任务，特征工程已随模型一并保存——创建任务后会自动按训练时的特征加工所选数据（缺特征列也能直接用），无需手工对齐。"
+                  : "This model comes from an agent task with its feature engineering saved — the selected dataset will be transformed automatically before inference (missing feature columns are handled)."}
+              </p>
+            )}
           </div>
         </div>}
         {labelMode === "automatic" && <div className="data-annotation__setup-footer data-annotation__setup-footer--centered">
@@ -2668,6 +2675,13 @@ export default function DataAnnotationPage() {
             <input id="quality-selected-model-summary" aria-label="已选模型" value={selectedModel ? `${selectedModel.name} · ${selectedModel.version || "v1"}` : "-"} readOnly />
           </div>
         </div>
+        {selectedModel?.feature_engineering && (
+          <p style={{ margin: "-4px 0 10px", fontSize: 12, lineHeight: 1.7, color: "#1668dc" }}>
+            {lang === "zh"
+              ? "已选模型来自智能体任务：自动标注会先按模型自带的特征工程脚本加工所选数据（特征工程自动完成），再进行模型推理。"
+              : "Selected model is from an agent task: its saved feature engineering will be applied to the dataset automatically before model inference."}
+          </p>
+        )}
         <section className="data-annotation__weak-supervision" aria-labelledby="annotation-weak-supervision-title">
           <div className="data-annotation__rules-head">
             <div>

@@ -21,6 +21,7 @@ from app.api.auth import get_current_user
 from app.api.project_security import audit_service, require_project_access
 from app.config import settings
 from app.database import get_db
+from app.models.artifact import Artifact
 from app.models.model_library import ModelLibrary
 from app.models.model_registry import ModelVersion, RegisteredModel
 from app.models.spot_weld_quality import (
@@ -439,6 +440,7 @@ def _serialize_quality_model(
     *,
     registered_model: RegisteredModel | None = None,
     model_version: ModelVersion | None = None,
+    feature_engineering: bool = False,
 ) -> dict:
     output_schema = model_version.output_schema if model_version else {}
     return {
@@ -457,6 +459,9 @@ def _serialize_quality_model(
         "model_version_id": str(model_version.id) if model_version else None,
         "approval_status": model_version.approval_status if model_version else None,
         "feature_schema": model_version.feature_schema if model_version else [],
+        # 智能体冠军链标记：工件带定稿特征脚本——自动标注会先按脚本重放
+        # 特征工程再推理（原始数据缺生成列也能直接用）
+        "feature_engineering": bool(feature_engineering),
         "label_dtype": output_schema.get("dtype") if isinstance(output_schema, dict) else None,
         "target_column": output_schema.get("name") if isinstance(output_schema, dict) else None,
         "target_column_dtype": output_schema.get("dtype") if isinstance(output_schema, dict) else None,
@@ -888,11 +893,29 @@ def list_quality_models(
         ModelLibrary.model_artifact_id.isnot(None),
         ModelVersion.source_kind == "platform_joblib",
     ).order_by(ModelVersion.created_at.desc(), ModelVersion.id.desc()).all()
+    # 特征工程标记（2026-12-03 用户需求）：智能体冠军工件随身携带定稿
+    # 特征脚本（自动标注加载时同源读取并重放）——列表逐模型回查工件
+    # metadata，与消费路径（load_registered_annotation_model）同一事实源，
+    # 前端据此在配置页标注「会自动做特征工程」。
+    artifact_ids = [
+        model.model_artifact_id for model, _, _ in rows if model.model_artifact_id
+    ]
+    feature_engineering_map: dict = {}
+    if artifact_ids:
+        feature_engineering_map = {
+            artifact.id: bool(
+                str((artifact.metadata_ or {}).get("feature_script") or "").strip()
+            )
+            for artifact in db.query(Artifact).filter(
+                Artifact.id.in_(artifact_ids)
+            ).all()
+        }
     items = [
         _serialize_quality_model(
             model,
             registered_model=registered_model,
             model_version=model_version,
+            feature_engineering=feature_engineering_map.get(model.model_artifact_id, False),
         )
         for model, model_version, registered_model in rows
     ]

@@ -122,6 +122,8 @@ export interface QualityModel {
   model_version_id?: string | null;
   approval_status?: string | null;
   feature_schema?: Array<{ name: string; dtype?: string }>;
+  /** 智能体冠军链标记：工件带定稿特征脚本，自动标注会先重放特征工程再推理 */
+  feature_engineering?: boolean;
   label_dtype?: string | null;
   target_column?: string | null;
   target_column_dtype?: string | null;
