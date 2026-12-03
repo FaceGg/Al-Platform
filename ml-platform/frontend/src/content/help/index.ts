@@ -32,6 +32,9 @@ import qualityControlPlansMd from "./quality-control-plans.md?raw";
 import qualityMsaMd from "./quality-msa.md?raw";
 import qualityFmeaMd from "./quality-fmea.md?raw";
 import qualityIqcMd from "./quality-iqc.md?raw";
+import releaseGovernanceMd from "./release-governance.md?raw";
+import auditQaMd from "./audit-qa.md?raw";
+import labelQualityMd from "./label-quality.md?raw";
 
 export interface HelpChapter {
   id: string;
@@ -242,6 +245,30 @@ export const HELP_CHAPTERS: HelpChapter[] = [
     order: 28,
     md: qualityIqcMd,
     navPrefixes: ["/quality/iqc"],
+  },
+  {
+    id: "release-governance",
+    titleZh: "发布治理与影子",
+    titleEn: "Release governance & shadow",
+    order: 29,
+    md: releaseGovernanceMd,
+    navPrefixes: ["/algo/release-governance"],
+  },
+  {
+    id: "audit-qa",
+    titleZh: "审计问答",
+    titleEn: "Audit QA",
+    order: 30,
+    md: auditQaMd,
+    navPrefixes: ["/agent/audit-qa"],
+  },
+  {
+    id: "label-quality",
+    titleZh: "标注质量",
+    titleEn: "Label quality",
+    order: 31,
+    md: labelQualityMd,
+    navPrefixes: ["/data-annotation"],
   },
   {
     id: "closed-loop-demo",
