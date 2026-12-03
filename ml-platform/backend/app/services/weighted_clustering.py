@@ -704,12 +704,11 @@ def build_weighted_clusters_streaming(
     if not columns:
         raise ValueError("CLUSTER_FEATURE_MISSING")
     raw_importance: np.ndarray | None
-    # 模型是否自带重要性向量：无向量（无监督模型）才允许等权兜底；
-    # 自带向量但退化（全零）仍 fail-closed（不造权重掩盖退化模型）
-    steps = getattr(model, "steps", None)
-    estimator = steps[-1][1] if steps else model
-    has_native_importance = hasattr(estimator, "feature_importances_") or hasattr(estimator, "coef_")
-    if feature_importance is None:
+    if importance_method_hint == "uniform":
+        # 聚类特征来源=原始数据列（不依赖模型与重要性）：全列等权，model 可为 None
+        raw_importance = np.full(len(columns), 1.0 / max(len(columns), 1), dtype=float)
+        importance_method = "uniform"
+    elif feature_importance is None:
         try:
             raw_importance = _extract_importance(model, len(columns))
             importance_method = "estimator_native"
@@ -739,20 +738,12 @@ def build_weighted_clusters_streaming(
 
     if raw_importance is None:
         raw_rows = raw_eval_collector.rows() if raw_eval_collector is not None else []
-        try:
-            if len(raw_rows) < 3:
-                raise ValueError("FEATURE_IMPORTANCE_UNAVAILABLE")
-            raw_matrix = np.stack([item[2] for item in raw_rows])
-            if len(np.unique(raw_matrix, axis=0)) < 2:
-                raise ValueError("FEATURE_IMPORTANCE_UNAVAILABLE")
-            raw_importance = _permutation_importance_vector(model, raw_matrix, columns, seed)
-        except ValueError as error:
-            # 等权兜底仅限「模型根本没有重要性向量」的无监督模型；自带向量但
-            # 退化（全零）维持 fail-closed（不造权重掩盖退化模型）。
-            if str(error) != "FEATURE_IMPORTANCE_UNAVAILABLE" or has_native_importance:
-                raise
-            raw_importance = np.full(len(columns), 1.0 / max(len(columns), 1), dtype=float)
-            importance_method = "uniform"
+        if len(raw_rows) < 3:
+            raise ValueError("FEATURE_IMPORTANCE_UNAVAILABLE")
+        raw_matrix = np.stack([item[2] for item in raw_rows])
+        if len(np.unique(raw_matrix, axis=0)) < 2:
+            raise ValueError("FEATURE_IMPORTANCE_UNAVAILABLE")
+        raw_importance = _permutation_importance_vector(model, raw_matrix, columns, seed)
 
     evaluation_limit = expected_count if expected_count <= 100_000 else 50_000
     weights_root = np.sqrt(raw_importance)
@@ -943,21 +934,8 @@ def build_weighted_clusters(
             raw_importance = _extract_importance(model, len(columns))
             importance_method = "estimator_native"
         except ValueError:
-            # 等权兜底仅限「模型根本没有重要性向量」的无监督模型；自带向量但
-            # 退化（全零）维持 fail-closed（不造权重掩盖退化模型）。
-            steps = getattr(model, "steps", None)
-            estimator = steps[-1][1] if steps else model
-            has_native_importance = hasattr(estimator, "feature_importances_") or hasattr(estimator, "coef_")
-            if has_native_importance:
-                raise
-            try:
-                raw_importance = _permutation_importance_vector(model, matrix, columns, seed)
-                importance_method = "permutation"
-            except ValueError as error:
-                if str(error) != "FEATURE_IMPORTANCE_UNAVAILABLE":
-                    raise
-                raw_importance = np.full(len(columns), 1.0 / max(len(columns), 1), dtype=float)
-                importance_method = "uniform"
+            raw_importance = _permutation_importance_vector(model, matrix, columns, seed)
+            importance_method = "permutation"
     else:
         raw_importance = _frozen_importance_values(feature_importance, columns)
         importance_method = importance_method_hint or "frozen_artifact"

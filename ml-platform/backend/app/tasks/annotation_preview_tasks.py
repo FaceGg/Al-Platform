@@ -10,7 +10,7 @@ import pandas as pd
 from sqlalchemy import and_, or_
 
 from app.database import SessionLocal
-from app.models.data_version import DatasetSample
+from app.models.data_version import DatasetSample, DatasetSchemaColumn
 from app.models.labeling import AnnotationStrategyArtifact
 from app.models.platform_models import AnnotationTaskPreview, AnnotationTaskPreviewSample, GenericAnnotationTask
 from app.services.annotation_strategies import (
@@ -26,7 +26,12 @@ from app.services.annotation_task_state import (
     record_annotation_preview_progress,
 )
 from app.services.annotation_scope import iter_scope_batches, scope_count
-from app.services.weighted_clustering import assign_clusters_from_artifact, cluster_artifact_from_payload
+from app.services.weighted_clustering import (
+    InputContract,
+    assign_clusters_from_artifact,
+    build_weighted_clusters_streaming,
+    cluster_artifact_from_payload,
+)
 from app.services.operation_lifecycle import claim_operation, heartbeat_operation, complete_operation, fail_operation
 from app.tasks.annotation_execution_tasks import enqueue_annotation_execution
 from app.tasks.celery_app import celery_app
@@ -70,6 +75,18 @@ def _source_rows_for_sample_ids(db, dataset_version_id, sample_ids):
         for sample_id in sample_ids
     }
     return source_rows, rows_by_id, rows
+
+
+def _numeric_source_columns(db, dataset_version_id) -> list[str]:
+    """源数据版本里可参与聚类的数值列（按 schema 顺序；字符串/时间/ID 列除外）。"""
+    numeric = {"int", "float", "int32", "float32", "int64", "float64"}
+    columns = (
+        db.query(DatasetSchemaColumn)
+        .filter_by(dataset_version_id=dataset_version_id)
+        .order_by(DatasetSchemaColumn.position)
+        .all()
+    )
+    return [column.name for column in columns if str(column.dtype).strip().lower() in numeric]
 
 
 def _existing_cluster_discovery_artifact(db, task_id, task_revision, config_hash):
@@ -214,9 +231,13 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                 cluster_discovery = bool(configuration.get("clustering")) and bool(
                     configuration.get("cluster_discovery")
                 )
+                # 聚类特征来源：model=模型特征空间（默认，按模型重要性加权，缺 S2
+                # 生成列时特征重放补齐）；raw=直接对源数据数值列聚类（不依赖模型
+                # 与重要性，全列等权）
+                cluster_source = str(configuration.get("cluster_source") or "model")
                 frozen_cluster_artifact = None
                 frozen_cluster_payload = None
-                if cluster_discovery and model_package is not None:
+                if cluster_discovery and (model_package is not None or cluster_source == "raw"):
                     existing = _existing_cluster_discovery_artifact(
                         db,
                         task.id,
@@ -225,7 +246,60 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                     )
                     if existing is not None:
                         frozen_cluster_artifact, frozen_cluster_payload = existing
+                    elif cluster_source == "raw":
+                        numeric_columns = _numeric_source_columns(db, task.dataset_version_id)
+                        if len(numeric_columns) < 2:
+                            raise StrategyConfigError(
+                                "raw clustering needs at least two numeric source columns",
+                                "CLUSTER_INPUT_INVALID",
+                            )
+
+                        def cluster_source_batches():
+                            for scope_batch in frozen_scope_batches():
+                                sample_id_batch = [sample_id for sample_id, _ in scope_batch]
+                                _, _, source_values = _source_rows_for_sample_ids(
+                                    db,
+                                    task.dataset_version_id,
+                                    sample_id_batch,
+                                )
+                                yield tuple(sample_id_batch), pd.DataFrame.from_dict(source_values, orient="index")
+
+                        try:
+                            frozen_cluster_artifact, frozen_cluster_payload = (
+                                build_weighted_clusters_streaming(
+                                    cluster_source_batches,
+                                    None,
+                                    InputContract(feature_columns=tuple(numeric_columns)),
+                                    seed=int(configuration.get("random_seed", 42)),
+                                    task_revision=preview.task_revision,
+                                    total_sample_count=sample_scope_count,
+                                    on_batch=lambda: heartbeat_operation(db, operation_id, worker_id, 300),
+                                    cluster_method=str(configuration.get("cluster_method") or "weighted_kmeans"),
+                                    importance_method_hint="uniform",
+                                )
+                            )
+                        except StrategyConfigError:
+                            raise
+                        except (ValueError, TypeError, KeyError) as error:
+                            code = str(error).split(":", 1)[0]
+                            raise StrategyConfigError(
+                                "weighted clustering cannot complete for this task range",
+                                code if code.startswith(("CLUSTER_", "FEATURE_IMPORTANCE_")) else "CLUSTERING_FAILED",
+                            ) from error
                     else:
+                        # 模型特征空间模式：无监督模型没有特征重要性——直接明确
+                        # 告知不能使用特征重要性聚类（用户指定语义，不做等权兜底）
+                        cluster_model = model_package.get("model")
+                        if cluster_model is not None:
+                            steps = getattr(cluster_model, "steps", None)
+                            estimator = steps[-1][1] if steps else cluster_model
+                            if not (hasattr(estimator, "feature_importances_") or hasattr(estimator, "coef_")):
+                                raise StrategyConfigError(
+                                    "该模型不支持特征重要性聚类：无监督模型没有特征重要性。"
+                                    "请改用「原始数据列」聚类（默认），或选择监督模型。",
+                                    "FEATURE_IMPORTANCE_UNAVAILABLE",
+                                )
+
                         def cluster_source_batches():
                             for scope_batch in frozen_scope_batches():
                                 sample_id_batch = [sample_id for sample_id, _ in scope_batch]
@@ -257,10 +331,14 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                             raise
                         except (ValueError, TypeError, KeyError) as error:
                             code = str(error).split(":", 1)[0]
-                            raise StrategyConfigError(
-                                "weighted clustering cannot complete for this task range",
-                                code if code.startswith(("CLUSTER_", "FEATURE_IMPORTANCE_")) else "CLUSTERING_FAILED",
-                            ) from error
+                            message = {
+                                "FEATURE_IMPORTANCE_UNAVAILABLE": (
+                                    "该模型不支持特征重要性聚类：无监督模型没有特征重要性。"
+                                    "请改用「原始数据列」聚类（默认），或选择监督模型。"
+                                ),
+                                "CLUSTER_FEATURE_MISSING": "所选模型特征空间与数据不匹配：特征重放后仍缺少模型所需生成列。",
+                            }.get(code, "weighted clustering cannot complete for this task range")
+                            raise StrategyConfigError(message, code if code.startswith(("CLUSTER_", "FEATURE_IMPORTANCE_")) else "CLUSTERING_FAILED") from error
 
                 needs_review_count = 0
                 cluster_counts: dict[str, int] = {}

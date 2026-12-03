@@ -757,23 +757,42 @@ def test_permutation_importance_fallback_ranks_features_without_native_vector():
     assert artifact.weights["signal"] == pytest.approx(sum(artifact.weights.values()))
 
 
-def test_unsupervised_model_falls_back_to_uniform_importance():
-    """无监督模型（predict 对置换不敏感，如自编码器）置换重要性退化全零：
-    等权兜底 importance_method="uniform"，聚类不再 FEATURE_IMPORTANCE_UNAVAILABLE
-    （2026-12-03 用户实测：新自动任务配无监督冠军必现）。"""
+def test_raw_clustering_uniform_hint_clusters_without_a_model():
+    """聚类特征来源=原始数据列（importance_method_hint=uniform）：不依赖模型
+    （model 可为 None），全列等权聚类（2026-12-03 用户指定默认方式）。"""
+    frame = pd.DataFrame({"x": np.r_[np.zeros(12), np.ones(12)], "y": np.r_[np.zeros(12), np.ones(12)]})
+    contract = InputContract(feature_columns=("x", "y"))
+
+    def batches():
+        ids = tuple(f"sample-{index}" for index in range(len(frame)))
+        for start in range(0, len(frame), 2):
+            yield ids[start:start + 2], frame.iloc[start:start + 2].copy()
+
+    artifact = weighted_clustering.build_weighted_clusters_streaming(
+        batches, None, contract, seed=7, task_revision=1,
+        total_sample_count=len(frame), importance_method_hint="uniform",
+    )
+    assert artifact.importance_method == "uniform"
+    assert artifact.weights["x"] == pytest.approx(0.5)
+    assert artifact.weights["y"] == pytest.approx(0.5)
+    # 流式构建不产出全量 labels：全范围分配由 assign_clusters_from_artifact 完成
+    assigned = tuple(weighted_clustering.assign_clusters_from_artifact(frame, artifact))
+    assert len(assigned) == len(frame)
+
+
+def test_model_without_importance_vector_stays_fail_closed():
+    """模型模式选无监督模型（无重要性向量且置换不敏感）：仍明确报
+    FEATURE_IMPORTANCE_UNAVAILABLE（用户指定：直接提示不能使用特征重要性聚类，
+    不静默造权重）。"""
     frame = pd.DataFrame({"x": np.r_[np.zeros(12), np.ones(12)], "y": np.r_[np.zeros(12), np.ones(12)]})
     contract = InputContract(feature_columns=("x", "y"))
 
     class UnsupervisedModel:
-        # 无 feature_importances_/coef_；predict 恒定输出 → 置换重要性全零
         def predict(self, values):
             return np.zeros((len(values), 1))
 
-    artifact = build_weighted_clusters(frame, UnsupervisedModel(), contract, seed=7)
-    assert artifact.importance_method == "uniform"
-    assert artifact.weights["x"] == pytest.approx(0.5)
-    assert artifact.weights["y"] == pytest.approx(0.5)
-    assert len(artifact.labels) == len(frame)
+    with pytest.raises(ValueError, match="FEATURE_IMPORTANCE_UNAVAILABLE"):
+        build_weighted_clusters(frame, UnsupervisedModel(), contract, seed=7)
 
 
 def test_replay_feature_rows_backfills_generated_columns_for_clustering():

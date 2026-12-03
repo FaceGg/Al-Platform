@@ -492,6 +492,8 @@ export default function DataAnnotationPage() {
   const [genericModelVersionId, setGenericModelVersionId] = useState("");
   const [genericClustering, setGenericClustering] = useState(false);
   const [genericClusterMethod, setGenericClusterMethod] = useState<"weighted_kmeans" | "umap_hdbscan">("weighted_kmeans");
+  // 聚类特征来源：raw=原始数据列等权（默认，不依赖模型）；model=模型特征空间按模型重要性加权
+  const [genericClusterSource, setGenericClusterSource] = useState<"raw" | "model">("raw");
   const [genericSetupStep, setGenericSetupStep] = useState<1 | 2>(1);
   const [genericDiscoveryTask, setGenericDiscoveryTask] = useState<AnnotationTask | null>(null);
   const [genericDiscoveryPreviewId, setGenericDiscoveryPreviewId] = useState<string | null>(null);
@@ -791,7 +793,7 @@ export default function DataAnnotationPage() {
         setGenericDiscoveryTask((current) => current ? { ...current, preview: { ...preview, id: previewId } } : current);
         const previewStatus = String(preview.status);
         if (["failed", "cancelled"].includes(previewStatus)) {
-          setGenericDiscoveryError(preview.error_code || preview.error?.message || copy.clusterPreviewFailed);
+          setGenericDiscoveryError(preview.error?.message || preview.error_code || copy.clusterPreviewFailed);
         }
       } catch (error) {
         setGenericDiscoveryError(formatApiError(error, copy.clusterPreviewFailed));
@@ -1468,7 +1470,7 @@ export default function DataAnnotationPage() {
         instructions: genericInstructions,
         completion_criteria: genericCompletionCriteria,
         due_at: genericDueAt ? new Date(`${genericDueAt}T23:59:59`).toISOString() : null,
-        configuration: { clustering: true, cluster_discovery: true, cluster_method: genericClusterMethod },
+        configuration: { clustering: true, cluster_discovery: true, cluster_method: genericClusterMethod, cluster_source: genericClusterSource },
         field_descriptions: genericFieldDescriptions,
       }, createUuid());
       notifyAutoRenamedTask(task, genericTaskName.trim());
@@ -2364,6 +2366,24 @@ export default function DataAnnotationPage() {
             </select>
             <small>{genericClustering ? copy.clusteringOnHint : copy.clusteringOffHint}</small>
           </div>
+          {genericClustering && <div className="data-annotation__setup-field">
+            <label htmlFor="generic-cluster-source">{lang === "zh" ? "聚类特征来源" : "Clustering features"}</label>
+            <select
+              id="generic-cluster-source"
+              aria-label={lang === "zh" ? "聚类特征来源" : "Clustering features"}
+              value={genericClusterSource}
+              disabled={!!genericDiscoveryTask}
+              onChange={(event) => setGenericClusterSource(event.target.value as "raw" | "model")}
+            >
+              <option value="raw">{lang === "zh" ? "原始数据列（默认，直接对数据聚类，不依赖模型）" : "Raw data columns (default, cluster data directly, no model)"}</option>
+              <option value="model">{lang === "zh" ? "模型特征空间（按模型特征重要性加权）" : "Model feature space (weighted by model importance)"}</option>
+            </select>
+            <small>
+              {genericClusterSource === "raw"
+                ? (lang === "zh" ? "直接对源数据的数值列等权聚类，不使用模型与其特征重要性。" : "Cluster numeric source columns with equal weights; no model or importance involved.")
+                : (lang === "zh" ? "需要模型提供特征重要性：无监督模型没有特征重要性，会提示不能使用。" : "Requires model feature importance: unsupervised models have none and will be rejected.")}
+            </small>
+          </div>}
           {genericClustering && <div className="data-annotation__setup-field">
             <label htmlFor="generic-cluster-method">{lang === "zh" ? "聚类方式" : "Clustering method"}</label>
             <select

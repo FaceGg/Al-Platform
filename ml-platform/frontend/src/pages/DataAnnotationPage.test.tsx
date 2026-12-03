@@ -941,7 +941,7 @@ describe("DataAnnotationPage", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith(
       "/annotation-tasks",
       expect.objectContaining({
-        configuration: { clustering: true, cluster_discovery: true, cluster_method: "umap_hdbscan" },
+        configuration: { clustering: true, cluster_discovery: true, cluster_method: "umap_hdbscan", cluster_source: "raw" },
       }),
       expect.anything(),
     ), { timeout: 3000 });
@@ -988,6 +988,7 @@ describe("DataAnnotationPage", () => {
           clustering: true,
           cluster_discovery: true,
           cluster_method: "umap_hdbscan",
+          cluster_source: "raw",
         },
       }),
       expect.anything(),

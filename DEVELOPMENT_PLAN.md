@@ -2439,3 +2439,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：流式与非流式两条聚类路径统一细化语义——**等权兜底仅限「模型根本没有重要性向量」的无监督模型**（`importance_method="uniform"` 如实入档，聚类继续）；**自带重要性向量但退化（全零）维持 fail-closed**（不造权重掩盖退化模型，既有决策 test_unavailable_model_importance_marks_review_instead_of_fabricating_weights 保留并仍通过）。判定用 estimator 是否具有 feature_importances_/coef_ 属性区分。
 
 **测试**：新增 `test_unsupervised_model_falls_back_to_uniform_importance`（无向量模型→uniform 等权 0.5/0.5、labels 齐全）；既有 fail-closed 用例仍过——strategies/replay/umap 四套件 54 过。
+
+## 2026-12-03 聚类特征来源可选：默认原始数据列聚类（用户裁定），模型特征空间转为可选项
+
+**用户裁定**：聚类默认直接对数据聚类（不使用模型与其特征重要性）；模型特征空间作为可选项保留；无监督模型这类没有特征重要性的，选择模型特征空间时直接明确提示「不能使用特征重要性聚类」（撤销本日早前「等权兜底」设计——不静默造权重）。
+
+**实现**：①`configuration.cluster_source`：`raw`（默认）/`model`；②预览发现分支：raw=源数据数值列（按 schema dtype 过滤，≥2 列否则 CLUSTER_INPUT_INVALID）+ `build_weighted_clusters_streaming(model=None, importance_method_hint="uniform")` 全列等权（不依赖模型）；model=维持模型特征空间+重放+重要性加权，前置快失败（模型无 feature_importances_/coef_ → 中文提示「该模型不支持特征重要性聚类：无监督模型没有特征重要性。请改用原始数据列聚类（默认），或选择监督模型」）；已知错误码（FEATURE_IMPORTANCE_UNAVAILABLE/CLUSTER_FEATURE_MISSING）中文化透出；③weighted_clustering：`importance_method_hint="uniform"` 快路径（等权直取，model 可为 None），模型模式重要性解析恢复原 fail-closed（无向量/退化全零→UNAVAILABLE，本日早前的等权兜底撤销）；④向导新增「聚类特征来源」下拉（默认原始数据列，选项说明两种模式语义），发现轮询错误显示优先 message（中文明细透出）；⑤决策链路：发现工件冻结后决策按工件权重（uniform）走既有 frozen 分支，无改动。
+
+**测试**：strategies 新增两用例（raw 模式 model=None 等权聚类+assignment 全量、无向量模型维持 UNAVAILABLE fail-closed）+既有「原生全零→UNAVAILABLE」fail-closed 用例仍过——strategies/replay/task_state 119 过；向导 56 过（configuration 断言补 cluster_source）；双端 tsc 零错误。
