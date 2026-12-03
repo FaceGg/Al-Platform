@@ -481,6 +481,29 @@ def list_annotation_model_versions(
             ModelVersion.lifecycle_state.notin_(("archived", "revoked")),
         ),
     ).order_by(RegisteredModel.name.asc(), ModelVersion.version_number.desc()).all()
+    # 特征工程标记（2026-12-03 用户需求，与 /spot-weld/models 同语义）：智能体
+    # 冠军工件随身携带定稿特征脚本——通用自动标注执行时同样按「模型+特征工程」
+    # 一体重放（原始数据缺生成列也能用）。标记回查源工件 metadata，与消费路径
+    # 同一事实源；前端据此在创建页标注「会自动做特征工程」。
+    from app.models.artifact import Artifact
+    from app.models.model_library import ModelLibrary
+
+    library_ids = [v.source_model_library_id for v in versions if v.source_model_library_id]
+    feature_map: dict = {}
+    if library_ids:
+        libraries = db.query(ModelLibrary).filter(ModelLibrary.id.in_(library_ids)).all()
+        artifact_ids = [lib.model_artifact_id for lib in libraries if lib.model_artifact_id]
+        artifacts = (
+            db.query(Artifact).filter(Artifact.id.in_(artifact_ids)).all()
+            if artifact_ids else []
+        )
+        artifact_by_id = {artifact.id: artifact for artifact in artifacts}
+        for library in libraries:
+            artifact = artifact_by_id.get(library.model_artifact_id)
+            feature_map[library.id] = bool(
+                artifact
+                and str((artifact.metadata_ or {}).get("feature_script") or "").strip()
+            )
     items = []
     for version in versions:
         # Registered models must stay visible in the picker so users can see
@@ -506,7 +529,12 @@ def list_annotation_model_versions(
             }
             if reason is None:
                 reason = "MODEL_OUTPUT_CONTRACT_INVALID"
-        items.append({**view, "selectable": reason is None, "ineligible_reason": reason})
+        items.append({
+            **view,
+            "selectable": reason is None,
+            "ineligible_reason": reason,
+            "feature_engineering": feature_map.get(version.source_model_library_id, False),
+        })
     return {"items": items, "total": len(items)}
 
 

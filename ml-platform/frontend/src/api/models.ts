@@ -37,6 +37,8 @@ export type AnnotationModelVersion = {
   } | null;
   selectable?: boolean;
   ineligible_reason?: string | null;
+  /** 智能体冠军链标记：工件带定稿特征脚本，自动标注执行时会先重放特征工程 */
+  feature_engineering?: boolean;
 };
 
 export async function listAnnotationModelVersions(projectId: string): Promise<AnnotationModelVersion[]> {

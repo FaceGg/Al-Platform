@@ -2835,8 +2835,15 @@ export default function DataAnnotationPage() {
             <label htmlFor="generic-model-version">已启用模型版本</label>
             <select id="generic-model-version" aria-label="已启用模型版本" value={genericModelVersionId} onChange={(event) => setGenericModelVersionId(event.target.value)} disabled={!genericModelVersions.length || !!genericDiscoveryTask}>
               <option value="">{genericModelVersions.length === 0 ? copy.noModelVersions : "请选择模型版本"}</option>
-              {genericModelVersions.map((modelVersion) => <option value={modelVersion.id} key={modelVersion.id} disabled={modelVersion.selectable === false}>{modelVersion.model_name} · v{modelVersion.version_number}{modelVersion.selectable === false ? ` · ${modelIneligibleReasonText(modelVersion.ineligible_reason)}` : ""}</option>)}
+              {genericModelVersions.map((modelVersion) => <option value={modelVersion.id} key={modelVersion.id} disabled={modelVersion.selectable === false}>{modelVersion.model_name} · v{modelVersion.version_number}{modelVersion.selectable === false ? ` · ${modelIneligibleReasonText(modelVersion.ineligible_reason)}` : ""}{modelVersion.feature_engineering ? " · 特征工程" : ""}</option>)}
             </select>
+            {selectedGenericModelVersion?.feature_engineering && (
+              <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.7, color: "#1668dc" }}>
+                {lang === "zh"
+                  ? "该模型来自智能体任务，特征工程已随模型一并保存——任务执行时会自动按训练时的特征加工样本数据（缺特征列也能直接用），无需手工对齐。"
+                  : "This model comes from an agent task with its feature engineering saved — samples will be transformed automatically before inference (missing feature columns are handled)."}
+              </p>
+            )}
           </div>
           {selectedGenericModelVersion && <div className="data-annotation__setup-field">
             <label>冻结标签合同</label>
