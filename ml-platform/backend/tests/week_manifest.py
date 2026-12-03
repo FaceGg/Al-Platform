@@ -208,6 +208,8 @@ WEEK_TEST_MODULES: dict[int, list[str]] = {
         # 2026-11-18 批次：无监督训练器缺席族跳过（193923b7 连续崩溃回归）
         # 2026-12-01 批次：自动标注特征工程重放（智能体冠军模型消费链）
         "test_annotation_feature_replay",
+        # 2026-12-02 批次：预览发现阶段流式聚类补特征重放（cf7d4468 新增模块漏登记补齐）
+        "test_cluster_feature_replay",
         "test_anomaly_trainer_unavailable",
         "test_label_schema",
         "test_label_schema_api",
