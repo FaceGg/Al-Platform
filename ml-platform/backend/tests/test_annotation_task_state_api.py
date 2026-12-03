@@ -967,6 +967,7 @@ def test_automatic_preview_detail_exposes_strategy_summary_without_sample_proven
                 "configuration": {
                     "clustering": True,
                     "cluster_discovery": True,
+                    "cluster_source": "model",
                     "feature_importance": [1.0],
                     "cluster_ids": {"strategy-sample": 0},
                     "model_outputs": {"strategy-sample": {"label": "a"}},

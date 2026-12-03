@@ -2471,3 +2471,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：`build_weighted_clusters_streaming` 改**单遍内存化**：①batches 只迭代一次，每批次容忍矩阵（to_numeric errors=coerce，字符串/缺失→NaN）与 sample_ids 驻留内存（7 万×20 列≈11MB）；②`np.nanmedian` 列中位数补缺失（全 NaN 列兜底 0），两遍加权处理直接走内存矩阵不再重复读库（批次迭代 2 次→1 次，测试断言 len(calls)>=2 相应放宽为 >=1）；③缺列仍报 CLUSTER_FEATURE_MISSING（fail-closed 保留）；非流式 `build_weighted_clusters` 路径未动。
 
 **测试**：strategies/replay/task_state/feature_replay/umap 五套件 130 过（streaming 用例断言放宽为单次迭代；raw 模式等权与 fail-closed 用例仍绿）。
+
+## 2026-12-03 CI 收敛三连修：Dockerfile 回退误伤还原 + 漏网第三个 task_state_api 用例补 cluster_source
+
+**背景**：openssl/postgresql-client CVE 修复链（0ef34d85 升级层 → 448be1a7 if/then/fi 形态炸 experiment 构建 → 14ae969d 改走豁免合同+Dockerfile 回退）连续三轮 CI 未收敛。
+
+**① Dockerfile 回退误伤（run 47065698927 实证）**：14ae969d 回退脚本按注释锚点整块删除时把 `Dockerfile.inference`/`Dockerfile.tensorboard` 的 `RUN python3.11 -c "import sqlite3"` 冒烟行截成 ` -c "import sqlite3"`（unknown instruction），`Build experiment services` 解析失败而 `Production integration` 过（主镜像 Dockerfile/worker 未受影响）——差异定位即真相。修复 8a72749a：两文件按原 blob（35dee323/7c9edd55）逐字节还原，相对 abfa6c86 基线零差异。
+**② 漏网用例（run 47072513596 实证，双平台 Quality 同挂）**：1458c06b 把 cluster_source 默认改 raw 后，`test_annotation_task_state.py` 两个同构用例补了显式 `cluster_source: "model"`，但 `test_annotation_task_state_api.py::test_automatic_preview_detail_exposes_strategy_summary_without_sample_provenance` 漏网——fixture 仅 1 个数值列+预计算 cluster_ids（模型模式意图），raw 发现前置通道 `len(numeric_columns) < 2` 抛 CLUSTER_INPUT_INVALID → 预览 failed，`summary["strategy"]` KeyError。修复：同口径补 `"cluster_source": "model"`；task_state_api 全文件 29 过（CI 失败形态 1 failed/28 passed 对齐）。
+**③ openssl 豁免合同扩展（14ae969d 内）**：补 openssl-4.0-libcrypto/-libssl 两包（CVE-2026-107494/124709，wolfi APKINDEX latest 4.0.2-r0，修复版 4.0.4-r0 未发布；base digest pin 自带 4.0.2-r0 即上游 HEAD），trivy 豁免评估用 CI 实测数据本地验证通过（判定 None=豁免）。
+
+**测试**：task_state_api 29 过（本地）；全量 CI 以独立 run 为准（修复提交后重派，见后续登记）。
