@@ -1020,6 +1020,7 @@ def test_cluster_discovery_preview_uses_bounded_streams_and_persists_decisions(d
             "model_artifact_id": str(model_artifact.id),
             "clustering": True,
             "cluster_discovery": True,
+            "cluster_source": "model",
             "random_seed": 7,
             "model_outputs": {
                 sample_id: {"label": str(labels[index])}
@@ -1785,6 +1786,7 @@ def test_cluster_discovery_without_usable_importance_fails_closed(db, monkeypatc
             "configuration": {
                 "clustering": True,
                 "cluster_discovery": True,
+                "cluster_source": "model",
                 "model_outputs": {"s-1": {"label": "a"}, "s-2": {"label": "b"}},
             },
     }

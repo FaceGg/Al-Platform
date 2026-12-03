@@ -2455,3 +2455,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①发现预览改分状态渲染（IIFE）：仅 queued/running 显示运行态（spinner+耗时+进度条）；failed/cancelled 显示失败信息块（不再渲染假进度）；completed/ready 显示簇预览+策略编辑器（内容与 HEAD 一致）；②错误码状态 `genericDiscoveryErrorCode`：`FEATURE_IMPORTANCE_UNAVAILABLE` 为永久性配置错误——不提供重试按钮，改为「切换聚类特征来源并重新创建」（复位 discovery 状态回到生成按钮，用户改选来源后创建新任务）；其余错误保留重试；③「聚类特征来源」从下拉改为 Segmented 平铺互斥单选（两选项常驻可见），切换即复位发现状态（放弃当前任务回到重新创建）；④发现轮询错误显示优先 message（中文明细透出）。
 
 **测试**：向导 56 过（含 configuration 断言补 cluster_source）；解析 0 诊断（completed 块恢复时曾丢失 fragment 闭合致整文件结构错——TS17014/17015 定位后补 `</>`）；双端 tsc 零错误。
+
+## 2026-12-03 raw 聚类真实数据修复（列表形态 values 归一+标识列剔除）+ 来源卡片化与自动切换（用户三项反馈）
+
+**现象**：①选择「原始数据列」聚类报通用 "weighted clustering cannot complete for this task range"——真因：该数据版本的 DatasetSample.values 是**按 schema 列序的数组**（非列名字典），聚类批次帧的 `from_dict(orient="index")` 直接 AttributeError（不在捕获元组）→ 掩盖成通用文案；且数值列筛选混入 `ID(主键)` 这类标识列（行行不同，距离聚类毒药）。②「聚类特征来源」两选项区分度不明显。③点击「切换聚类特征来源并重新创建」没有自动切到另一选项。
+
+**实现**：①新增 `_cluster_batch_frame`（values 兼容列名字典/列序数组两种存储形态，数组按 schema 列名 zip 归一成字典帧）+ `_IDENTIFIER_COLUMN_PATTERN`（^ID(、主键、序号、编号、单号、时间戳）数值列剔除标识列；raw/model 两个聚类分支与帧构建统一走该助手；AttributeError 补入捕获元组；默认 cluster_source 改 raw（用户裁定）；②来源两选项改**卡片式**（边框高亮选中态+✓+各自描述，平铺互斥只选一个）；③「切换聚类特征来源并重新创建」自动 `setGenericClusterSource("raw")`（切到另一选项）；切换卡片即复位发现状态回到「生成聚类预览」。
+
+**测试**：test_annotation_task_state 两用例补显式 `cluster_source: "model"`（模型模式意图，fixture 数值列不足 2 列触发 CLUSTER_INPUT_INVALID 属预期变化）；strategies 增补 raw 模式（model=None+uniform hint）与无向量模型 fail-closed 用例——strategies/replay/task_state 124 过；真实栈 50 行冒烟见后。

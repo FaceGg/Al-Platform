@@ -2368,31 +2368,66 @@ export default function DataAnnotationPage() {
             </select>
             <small>{genericClustering ? copy.clusteringOnHint : copy.clusteringOffHint}</small>
           </div>
-          {genericClustering && <div className="data-annotation__setup-field">
-            <label>聚类特征来源</label>
-            {/* 两个来源平铺互斥（Segmented 单选），切换即放弃当前发现任务回到重新创建 */}
-            <Segmented
-              aria-label="聚类特征来源"
-              value={genericClusterSource}
-              disabled={!!genericDiscoveryTask}
-              onChange={(value) => {
-                setGenericClusterSource(value as "raw" | "model");
-                setGenericDiscoveryTask(null);
-                setGenericDiscoveryPreviewId(null);
-                setGenericDiscoveryError(null);
-                setGenericDiscoveryErrorCode(null);
-              }}
-              options={[
-                { value: "raw", label: lang === "zh" ? "原始数据列（默认）" : "Raw data columns" },
-                { value: "model", label: lang === "zh" ? "模型特征空间" : "Model feature space" },
-              ]}
-            />
-            <small>
-              {genericClusterSource === "raw"
-                ? (lang === "zh" ? "直接对源数据的数值列等权聚类，不使用模型与其特征重要性。" : "Cluster numeric source columns with equal weights; no model or importance involved.")
-                : (lang === "zh" ? "需要模型提供特征重要性：无监督模型没有特征重要性，会提示不能使用。" : "Requires model feature importance: unsupervised models have none and will be rejected.")}
-            </small>
-          </div>}
+          {genericClustering && (() => {
+            const discoveryStatus = String(genericDiscoveryTask?.preview?.status ?? "");
+            const discoveryBusy = Boolean(genericDiscoveryPreviewId) && !["completed", "ready", "failed", "cancelled"].includes(discoveryStatus);
+            const sourceOptions: Array<{ value: "raw" | "model"; title: string; desc: string }> = [
+              {
+                value: "raw",
+                title: lang === "zh" ? "原始数据列（推荐默认）" : "Raw data columns (recommended)",
+                desc: lang === "zh" ? "直接对源数据数值列等权聚类，不使用模型与特征重要性" : "Cluster numeric source columns with equal weights; no model involved",
+              },
+              {
+                value: "model",
+                title: lang === "zh" ? "模型特征空间" : "Model feature space",
+                desc: lang === "zh" ? "按模型特征重要性加权；无监督模型没有特征重要性，不可用" : "Weighted by model importance; unsupervised models have none",
+              },
+            ];
+            const resetDiscoveryToCreate = (nextSource: "raw" | "model") => {
+              setGenericClusterSource(nextSource);
+              setGenericDiscoveryTask(null);
+              setGenericDiscoveryPreviewId(null);
+              setGenericDiscoveryError(null);
+              setGenericDiscoveryErrorCode(null);
+            };
+            return <div className="data-annotation__setup-field">
+              <label>聚类特征来源</label>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }} role="radiogroup" aria-label="聚类特征来源">
+                {sourceOptions.map((option) => {
+                  const selected = genericClusterSource === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={discoveryBusy}
+                      onClick={() => resetDiscoveryToCreate(option.value)}
+                      style={{
+                        flex: "1 1 280px",
+                        maxWidth: 380,
+                        textAlign: "left",
+                        padding: "10px 12px",
+                        borderRadius: 8,
+                        cursor: "pointer",
+                        border: selected ? "2px solid #2563eb" : "1px solid var(--border-default)",
+                        background: selected ? "rgba(37, 99, 235, 0.10)" : "transparent",
+                        color: "inherit",
+                      }}
+                    >
+                      <div style={{ fontWeight: 650, marginBottom: 4 }}>{selected ? "✓ " : ""}{option.title}</div>
+                      <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>{option.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+              <small>
+                {genericClusterSource === "raw"
+                  ? (lang === "zh" ? "直接对源数据的数值列等权聚类，不使用模型与其特征重要性。" : "Cluster numeric source columns with equal weights; no model or importance involved.")
+                  : (lang === "zh" ? "需要模型提供特征重要性：无监督模型没有特征重要性，会提示不能使用。" : "Requires model feature importance: unsupervised models have none and will be rejected.")}
+              </small>
+            </div>;
+          })()}
           {genericClustering && <div className="data-annotation__setup-field">
             <label htmlFor="generic-cluster-method">{lang === "zh" ? "聚类方式" : "Clustering method"}</label>
             <select
@@ -2456,7 +2491,9 @@ export default function DataAnnotationPage() {
                   ? <div>
                       <small>该模型没有特征重要性，无法按模型特征空间聚类。点击下方按钮改用「原始数据列」聚类（将创建新任务），或返回上一步更换监督模型。</small>
                       <button type="button" className="ant-btn" onClick={() => {
-                        // 永久性配置错误重试无意义：回到来源选择态，改选后重新创建
+                        // 永久性配置错误重试无意义：自动切到原始数据列（另一选项）
+                        // 并回到来源选择态，用户点击「生成聚类预览」创建新任务
+                        setGenericClusterSource("raw");
                         setGenericDiscoveryTask(null);
                         setGenericDiscoveryPreviewId(null);
                         setGenericDiscoveryError(null);

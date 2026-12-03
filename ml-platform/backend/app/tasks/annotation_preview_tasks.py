@@ -6,6 +6,8 @@ import json
 import threading
 from types import SimpleNamespace
 
+import re
+
 import pandas as pd
 from sqlalchemy import and_, or_
 
@@ -86,7 +88,32 @@ def _numeric_source_columns(db, dataset_version_id) -> list[str]:
         .order_by(DatasetSchemaColumn.position)
         .all()
     )
-    return [column.name for column in columns if str(column.dtype).strip().lower() in numeric]
+    return [
+        column.name for column in columns
+        if str(column.dtype).strip().lower() in numeric
+        # 标识列（ID/主键/序号等）取值几乎行行不同，参与距离聚类会吞掉全部信号
+        and not _IDENTIFIER_COLUMN_PATTERN.search(column.name)
+    ]
+
+
+# 标识类列名模式：ID 前缀、主键、序号、编号、时间戳类（数值列剔除用）
+_IDENTIFIER_COLUMN_PATTERN = re.compile(r"^ID[\s(（-]|主键|序号|编号|单号|时间戳")
+
+
+def _cluster_batch_frame(db, dataset_version_id, schema_names: list[str], sample_id_batch: list[str]) -> pd.DataFrame:
+    """取一页源数据并归一成「列名→值」帧。values 兼容两种存储形态：
+    列名字典（新）与按 schema 列序数组（旧上传路径）——数组形态直接
+    from_dict 会把数组当列值导致 AttributeError/CLUSTERING_FAILED。"""
+    _, _, source_values = _source_rows_for_sample_ids(db, dataset_version_id, sample_id_batch)
+    rows: dict[str, dict] = {}
+    for sample_id, values in source_values.items():
+        if isinstance(values, dict):
+            rows[sample_id] = values
+        elif isinstance(values, list):
+            rows[sample_id] = dict(zip(schema_names, values))
+        else:
+            rows[sample_id] = dict(values or {})
+    return pd.DataFrame.from_dict(rows, orient="index")
 
 
 def _existing_cluster_discovery_artifact(db, task_id, task_revision, config_hash):
@@ -231,10 +258,15 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                 cluster_discovery = bool(configuration.get("clustering")) and bool(
                     configuration.get("cluster_discovery")
                 )
-                # 聚类特征来源：model=模型特征空间（默认，按模型重要性加权，缺 S2
-                # 生成列时特征重放补齐）；raw=直接对源数据数值列聚类（不依赖模型
-                # 与重要性，全列等权）
-                cluster_source = str(configuration.get("cluster_source") or "model")
+                # 聚类特征来源：raw=原始数据列（默认，直接对源数据数值列等权聚类，
+                # 不依赖模型与重要性）；model=模型特征空间（按模型重要性加权，缺
+                # S2 生成列时特征重放补齐；无监督模型无特征重要性→明确报错）
+                cluster_source = str(configuration.get("cluster_source") or "raw")
+                schema_names = [
+                    column.name for column in db.query(DatasetSchemaColumn)
+                    .filter_by(dataset_version_id=task.dataset_version_id)
+                    .order_by(DatasetSchemaColumn.position).all()
+                ]
                 frozen_cluster_artifact = None
                 frozen_cluster_payload = None
                 if cluster_discovery and (model_package is not None or cluster_source == "raw"):
@@ -257,12 +289,9 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                         def cluster_source_batches():
                             for scope_batch in frozen_scope_batches():
                                 sample_id_batch = [sample_id for sample_id, _ in scope_batch]
-                                _, _, source_values = _source_rows_for_sample_ids(
-                                    db,
-                                    task.dataset_version_id,
-                                    sample_id_batch,
+                                yield tuple(sample_id_batch), _cluster_batch_frame(
+                                    db, task.dataset_version_id, schema_names, sample_id_batch,
                                 )
-                                yield tuple(sample_id_batch), pd.DataFrame.from_dict(source_values, orient="index")
 
                         try:
                             frozen_cluster_artifact, frozen_cluster_payload = (
@@ -280,7 +309,7 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                             )
                         except StrategyConfigError:
                             raise
-                        except (ValueError, TypeError, KeyError) as error:
+                        except (ValueError, TypeError, KeyError, AttributeError) as error:
                             code = str(error).split(":", 1)[0]
                             raise StrategyConfigError(
                                 "weighted clustering cannot complete for this task range",
@@ -303,12 +332,7 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                         def cluster_source_batches():
                             for scope_batch in frozen_scope_batches():
                                 sample_id_batch = [sample_id for sample_id, _ in scope_batch]
-                                _, _, source_values = _source_rows_for_sample_ids(
-                                    db,
-                                    task.dataset_version_id,
-                                    sample_id_batch,
-                                )
-                                frame = pd.DataFrame.from_dict(source_values, orient="index")
+                                frame = _cluster_batch_frame(db, task.dataset_version_id, schema_names, sample_id_batch)
                                 # 聚类在模型特征空间进行：原始数据缺 S2 生成列时按随
                                 # 冠军工件的特征脚本同沙箱重放补齐（与策略决策路径
                                 # _replay_feature_rows 同口径；重放失败原样返回 frame，
@@ -329,7 +353,7 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                             )
                         except StrategyConfigError:
                             raise
-                        except (ValueError, TypeError, KeyError) as error:
+                        except (ValueError, TypeError, KeyError, AttributeError) as error:
                             code = str(error).split(":", 1)[0]
                             message = {
                                 "FEATURE_IMPORTANCE_UNAVAILABLE": (
