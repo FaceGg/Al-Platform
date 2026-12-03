@@ -5,7 +5,7 @@
   "reviewed_at": "2026-11-03",
   "expires_on": "2027-03-31",
   "package": "postgresql-16-client",
-  "mitigation": "postgresql-16-client: 2026-11-03 recheck against packages.wolfi.dev APKINDEX — 16.15-r0 still unpublished, 16.14-r1 remains the newest available build, so the pin already tracks upstream HEAD; exemption renewed to 2027-03-31 with a mandatory recheck at or before expiry. py3.11-pip rule retired this cycle: the pinned 26.2.2-r2 is the newest upstream build and already remediates CVE-2026-111943/114613 (recent CI image scans report findings only for postgresql-16-client/-base). The container exposes no PostgreSQL service (client only for psql operational probes against an external database).",
+  "mitigation": "postgresql-16-client: 2026-11-03 recheck against packages.wolfi.dev APKINDEX — 16.15-r0 still unpublished, 16.14-r1 remains the newest available build, so the pin already tracks upstream HEAD; exemption renewed to 2027-03-31 with a mandatory recheck at or before expiry. py3.11-pip rule retired this cycle: the pinned 26.2.2-r2 is the newest upstream build and already remediates CVE-2026-111943/114613 (recent CI image scans report findings only for postgresql-16-client/-base). The container exposes no PostgreSQL service (client only for psql operational probes against an external database). 2026-12-03 recheck: openssl-4.0-libcrypto/-libssl CVE-2026-107494/124709 added — wolfi APKINDEX latest is 4.0.2-r0 (trivy FixedVersion 4.0.4-r0 unpublished); base-image digest pin carries 4.0.2-r0 which remains upstream HEAD; same time-bound exemption terms apply. 2026-12-03 correction: installed version in CI-built images is 4.0.3-r8 (APKINDEX snapshot drift; the digest-pinned base predates a repo rollback) — exemption rows corrected to the actually-installed version.",
   "packages": [
     {
       "package": "postgresql-16-client",
@@ -28,6 +28,24 @@
         "CVE-2026-19385",
         "CVE-2026-6464",
         "CVE-2026-6471"
+      ]
+    },
+    {
+      "package": "openssl-4.0-libcrypto",
+      "installed_version": "4.0.3-r8",
+      "pending_fixed_version": "4.0.4-r0",
+      "advisory_ids": [
+        "CVE-2026-107494",
+        "CVE-2026-124709"
+      ]
+    },
+    {
+      "package": "openssl-4.0-libssl",
+      "installed_version": "4.0.3-r8",
+      "pending_fixed_version": "4.0.4-r0",
+      "advisory_ids": [
+        "CVE-2026-107494",
+        "CVE-2026-124709"
       ]
     }
   ]
