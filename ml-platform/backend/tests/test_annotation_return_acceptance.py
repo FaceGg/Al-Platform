@@ -803,3 +803,35 @@ def test_export_renames_label_columns_to_english_identifiers(tmp_path, monkeypat
     finally:
         db.close()
         engine.dispose()
+
+
+def test_return_freeze_reuses_concurrently_frozen_rows():
+    """重投/恢复重派可能让同一回传批次被并发冻结：冻结页在唯一键冲突时回退本页、
+    验证复用已冻结行（同修订同值），不再 UNIQUE 崩溃（70087 样本任务实测复现）。"""
+    engine, db, admin, _annotator, _project, _source, assignment, batch = _fixture()
+    try:
+        # 模拟并发执行者已冻结 sample-1（同修订同值）
+        revision = db.query(AnnotationRevision).filter_by(
+            task_id=assignment.task_id,
+            sample_id="sample-1",
+            revision_no=4,
+        ).one()
+        db.add(AnnotationReturnBatchSample(
+            return_batch_id=batch.id,
+            sample_id="sample-1",
+            row_index=0,
+            revision_no=4,
+            values={"result": "pass"},
+            provenance={"revision_id": str(revision.id)},
+        ))
+        db.commit()
+        assignment_row = db.get(AnnotationAssignment, assignment.id)
+        _freeze_return_batch(db, assignment_row, batch)
+        assert db.query(AnnotationReturnBatchSample).filter_by(
+            return_batch_id=batch.id,
+        ).count() == 2
+        operation = db.get(DurableOperation, batch.operation_id)
+        assert operation.state == "completed"
+    finally:
+        db.close()
+        engine.dispose()

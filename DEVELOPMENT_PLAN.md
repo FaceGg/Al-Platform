@@ -2415,3 +2415,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①新增分片批量助手 `_batch_current_labels`/`_batch_confirmed_sample_ids`/`_batch_revision_ids`（元组 IN 按 1 万分片，PG 绑定参数上限内；元组配对避免错配），三处逐样本循环改集合查询——确认/回传从分钟级到秒级；语义零变化（补插确认、修订一致性、NOT_READY 判定口径不变）；②门户「确认任务/发起回传」按钮：忙碌态禁用防重复点击+「正在确认/提交，样本量大时需要 1~3 分钟，请勿重复点击（已进行 N 秒）」实时提示；③平台向导聚类/预览运行态：静态「生成中」升级为「已进行 N 秒+进度百分比+进度条」（复用后端 progress 字段与抽屉进度条样式；秒数计时抽成独立小组件 DiscoveryElapsedHint，只重渲染自身避免整页每秒重渲染）；手动任务来源列预填按 display_name 匹配顺带修复（84d20769 曾无意打断）。
 
 **测试**：标注并发/验收/标签 API/任务状态等八套件 200 过（批量化语义等价）；门户 TaskWorkspacePage 62 过、平台向导 DataAnnotationPage 65 过（秒数计时曾放页面级每秒重渲染毒化用例——抽独立组件后恢复；另观察到并行会话同树跑测试时的资源竞争 flake，--maxWorkers=2 复跑 0 失败）；前端 tsc 双端零错误。
+
+## 2026-12-03 回传冻结幂等根修：重投/恢复重派并发冻结不再 UNIQUE 崩溃（70087 样本任务实测复现）
+
+**现象**：用户发起回传后批次冻结操作两次失败——worker 日志显示**同一操作（a011d5c9）被两个 delivery 并发执行**（03:32:37 与 03:32:42 同时开工，recovery 重派+投递积压叠加），两执行者同时冻结同一批次，页插入撞 `uq_annotation_return_batch_sample` 唯一键（psycopg UniqueViolation），批次卡 pending、任务无法验收。
+
+**实现**：①`_freeze_return_batch` 页级 IntegrityError 捕获——回退本页后重跑 `_validate_and_freeze_page` 验证复用（已冻结行同修订同值即跳过、不一致仍报 FROZEN_REVISION_CONFLICT），与既有「retry 可安全复用不可变行」的设计闭环；②页内重复样本行守卫（`seen_in_page` 集合，同页重复行跳过）；③恢复处置：部署后把失败操作复位 queued 交 recovery 按 30s 租约重派，冻结复用已落库行补齐剩余页。
+
+**测试**：`test_return_freeze_reuses_concurrently_frozen_rows`（预置并发冻结行→冻结完成、行数=2、operation completed），验收+并发套件 53 过。

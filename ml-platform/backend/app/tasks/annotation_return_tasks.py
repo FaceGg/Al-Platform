@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import uuid
 
 from sqlalchemy import and_, or_
+from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
 from app.database import SessionLocal
@@ -166,9 +167,14 @@ def _validate_and_freeze_page(
         ).all()
     }
 
+    seen_in_page: set[str] = set()
     for row in rows:
         sample_id = str(row.sample_id)
         values = dict(row.values or {})
+        if sample_id in seen_in_page:
+            # 同一页出现重复样本行：首行已按当前值校验并待插入，后续行内容一致直接跳过
+            continue
+        seen_in_page.add(sample_id)
         frozen = existing.get(sample_id)
         if frozen is not None:
             if int(frozen.revision_no) != int(row.revision_no) or dict(frozen.values or {}) != values:
@@ -225,15 +231,29 @@ def _freeze_return_batch(
         raise ReturnBatchValidationError("ASSIGNMENT_SCOPE_INVALID")
 
     for rows in _assignment_sample_batches(db, assignment.id):
-        _validate_and_freeze_page(
-            db,
-            batch=batch,
-            task=task,
-            task_snapshot=task_snapshot,
-            label_contract=label_contract,
-            rows=rows,
-        )
-        db.flush()
+        try:
+            _validate_and_freeze_page(
+                db,
+                batch=batch,
+                task=task,
+                task_snapshot=task_snapshot,
+                label_contract=label_contract,
+                rows=rows,
+            )
+            db.flush()
+        except IntegrityError:
+            # 重投/恢复重派可能让同一批次被并发冻结：唯一键冲突时回退本页并
+            # 验证复用已冻结行（同修订同值即跳过，不一致仍报冲突），继续冻结。
+            db.rollback()
+            _validate_and_freeze_page(
+                db,
+                batch=batch,
+                task=task,
+                task_snapshot=task_snapshot,
+                label_contract=label_contract,
+                rows=rows,
+            )
+            db.flush()
         # Persist completed pages before extending the lease. A retry can
         # safely verify and reuse immutable rows instead of recomputing them.
         heartbeat_operation(db, operation_id, worker_id, 300)
