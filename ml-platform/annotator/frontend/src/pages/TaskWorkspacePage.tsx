@@ -697,8 +697,27 @@ export default function TaskWorkspacePage({
     setExitConfirmOpen(true)
   }
 
+  // 确认/回传在样本量大时要跑分钟级的服务端校验——按钮原地无反馈会被当成
+  // 「没反应」而反复点击（反而让多个请求排队更慢）。忙碌态 + 秒数计时给出明确反馈。
+  const [confirmBusy, setConfirmBusy] = useState(false)
+  const [returnBusy, setReturnBusy] = useState(false)
+  const [confirmSeconds, setConfirmSeconds] = useState(0)
+  const [returnSeconds, setReturnSeconds] = useState(0)
+  useEffect(() => {
+    if (!confirmBusy) return
+    setConfirmSeconds(0)
+    const timer = window.setInterval(() => setConfirmSeconds((value) => value + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [confirmBusy])
+  useEffect(() => {
+    if (!returnBusy) return
+    setReturnSeconds(0)
+    const timer = window.setInterval(() => setReturnSeconds((value) => value + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [returnBusy])
+
   async function confirm() {
-    if (!task || locked || blockers || normalized.error || requiresFreshEdit) return
+    if (!task || locked || blockers || normalized.error || requiresFreshEdit || confirmBusy) return
     // Flush debounced edits before confirming: a save that lands after the
     // confirm silently invalidates it (the backend resets the task to
     // in_progress and rejects the return with ANNOTATION_NOT_READY).
@@ -708,18 +727,22 @@ export default function TaskWorkspacePage({
       const flushed = await save(id)
       if (!flushed) return
     }
+    setConfirmBusy(true)
     try {
       await confirmTask(task.id, task.task_revision, task.scope_hash, ...assignmentArgs)
       setConfirmed(true)
       setMessage('任务已确认，可以发起回传')
     } catch (err) {
       setError(err instanceof Error ? err.message : '确认失败')
+    } finally {
+      setConfirmBusy(false)
     }
   }
 
   async function sendReturn() {
-    if (!task || !confirmed || blockers || locked) return
+    if (!task || !confirmed || blockers || locked || returnBusy) return
     const submit = () => returnTask(task.id, task.task_revision, task.scope_hash, ...assignmentArgs)
+    setReturnBusy(true)
     try {
       await submit()
       setLocked(true)
@@ -744,6 +767,8 @@ export default function TaskWorkspacePage({
         }
       }
       setError(err instanceof Error ? err.message : '回传失败')
+    } finally {
+      setReturnBusy(false)
     }
   }
 
@@ -1201,18 +1226,28 @@ export default function TaskWorkspacePage({
           )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
             <button
-              disabled={locked || blockers || normalized.error !== '' || requiresFreshEdit}
+              disabled={locked || blockers || normalized.error !== '' || requiresFreshEdit || confirmBusy || returnBusy}
               onClick={confirm}
             >
-              确认任务
+              {confirmBusy ? '确认中…' : '确认任务'}
             </button>
+            {confirmBusy && (
+              <p role="status" className="muted">
+                正在确认任务，样本量大时需要 1~3 分钟，请勿重复点击（已进行 {confirmSeconds} 秒）。
+              </p>
+            )}
             <button
               className="primary"
-              disabled={locked || blockers || !confirmed}
+              disabled={locked || blockers || !confirmed || confirmBusy || returnBusy}
               onClick={sendReturn}
             >
-              发起回传
+              {returnBusy ? '回传提交中…' : '发起回传'}
             </button>
+            {returnBusy && (
+              <p role="status" className="muted">
+                正在提交回传，样本量大时需要 1~3 分钟，请勿重复点击（已进行 {returnSeconds} 秒）。
+              </p>
+            )}
             {locked && !terminal && (
               <button disabled={blockers} onClick={unlock}>
                 编辑后回传

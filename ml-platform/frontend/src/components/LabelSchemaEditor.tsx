@@ -118,6 +118,12 @@ export default function LabelSchemaEditor({ initialColumns = [], initialPurpose 
       setError("机器键必须唯一，标签名称不能为空");
       return;
     }
+    // 标签名称（display_name）是验收生成数据版本的物理列名，必须互不相同
+    const names = columns.map((column) => column.display_name.trim());
+    if (new Set(names).size !== names.length) {
+      setError("标签名称不能重复：它是验收后写入数据集的列名");
+      return;
+    }
     const invalidKey = columns.find((column) => !MACHINE_KEY_PATTERN.test(column.machine_key.trim()));
     if (invalidKey) {
       setError(`「${invalidKey.display_name.trim() || invalidKey.machine_key.trim()}」的标签名称只能包含文字、数字、下划线和中划线`);

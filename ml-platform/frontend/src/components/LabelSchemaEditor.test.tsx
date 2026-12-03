@@ -37,8 +37,19 @@ describe("LabelSchemaEditor", () => {
     );
   });
 
-  it("keeps the contract machine key when the prefilled name is untouched", () => {
+  it("blocks saving when two columns share the same display name", () => {
+    // 标签名称是验收生成数据版本的物理列名：重复在编辑器保存端拦截
     const onSave = vi.fn();
+    render(<LabelSchemaEditor onSave={onSave} />);
+    fireEvent.click(screen.getByRole("button", { name: "添加列" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加列" }));
+    fireEvent.change(screen.getByLabelText("标签名称 2"), { target: { value: "标签-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存 schema" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("标签名称不能重复：它是验收后写入数据集的列名");
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("keeps the contract machine key when the prefilled name is untouched", () => {    const onSave = vi.fn();
     render(<LabelSchemaEditor onSave={onSave} initialColumns={[
       { machine_key: "quality", display_name: "质量", value_type: "string", required: true, isDefault: true },
     ]} />);

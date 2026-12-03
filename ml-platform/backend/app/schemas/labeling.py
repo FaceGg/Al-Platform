@@ -82,6 +82,11 @@ class LabelSchemaCreate(BaseModel):
         keys = [item.machine_key for item in value]
         if len(keys) != len(set(keys)):
             raise ValueError("label column keys must be unique")
+        # 标签名称（display_name）是验收生成数据版本的物理列名，必须唯一；
+        # 重复会让两列在落库时冲突（fail-closed 在 schema 保存端拦截）。
+        names = [item.display_name.strip() for item in value]
+        if len(names) != len(set(names)):
+            raise ValueError("label column display names must be unique")
         return value
 
 

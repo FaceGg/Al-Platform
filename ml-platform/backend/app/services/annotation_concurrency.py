@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Iterable, Mapping
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, tuple_
 from sqlalchemy.orm import Session
 
 from app.models.annotator import AnnotatorAccount, ProjectAnnotatorGrant
@@ -257,9 +257,20 @@ def _manual_source_label_keys(
     task: GenericAnnotationTask,
     contract: LabelSchemaContract | None,
 ) -> tuple[str, ...]:
-    """Identify frozen source columns that initialize same-named manual labels."""
+    """Identify frozen source columns that initialize same-named manual labels.
+
+    Source columns match by the label's display name (the physical dataset
+    column name since acceptance stores labels under display names);
+    machine_key is only the task-internal identifier (label-N)."""
     if task.mode != "manual" or contract is None:
         return ()
+    snapshot_columns = ((task.task_snapshot or {}).get("label_schema") or {}).get("columns") or []
+    display_by_key = {
+        str(column.get("machine_key")): (
+            str(column.get("display_name") or "").strip() or str(column.get("machine_key"))
+        )
+        for column in snapshot_columns
+    }
     source_by_name = {
         str(column.name): column
         for column in db.query(DatasetSchemaColumn).filter(
@@ -268,7 +279,7 @@ def _manual_source_label_keys(
     }
     source_label_keys = []
     for label_column in contract.columns:
-        source_column = source_by_name.get(label_column.machine_key)
+        source_column = source_by_name.get(display_by_key.get(label_column.machine_key, label_column.machine_key))
         if source_column is None:
             continue
         source_type = source_column_label_type(source_column.dtype)
@@ -847,14 +858,75 @@ def _revision_confirmation(db: Session, task_id, sample_id: str, revision_no: in
     return revision, confirmation
 
 
+# 批量确认查询的分片大小：PG 绑定参数上限 65535，元组 IN 每行占 2 个参数
+_CONFIRM_CHUNK = 10_000
+
+
+def _batch_current_labels(db: Session, task_id, sample_ids: list[str]) -> dict[str, AnnotationSampleCurrent]:
+    """按分片集合查询样本的当前标签态（替代每样本一次查询，7 万样本从分钟级到秒级）。"""
+    current: dict[str, AnnotationSampleCurrent] = {}
+    for start in range(0, len(sample_ids), _CONFIRM_CHUNK):
+        chunk = sample_ids[start:start + _CONFIRM_CHUNK]
+        rows = db.query(AnnotationSampleCurrent).filter(
+            AnnotationSampleCurrent.task_id == task_id,
+            AnnotationSampleCurrent.sample_id.in_(chunk),
+        ).all()
+        for row in rows:
+            current[str(row.sample_id)] = row
+    return current
+
+
+def _batch_confirmed_sample_ids(db: Session, task_id, revision_by_sample: dict[str, int]) -> set[str]:
+    """按分片元组 IN 查询「当前修订已有确认记录」的样本集合（单查询替代每样本两次查询）。"""
+    confirmed: set[str] = set()
+    items = list(revision_by_sample.items())
+    for start in range(0, len(items), _CONFIRM_CHUNK):
+        chunk = items[start:start + _CONFIRM_CHUNK]
+        rows = (
+            db.query(AnnotationRevision.sample_id)
+            .join(
+                AnnotationConfirmation,
+                AnnotationConfirmation.revision_id == AnnotationRevision.id,
+            )
+            .filter(
+                AnnotationRevision.task_id == task_id,
+                AnnotationConfirmation.task_id == task_id,
+                AnnotationConfirmation.action == "confirm",
+                tuple_(AnnotationRevision.sample_id, AnnotationRevision.revision_no).in_(chunk),
+            )
+            .all()
+        )
+        confirmed.update(row[0] for row in rows)
+    return confirmed
+
+
+def _batch_revision_ids(db: Session, task_id, revision_by_sample: dict[str, int]) -> dict[str, int]:
+    """按分片元组 IN 查询当前修订的 revision id（供补插确认记录用）。"""
+    revision_ids: dict[str, int] = {}
+    items = list(revision_by_sample.items())
+    for start in range(0, len(items), _CONFIRM_CHUNK):
+        chunk = items[start:start + _CONFIRM_CHUNK]
+        rows = db.query(
+            AnnotationRevision.sample_id,
+            AnnotationRevision.id,
+        ).filter(
+            AnnotationRevision.task_id == task_id,
+            tuple_(AnnotationRevision.sample_id, AnnotationRevision.revision_no).in_(chunk),
+        ).all()
+        for sample_id, revision_id in rows:
+            revision_ids[str(sample_id)] = revision_id
+    return revision_ids
+
+
 def _validate_assignment_for_return(db: Session, assignment: AnnotationAssignment, task: GenericAnnotationTask | None):
-    if task is None:
-        return {"validated_row_count": sum(1 for _ in _assignment_sample_batches(db, assignment.id))}
-    contract = _task_schema_contract(db, task)
-    row_count = 0
+    contract = _task_schema_contract(db, task) if task is not None else None
+    sample_ids: list[str] = []
+    revision_by_sample: dict[str, int] = {}
     for rows in _assignment_sample_batches(db, assignment.id):
         for row in rows:
-            row_count += 1
+            sample_id = str(row.sample_id)
+            sample_ids.append(sample_id)
+            revision_by_sample[sample_id] = int(row.revision_no)
             if contract is not None:
                 try:
                     validate_label_values(contract, row.values or {}, allow_partial=False)
@@ -863,27 +935,28 @@ def _validate_assignment_for_return(db: Session, assignment: AnnotationAssignmen
                     if code == "LABEL_REQUIRED_MISSING":
                         code = "ANNOTATION_NOT_READY"
                     raise AssignmentError(str(error), code) from error
-            current = db.query(AnnotationSampleCurrent).filter_by(
-                task_id=task.id,
-                sample_id=row.sample_id,
-            ).one_or_none()
-            revision_no = current.revision_no if current is not None else row.revision_no
-            if current is None or current.revision_no != row.revision_no:
+    if not sample_ids:
+        raise AssignmentError("assignment has no samples", "ASSIGNMENT_SCOPE_INVALID")
+    if task is not None:
+        # 批量核对当前修订与确认记录（逐样本三次查询在 7 万样本上是分钟级——回传按钮超时无反馈的根因之一）
+        current_by_sample = _batch_current_labels(db, task.id, sample_ids)
+        current_revisions = {
+            sid: current_by_sample[sid].revision_no
+            for sid in sample_ids if sid in current_by_sample
+        }
+        for sid in sample_ids:
+            if sid not in current_by_sample or current_revisions[sid] != revision_by_sample[sid]:
                 raise AssignmentError(
                     "assignment labels are stale",
                     "ASSIGNMENT_REVISION_CONFLICT",
                 )
-            _revision, confirmation = _revision_confirmation(
-                db, task.id, row.sample_id, revision_no,
+        confirmed = _batch_confirmed_sample_ids(db, task.id, current_revisions)
+        if len(confirmed) != len(sample_ids):
+            raise AssignmentError(
+                "all samples must be confirmed before return",
+                "ANNOTATION_NOT_READY",
             )
-            if confirmation is None:
-                raise AssignmentError(
-                    "all samples must be confirmed before return",
-                    "ANNOTATION_NOT_READY",
-                )
-    if row_count == 0:
-        raise AssignmentError("assignment has no samples", "ASSIGNMENT_SCOPE_INVALID")
-    return {"validated_row_count": row_count}
+    return {"validated_row_count": len(sample_ids)}
 
 
 def confirm_assignment(
@@ -925,23 +998,32 @@ def confirm_assignment(
                 raise AssignmentError(str(error), getattr(error, "code", "LABEL_VALUE_INVALID")) from error
     if task is not None:
         confirmer_id = getattr(actor, "id", actor) or assignment.created_by
-        for row in rows:
-            current = db.query(AnnotationSampleCurrent).filter_by(
-                task_id=task.id,
-                sample_id=row.sample_id,
-            ).one_or_none()
-            revision_no = current.revision_no if current is not None else row.revision_no
-            revision, _existing = _revision_confirmation(db, task.id, row.sample_id, revision_no)
-            if revision is None:
+        # 批量取当前标签态与确认记录：逐样本查询在 7 万样本任务上要分钟级（确认按钮超时无反馈的根因），
+        # 分片集合查询压到秒级；确认记录已齐时零补插。
+        sample_ids = [str(row.sample_id) for row in rows]
+        current_by_sample = _batch_current_labels(db, task.id, sample_ids)
+        revision_by_sample = {
+            sid: (current_by_sample[sid].revision_no if sid in current_by_sample else row.revision_no)
+            for sid, row in zip(sample_ids, rows)
+        }
+        confirmed = _batch_confirmed_sample_ids(db, task.id, revision_by_sample)
+        revision_ids = _batch_revision_ids(
+            db, task.id,
+            {sid: rev for sid, rev in revision_by_sample.items() if sid not in confirmed},
+        )
+        for sid in sample_ids:
+            if sid in confirmed:
+                continue
+            revision_id = revision_ids.get(sid)
+            if revision_id is None:
                 raise AssignmentError("label revision not found", "LABEL_REVISION_NOT_FOUND")
-            if _existing is None:
-                db.add(AnnotationConfirmation(
-                    task_id=task.id,
-                    sample_id=row.sample_id,
-                    revision_id=revision.id,
-                    confirmer_id=confirmer_id,
-                    action="confirm",
-                ))
+            db.add(AnnotationConfirmation(
+                task_id=task.id,
+                sample_id=sid,
+                revision_id=revision_id,
+                confirmer_id=confirmer_id,
+                action="confirm",
+            ))
         _refresh_global_annotation_state(db, task, contract)
         db.commit()
     return ConfirmationResult(assignment.id, task_revision, scope_hash)
@@ -981,16 +1063,18 @@ def _refresh_global_annotation_state(db: Session, task: GenericAnnotationTask, c
             complete = False
             break
         if contract is not None:
+            # 确认记录按批次集合查询（逐样本两次查询在 7 万样本上是分钟级）
+            revision_by_sample = {
+                sample_id: current[sample_id].revision_no for sample_id in sample_ids
+            }
+            confirmed = _batch_confirmed_sample_ids(db, task.id, revision_by_sample)
             for sample_id in sample_ids:
                 try:
                     validate_label_values(contract, current[sample_id].values or {}, allow_partial=False)
                 except ValueError:
                     complete = False
                     break
-                _revision, confirmation = _revision_confirmation(
-                    db, task.id, sample_id, current[sample_id].revision_no,
-                )
-                if confirmation is None:
+                if sample_id not in confirmed:
                     complete = False
                     break
         if not complete:

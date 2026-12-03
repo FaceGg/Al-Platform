@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { App as AntApp, Button, Drawer, Dropdown, Empty, Modal, Segmented, Spin, Steps, Table, Tag, Tooltip } from "antd";
 import { DeleteOutlined, DownloadOutlined, EyeOutlined, LeftOutlined, ReloadOutlined, RightOutlined, UploadOutlined } from "@ant-design/icons";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import * as echarts from "echarts";
 
 import AppLayout from "../components/AppLayout";
 import PageHeading from "../components/PageHeading";
@@ -52,30 +51,20 @@ import AssignmentDialog from "../components/AssignmentDialog";
 import ClusterPreviewPanel, { type ClusterEvaluation } from "../components/ClusterPreviewPanel";
 import { createAssignments, listAnnotatorSubjects, listTaskAssignments, type AnnotatorSubject, type Assignment, type SampleScope } from "../api/annotatorAssignments";
 import {
-  createQualityRun,
   deleteQualityRun,
   downloadQualityAnnotationExport,
   getQualitySample,
   getQualityRun,
   listQualityRuns,
   listQualitySamples,
-  listQualityDatasetColumns,
-  listQualityModels,
-  previewQualityClusters,
   saveLabeledDataset,
   submitQualityLabel,
   type QualityRun,
   type QualityLabelMode,
-  type QualityModel,
   type QualitySample,
   type QualitySampleDetail,
-  type AnnotationProcessRule,
-  type AnnotationRuleTokenKind,
-  uploadQualityDataset,
-  validateQualityDataset,
 } from "../api/spotWeldQuality";
 import { deleteAnnotationTask } from "../api/annotationTasks";
-import type { QualityClusterPreview } from "../api/spotWeldQuality";
 
 // 后端以 UTC 存储时间戳（无时区标记的 ISO 字符串）；
 // 补 "Z" 后再解析，使其按浏览器本地时区正确展示（如北京时间 +8）。
@@ -136,22 +125,6 @@ interface ExecutionViewState {
 }
 
 type LabelOption = readonly [string, string];
-type CreatedTargetColumnDtype = "int" | "float" | "string";
-interface AnnotationRuleToken { kind: AnnotationRuleTokenKind; value: string; }
-type AnnotationRule = Omit<AnnotationProcessRule, "tokens"> & { tokens: AnnotationRuleToken[] };
-
-const CLUSTER_COLORS = ["#1677ff", "#d4380d", "#389e0d", "#d48806", "#722ed1", "#08979c", "#c41d7f", "#531dab"];
-
-function clusterColor(clusterId: number): string {
-  return CLUSTER_COLORS[Math.abs(clusterId) % CLUSTER_COLORS.length];
-}
-
-const CREATED_TARGET_COLUMN_DTYPE_OPTIONS: ReadonlyArray<readonly [CreatedTargetColumnDtype, string]> = [
-  ["int", "整数（int）"],
-  ["float", "浮点数（float）"],
-  ["string", "文本（string）"],
-];
-
 function qualityLabelText(value: string | null | undefined): string {
   if (!value) return "-";
   return value;
@@ -188,15 +161,19 @@ function annotationProgressText(run: QualityRun): string {
   return `${progress.annotated_count}/${progress.total_count} ${progress.percent}%`;
 }
 
-function runModeText(run: QualityRun, copy: { manual: string; automatic: string }): string {
-  return run.label_mode === "manual" ? copy.manual : copy.automatic;
+// 聚类/预览在样本量大时要跑分钟级（异步操作+1s 轮询）——原地静态「生成中」会被当成
+// 没反应。秒数计时做成独立小组件：每秒只重渲染自己，不拖动整棵向导页面。
+function DiscoveryElapsedHint(): JSX.Element {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <small role="status">已进行 {seconds} 秒，样本量大时需要几分钟，请勿关闭页面。</small>;
 }
 
-function normalizeLabelDtype(value: string | null | undefined): CreatedTargetColumnDtype {
-  const normalized = String(value || "").toLowerCase();
-  if (normalized.includes("float") || normalized === "double" || normalized === "number") return "float";
-  if (normalized.includes("int") || normalized === "integer") return "int";
-  return "string";
+function runModeText(run: QualityRun, copy: { manual: string; automatic: string }): string {
+  return run.label_mode === "manual" ? copy.manual : copy.automatic;
 }
 
 function runStatusText(run: QualityRun, lang: "zh" | "en"): string {
@@ -551,36 +528,12 @@ export default function DataAnnotationPage() {
   const [editingLabelList, setEditingLabelList] = useState(false);
   const [newLabelText, setNewLabelText] = useState("");
   const [savingLabel, setSavingLabel] = useState(false);
-  const [preparingRun, setPreparingRun] = useState(false);
   const [deletingRunId, setDeletingRunId] = useState("");
   const [labelMode, setLabelMode] = useState<QualityLabelMode>(searchParams.get("mode") === "manual" ? "manual" : "automatic");
-  const [datasetColumns, setDatasetColumns] = useState<Array<{ name: string; dtype: string }>>([]);
-  const [loadingDatasetColumns, setLoadingDatasetColumns] = useState(false);
-  const [targetColumnMode, setTargetColumnMode] = useState<"existing" | "new">("existing");
-  const [targetColumn, setTargetColumn] = useState("");
-  const [targetColumnDtype, setTargetColumnDtype] = useState<CreatedTargetColumnDtype>("int");
-  const [labelSchemaId, setLabelSchemaId] = useState("");
-  const [qualityModels, setQualityModels] = useState<QualityModel[]>([]);
-  const [selectedModelId, setSelectedModelId] = useState("");
-  const [automaticSetupStep, setAutomaticSetupStep] = useState<1 | 2>(1);
-  const [weakSupervision, setWeakSupervision] = useState(false);
-  const [labelDtype, setLabelDtype] = useState<CreatedTargetColumnDtype>("string");
-  const [annotationRules, setAnnotationRules] = useState<AnnotationRule[]>([
-    { id: "rule-1", kind: "condition", label: "", tokens: [
-      { kind: "data", value: "" },
-      { kind: "logical_operator", value: ">" },
-      { kind: "number", value: "" },
-    ] },
-  ]);
-  const [editingRuleToken, setEditingRuleToken] = useState<{ ruleId: string; tokenIndex: number } | null>({ ruleId: "rule-1", tokenIndex: 0 });
-  const [clusterPreview, setClusterPreview] = useState<QualityClusterPreview | null>(null);
-  const [previewingClusters, setPreviewingClusters] = useState(false);
-  const clusterChartRef = useRef<HTMLDivElement>(null);
   const [workspaceMode, setWorkspaceMode] = useState(Boolean(searchParams.get("runId")));
   const [genericSetupMode, setGenericSetupMode] = useState(() => (
-    searchParams.get("view") === "setup" && searchParams.get("type") !== "spot-weld"
+    searchParams.get("view") === "setup"
   ));
-  const uploadInputRef = useRef<HTMLInputElement>(null);
   const activeContextRef = useRef({ projectId, runId });
   const detailRequestId = useRef(0);
   const runsRequestId = useRef(0);
@@ -600,10 +553,6 @@ export default function DataAnnotationPage() {
   const selectedGenericOutputColumns = selectedGenericModelVersion?.output_contract?.columns || [];
   // 弱监督任务（§7.1 步骤 5）的标签列可由用户指定；未指定时沿用模型输出合同。
   const effectiveAutoColumns = genericAutoSchema?.columns || selectedGenericOutputColumns;
-  const selectedModel = useMemo(
-    () => qualityModels.find((item) => item.id === selectedModelId),
-    [qualityModels, selectedModelId],
-  );
   const selectedRun = runs.find((item) => item.id === runId);
   const selectedRunLabelSchemaKey = [
     selectedRun?.id || "",
@@ -637,86 +586,6 @@ export default function DataAnnotationPage() {
   useEffect(() => {
     setLabelMode(searchParams.get("mode") === "manual" ? "manual" : "automatic");
   }, [searchParams]);
-
-  useEffect(() => {
-    if (!isSetup || !projectId || !datasetArtifactId) {
-      setDatasetColumns([]);
-      setLoadingDatasetColumns(false);
-      setTargetColumn("");
-      return;
-    }
-    let active = true;
-    setLoadingDatasetColumns(true);
-    listQualityDatasetColumns(projectId, datasetArtifactId)
-      .then((result) => {
-        if (!active) return;
-        const columns = Array.isArray(result?.columns) ? result.columns : [];
-        setDatasetColumns(columns);
-        setTargetColumn((current) => (
-          targetColumnMode === "existing" && columns.some((item) => item.name === current)
-            ? current
-            : ""
-        ));
-      })
-      .catch((error) => { if (active) message.error(formatApiError(error, "数据列加载失败")); })
-      .finally(() => { if (active) setLoadingDatasetColumns(false); });
-    return () => { active = false; };
-  }, [isSetup, projectId, datasetArtifactId, targetColumnMode, message]);
-
-  useEffect(() => {
-    if (targetColumnMode !== "existing" || !targetColumn) return;
-    const selectedColumn = datasetColumns.find((column) => column.name === targetColumn);
-    if (selectedColumn) setLabelDtype(normalizeLabelDtype(selectedColumn.dtype));
-  }, [datasetColumns, targetColumn, targetColumnMode]);
-
-  useEffect(() => {
-    if (!isSetup || labelMode !== "automatic" || !projectId) {
-      setQualityModels([]);
-      setSelectedModelId("");
-      return;
-    }
-    let active = true;
-    listQualityModels(projectId)
-      .then((items) => {
-        if (!active) return;
-        const models = Array.isArray(items) ? items : [];
-        setQualityModels(models);
-        setSelectedModelId((current) => models.some((item) => item.id === current) ? current : "");
-      })
-      .catch((error) => { if (active) message.error(formatApiError(error, "注册模型加载失败")); });
-    return () => { active = false; };
-  }, [isSetup, labelMode, projectId, message]);
-
-  useEffect(() => {
-    setClusterPreview(null);
-    setPreviewingClusters(false);
-  }, [datasetArtifactId, selectedModelId]);
-
-  useEffect(() => {
-    if (!clusterPreview || !clusterChartRef.current) return undefined;
-    const chart = echarts.init(clusterChartRef.current);
-    const clusterIds = [...new Set(clusterPreview.cluster_ids)].sort((left, right) => left - right);
-    chart.setOption({
-      tooltip: { trigger: "item" },
-      legend: { data: clusterIds.map((clusterId) => `簇${clusterId}`), bottom: 0 },
-      xAxis: { type: "value", name: "PC1" },
-      yAxis: { type: "value", name: "PC2" },
-      series: clusterIds.map((clusterId) => ({
-        name: `簇${clusterId}`,
-        type: "scatter",
-        symbolSize: 7,
-        itemStyle: { color: clusterColor(clusterId) },
-        data: clusterPreview.pca_coordinates
-          .map((point, index) => ({ point, clusterId: clusterPreview.cluster_ids[index] }))
-          .filter((item) => item.clusterId === clusterId)
-          .map((item) => [item.point[0], item.point[1], item.clusterId]),
-        encode: { x: 0, y: 1, itemName: 2 },
-      })),
-    });
-    const resize = () => chart.resize();
-    window.addEventListener("resize", resize);
-    return () => { window.removeEventListener("resize", resize); chart.dispose(); };
-  }, [clusterPreview]);
 
   useEffect(() => {
     let active = true;
@@ -1404,245 +1273,6 @@ export default function DataAnnotationPage() {
     if (requestedSample) void selectSample(requestedSample);
   }, [samples, selected?.id, searchParams]);
 
-  const previewAnnotationClusters = async () => {
-    if (!projectId || !datasetArtifactId || !selectedModelId || previewingClusters) return;
-    setPreviewingClusters(true);
-    try {
-      const preview = await previewQualityClusters(projectId, {
-        dataset_artifact_id: datasetArtifactId,
-        selected_model_id: selectedModelId,
-      });
-      setClusterPreview(preview);
-      message.success(`聚类完成，最优 K=${preview.best_k}`);
-    } catch (error) {
-      setClusterPreview(null);
-      message.error(formatApiError(error, "聚类失败"));
-    } finally {
-      setPreviewingClusters(false);
-    }
-  };
-
-  const updateAnnotationRule = (ruleId: string, patch: Partial<AnnotationRule>) => {
-    setAnnotationRules((current) => current.map((rule) => rule.id === ruleId ? { ...rule, ...patch } : rule));
-  };
-
-  const updateAnnotationRuleToken = (ruleId: string, tokenIndex: number, patch: Partial<AnnotationRuleToken>) => {
-    setAnnotationRules((current) => current.map((rule) => rule.id === ruleId
-      ? { ...rule, tokens: rule.tokens.map((token, index) => index === tokenIndex ? { ...token, ...patch } : token) }
-      : rule));
-  };
-
-  const completeAnnotationRuleToken = (ruleId: string, tokenIndex: number, value: string) => {
-    updateAnnotationRuleToken(ruleId, tokenIndex, { value });
-    if (value !== "") setEditingRuleToken(null);
-  };
-
-  const addAnnotationRuleToken = (ruleId: string) => {
-    const tokenIndex = annotationRules.find((rule) => rule.id === ruleId)?.tokens.length || 0;
-    setAnnotationRules((current) => current.map((rule) => rule.id === ruleId
-      ? { ...rule, tokens: [...rule.tokens, { kind: rule.tokens.length % 2 === 0 ? "number" : "logical_operator", value: "" }] }
-      : rule));
-    setEditingRuleToken({ ruleId, tokenIndex });
-  };
-
-  const removeAnnotationRuleToken = (ruleId: string, tokenIndex: number) => {
-    setAnnotationRules((current) => current.map((rule) => rule.id === ruleId
-      ? { ...rule, tokens: rule.tokens.filter((_, index) => index !== tokenIndex) }
-      : rule));
-    setEditingRuleToken(null);
-  };
-
-  const removeAnnotationRule = (ruleId: string) => setAnnotationRules((current) => current.filter((rule) => rule.id !== ruleId));
-
-  const addAnnotationRule = () => setAnnotationRules((current) => [...current, {
-    id: `rule-${Date.now()}`,
-    kind: "condition",
-    label: "",
-    tokens: [{ kind: "data", value: "" }, { kind: "logical_operator", value: ">" }, { kind: "number", value: "" }],
-  }]);
-
-  const serializedAnnotationRules = (): AnnotationProcessRule[] => annotationRules.map((rule) => ({
-    id: rule.id,
-    kind: rule.kind || "condition",
-    label: rule.label,
-    tokens: rule.tokens.map((token) => ({ kind: token.kind, value: token.value })),
-  }));
-
-  const weakSupervisionRulesAreValid = (dtype: CreatedTargetColumnDtype = labelDtype) => {
-    if (!weakSupervision) return true;
-    if (!clusterPreview) {
-      message.error("请先完成聚类");
-      return false;
-    }
-    const operandKinds = new Set<AnnotationRuleTokenKind>(["data", "number", "string"]);
-    const operatorKinds = new Set<AnnotationRuleTokenKind>(["number_operator", "logical_operator"]);
-    for (const rule of annotationRules) {
-      const rawLabel = rule.label.trim();
-      const labelNumber = Number(rawLabel);
-      const validLabel = dtype === "int"
-        ? rawLabel !== "" && Number.isFinite(labelNumber) && Number.isInteger(labelNumber)
-        : dtype === "float"
-          ? rawLabel !== "" && Number.isFinite(labelNumber)
-          : rawLabel !== "";
-      const validTokens = rule.kind === "fallback" ? rule.tokens.length === 0 : rule.tokens.length >= 3
-        && rule.tokens.every((token, index) => token.value !== "" && (index % 2 === 0 ? operandKinds : operatorKinds).has(token.kind))
-        && operandKinds.has(rule.tokens[rule.tokens.length - 1].kind)
-        && rule.tokens.some((token) => token.kind === "logical_operator" && !["and", "or"].includes(token.value));
-      if (!validLabel || !validTokens) {
-        message.error("请检查标注规则和标签数据类型");
-        return false;
-      }
-    }
-    return annotationRules.length > 0;
-  };
-
-  const startQualityRun = async (
-    nextDatasetArtifactId: string,
-    nextLabelMode: QualityLabelMode = labelMode,
-  ) => {
-    const normalizedTargetColumn = nextLabelMode === "automatic" ? undefined : targetColumn.trim();
-    if (!projectId || (nextLabelMode === "manual" && !normalizedTargetColumn)) return;
-    const targetColumnCreated = nextLabelMode === "automatic"
-      ? false
-      : targetColumnMode === "new";
-    const modelLabelDtype = selectedModel?.label_dtype?.toLowerCase().includes("float")
-      ? "float"
-      : selectedModel?.label_dtype?.toLowerCase().includes("int")
-        ? "int"
-        : "string";
-    const effectiveLabelDtype = nextLabelMode === "automatic"
-      ? (weakSupervision ? labelDtype : modelLabelDtype)
-      : targetColumnCreated
-        ? targetColumnDtype
-        : normalizeLabelDtype(datasetColumns.find((column) => column.name === normalizedTargetColumn)?.dtype);
-    if (nextLabelMode === "automatic" && weakSupervision && !weakSupervisionRulesAreValid(effectiveLabelDtype)) return;
-    const inputColumns = datasetColumns.map((item) => item.name).filter((name) => name !== normalizedTargetColumn);
-    const validation = await validateQualityDataset(projectId, nextDatasetArtifactId, {}, {
-      label_mode: nextLabelMode,
-      workflow_kind: "data_annotation",
-      algorithm_ids: [],
-      search_method: "bayesian",
-      max_trials: 20,
-      time_budget: 600,
-      ...(nextLabelMode === "manual" ? {
-        target_column: normalizedTargetColumn,
-        target_column_created: targetColumnCreated,
-        target_column_dtype: targetColumnCreated ? effectiveLabelDtype : undefined,
-        input_columns: inputColumns,
-      } : { label_dtype: effectiveLabelDtype }),
-      selected_model_id: nextLabelMode === "automatic" ? selectedModelId : undefined,
-      weak_supervision: nextLabelMode === "automatic" ? weakSupervision : undefined,
-      process_rules: nextLabelMode === "automatic" && weakSupervision ? serializedAnnotationRules() : undefined,
-      cluster_labels: nextLabelMode === "automatic" && weakSupervision
-        ? Object.fromEntries((clusterPreview?.cluster_summaries || []).map((item) => [String(item.cluster_id), item.role]))
-        : undefined,
-    });
-    if (!validation.valid_rows || validation.errors.length) {
-      const firstError = validation.errors[0];
-      message.error(firstError?.code || "数据校验失败");
-      return;
-    }
-    const payload: Parameters<typeof createQualityRun>[1] = {
-      dataset_artifact_id: nextDatasetArtifactId,
-      field_mapping: {},
-      algorithm_ids: [],
-      search_method: "bayesian",
-      max_trials: 20,
-      time_budget: 600,
-      label_mode: nextLabelMode,
-      workflow_kind: "data_annotation",
-      ...(nextLabelMode === "manual" ? {
-        target_column: normalizedTargetColumn,
-        target_column_created: targetColumnCreated,
-        ...(targetColumnCreated ? { target_column_dtype: effectiveLabelDtype } : {}),
-        input_columns: inputColumns,
-      } : { label_dtype: effectiveLabelDtype }),
-    };
-    if (nextLabelMode === "automatic") {
-      payload.selected_model_id = selectedModelId;
-      payload.weak_supervision = weakSupervision;
-      payload.process_rules = weakSupervision ? serializedAnnotationRules() : undefined;
-      payload.cluster_labels = weakSupervision
-        ? Object.fromEntries((clusterPreview?.cluster_summaries || []).map((item) => [String(item.cluster_id), item.role]))
-        : undefined;
-    }
-    const run = await createQualityRun(projectId, payload);
-    const taskListParams = new URLSearchParams();
-    taskListParams.set("view", "tasks");
-    taskListParams.set("projectId", run.project_id || projectId);
-    taskListParams.set("mode", nextLabelMode);
-    const workspaceParams = new URLSearchParams(taskListParams);
-    workspaceParams.set("view", "workspace");
-    workspaceParams.set("datasetId", nextDatasetArtifactId);
-    workspaceParams.set("runId", run.id);
-    navigate(`/data-annotation?${taskListParams.toString()}`, { replace: true });
-    navigate(`/data-annotation?${workspaceParams.toString()}`);
-    setWorkspaceMode(true);
-    // 新 run 最新的排最前：回到第 1 页并扩容 total，等下一次列表拉取收敛
-    setRunsPage(1);
-    setRunsTotal((current) => current + 1);
-    setRuns((current) => [run, ...current.filter((item) => item.id !== run.id)]);
-    setRunId(run.id);
-    setDatasetArtifactId(nextDatasetArtifactId);
-    setSamples([]);
-    setSelected(null);
-    message.success(`${nextLabelMode === "automatic" ? "自动标注" : "手动标注"}任务已创建，共 ${validation.valid_rows} 条记录`);
-  };
-
-  const saveLabelSchema = async (columns: LabelColumnDraft[], purpose: "annotation" | "training" | "inference") => {
-    if (!projectId) { message.error("请先选择项目"); return; }
-    try {
-      const schema = await createLabelSchema(projectId, `${targetColumn.trim() || "labels"}-schema`, columns, purpose);
-      setLabelSchemaId(schema.id);
-      message.success(`标签 schema v${schema.version} 已保存`);
-    } catch (error) {
-      message.error(formatApiError(error, "标签 schema 保存失败"));
-    }
-  };
-
-  const handleReportUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || !projectId || !canCreate) return;
-    const extension = file.name.split(".").pop()?.toLowerCase();
-    if (!extension || !["csv", "xls", "xlsx"].includes(extension)) {
-      message.error("仅支持 CSV、XLS 或 XLSX 数据文件");
-      return;
-    }
-    setPreparingRun(true);
-    try {
-      const artifact = await uploadQualityDataset(projectId, file);
-      setDatasetArtifactId(artifact.artifact_id);
-      setWorkspaceMode(false);
-      setSearchParams((current) => {
-        current.delete("type");
-        current.set("projectId", projectId);
-        current.set("datasetId", artifact.artifact_id);
-        current.delete("runId");
-        current.set("mode", labelMode);
-        return current;
-      }, { replace: true });
-      message.success("数据文件已上传，请继续配置标注任务");
-    } catch (error) {
-      message.error(formatApiError(error, "数据文件上传失败"));
-    } finally {
-      setPreparingRun(false);
-    }
-  };
-
-  const handleSelectedDataset = async () => {
-    if (!datasetArtifactId || !canCreate) return;
-    if (labelMode === "automatic" && !weakSupervisionRulesAreValid()) return;
-    setPreparingRun(true);
-    try {
-      await startQualityRun(datasetArtifactId, labelMode);
-    } catch (error) {
-      message.error(formatApiError(error, "标注任务创建失败"));
-    } finally {
-      setPreparingRun(false);
-    }
-  };
-
   const openSetup = (nextMode: QualityLabelMode = "automatic") => {
     setWorkspaceMode(false);
     setGenericSetupMode(true);
@@ -1669,7 +1299,6 @@ export default function DataAnnotationPage() {
     setGenericFinalStage(false);
     setGenericFinalSamples(null);
     setGenericSetupStep(1);
-    setAutomaticSetupStep(1);
     setSearchParams((current) => {
       current.delete("type");
       current.set("view", "setup");
@@ -2565,205 +2194,6 @@ export default function DataAnnotationPage() {
     </>
   );
 
-  const setupView = (
-    <>
-      <div className="page-header spot-weld-annotation__workspace-header">
-        <div className="page-header-copy">
-          <h2 className="page-title">{labelMode === "manual" ? copy.manualTask : copy.automaticTask}</h2>
-          <p className="page-subtitle">{labelMode === "automatic" ? (lang === "zh" ? "选择数据和注册模型，再配置标注策略" : "Select data and a registered model, then configure the strategy") : (lang === "zh" ? "选择数据文件和必填目标列后创建任务" : "Select a data file and required target column to create the task")}</p>
-        </div>
-        <button type="button" className="ant-btn" onClick={returnToTaskList}>{copy.backToTasks}</button>
-      </div>
-      <section className="data-annotation__setup" aria-label={copy.setupLabel}>
-        {labelMode === "automatic" && <Steps
-          className="data-annotation__setup-steps"
-          current={automaticSetupStep - 1}
-          items={[{ title: copy.chooseModel }, { title: copy.weakTitle }]}
-          responsive={false}
-        />}
-        {labelMode === "manual" || automaticSetupStep === 1 ? <>
-        <div className="data-annotation__setup-grid">
-          <div className="data-annotation__setup-field">
-            <label htmlFor="spot-weld-setup-project">{copy.project}</label>
-            <select id="spot-weld-setup-project" aria-label="Project" value={projectId} onChange={(event) => { setProjectId(event.target.value); setDatasetArtifactId(""); setRunId(""); }} disabled={loadingProjects}>
-              <option value="">{copy.chooseProject}</option>
-              {projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}
-            </select>
-          </div>
-          <div className="data-annotation__setup-field">
-            <label htmlFor="spot-weld-dataset">{copy.dataFileLabel}</label>
-            <select
-              id="spot-weld-dataset"
-              aria-label={copy.dataFileLabel}
-              value={datasetArtifactId}
-              onChange={(event) => {
-                const next = event.target.value;
-                setDatasetArtifactId(next);
-                setSearchParams((current) => { if (next) current.set("datasetId", next); else current.delete("datasetId"); current.delete("runId"); return current; }, { replace: true });
-              }}
-              disabled={!projectId || loadingDatasets}
-            >
-              <option value="">{copy.chooseFile}</option>
-              {datasets.map((dataset) => {
-                const artifactId = dataset.artifact_id || dataset.id || "";
-                return <option value={artifactId} key={artifactId}>{dataset.name || artifactId} · {dataset.row_count ?? 0} 行</option>;
-              })}
-            </select>
-          </div>
-        </div>
-        <div className="data-annotation__source-actions">
-          <input ref={uploadInputRef} className="spot-weld-annotation__sr-only" type="file" accept=".csv,.xls,.xlsx" aria-label={copy.uploadFile} onChange={handleReportUpload} />
-          <button type="button" className="ant-btn" onClick={() => uploadInputRef.current?.click()} disabled={!canCreate || preparingRun}><UploadOutlined />{copy.uploadButton}</button>
-        </div>
-        {labelMode === "manual" && <div className="data-annotation__setup-grid">
-          <div className="data-annotation__setup-field">
-            <label htmlFor="quality-target-column-mode">目标列来源</label>
-            <select id="quality-target-column-mode" aria-label="目标列来源" value={targetColumnMode} onChange={(event) => { setTargetColumnMode(event.target.value as "existing" | "new"); setTargetColumn(""); }}>
-              <option value="existing">选择已有列</option>
-              <option value="new">新建目标列</option>
-            </select>
-          </div>
-          <div className="data-annotation__setup-field">
-            <label htmlFor="quality-target-column">目标列</label>
-            {targetColumnMode === "existing" ? <select id="quality-target-column" aria-label="目标列" value={targetColumn} onChange={(event) => setTargetColumn(event.target.value)} disabled={!datasetArtifactId}>
-              <option value="">选择目标列</option>
-              {datasetColumns.map((column) => <option key={column.name} value={column.name}>{column.name} · {column.dtype}</option>)}
-            </select> : <input id="quality-target-column" aria-label="目标列" value={targetColumn} onChange={(event) => setTargetColumn(event.target.value)} placeholder="输入新目标列名称" />}
-          </div>
-          {targetColumnMode === "new" && <div className="data-annotation__setup-field">
-            <label htmlFor="quality-target-column-dtype">数据类型</label>
-            <select id="quality-target-column-dtype" aria-label="数据类型" value={targetColumnDtype} onChange={(event) => setTargetColumnDtype(event.target.value as CreatedTargetColumnDtype)}>
-              {CREATED_TARGET_COLUMN_DTYPE_OPTIONS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-            </select>
-          </div>}
-        </div>}
-        {labelMode === "manual" && <div className="data-annotation__label-schema">
-          <LabelSchemaEditor onSave={(columns, purpose) => void saveLabelSchema(columns, purpose)} />
-          {labelSchemaId && <span>Schema ID: {labelSchemaId}</span>}
-        </div>}
-        {labelMode === "automatic" && <div className="data-annotation__setup-grid">
-          <div className="data-annotation__setup-field">
-            <label htmlFor="quality-registered-model">{copy.chooseModel}</label>
-            <select id="quality-registered-model" aria-label={copy.chooseModel} value={selectedModelId} onChange={(event) => setSelectedModelId(event.target.value)}>
-              <option value="">{copy.chooseModelOption}</option>
-              {qualityModels.map((model) => <option key={model.id} value={model.id}>{model.name} · {model.version || "v1"} · {model.framework || "-"}{model.feature_engineering ? (lang === "zh" ? " · 特征工程" : " · fe") : ""}</option>)}
-            </select>
-            {selectedModel?.feature_engineering && (
-              <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.7, color: "#1668dc" }}>
-                {lang === "zh"
-                  ? "该模型来自智能体任务，特征工程已随模型一并保存——创建任务后会自动按训练时的特征加工所选数据（缺特征列也能直接用），无需手工对齐。"
-                  : "This model comes from an agent task with its feature engineering saved — the selected dataset will be transformed automatically before inference (missing feature columns are handled)."}
-              </p>
-            )}
-          </div>
-        </div>}
-        {labelMode === "automatic" && <div className="data-annotation__setup-footer data-annotation__setup-footer--centered">
-          <button type="button" className="ant-btn ant-btn-primary" onClick={() => setAutomaticSetupStep(2)} disabled={!canCreate || !projectId || !datasetArtifactId || !selectedModelId || loadingDatasetColumns}>
-            {copy.next}<RightOutlined />
-          </button>
-        </div>}
-        </> : <>
-        <div className="data-annotation__setup-grid">
-          <div className="data-annotation__setup-field">
-            <label htmlFor="quality-annotation-strategy">标注策略</label>
-            <select id="quality-annotation-strategy" aria-label="标注策略" value="model-inference" disabled>
-              <option value="model-inference">注册模型推理</option>
-            </select>
-          </div>
-          <div className="data-annotation__setup-field">
-            <label htmlFor="quality-selected-model-summary">已选模型</label>
-            <input id="quality-selected-model-summary" aria-label="已选模型" value={selectedModel ? `${selectedModel.name} · ${selectedModel.version || "v1"}` : "-"} readOnly />
-          </div>
-        </div>
-        {selectedModel?.feature_engineering && (
-          <p style={{ margin: "-4px 0 10px", fontSize: 12, lineHeight: 1.7, color: "#1668dc" }}>
-            {lang === "zh"
-              ? "已选模型来自智能体任务：自动标注会先按模型自带的特征工程脚本加工所选数据（特征工程自动完成），再进行模型推理。"
-              : "Selected model is from an agent task: its saved feature engineering will be applied to the dataset automatically before model inference."}
-          </p>
-        )}
-        <section className="data-annotation__weak-supervision" aria-labelledby="annotation-weak-supervision-title">
-          <div className="data-annotation__rules-head">
-            <div>
-              <h3 id="annotation-weak-supervision-title">{copy.weakTitle}</h3>
-              <p>{copy.weakHint}</p>
-            </div>
-            <label className="data-annotation__toggle-field" htmlFor="annotation-weak-supervision-toggle">
-              <input id="annotation-weak-supervision-toggle" aria-label={copy.weakTitle} type="checkbox" checked={weakSupervision} onChange={(event) => {
-                const enabled = event.target.checked;
-                if (enabled) {
-                  setAnnotationRules((current) => current.some((rule) => rule.kind === "fallback") ? current : [...current, {
-                    id: `fallback-rule-${Date.now()}`,
-                    kind: "fallback",
-                    label: copy.fallbackLabel,
-                    tokens: [],
-                  }]);
-                }
-                setWeakSupervision(enabled);
-                setClusterPreview(null);
-              }} />
-              <span className="data-annotation__toggle-track" aria-hidden="true"><span className="data-annotation__toggle-thumb" /></span>
-              <span>{weakSupervision ? copy.enabled : copy.enable}</span>
-            </label>
-          </div>
-          {weakSupervision && <>
-            <div className="data-annotation__weak-actions">
-              <button type="button" className="ant-btn" onClick={() => void previewAnnotationClusters()} disabled={previewingClusters || !datasetArtifactId || !selectedModelId}>
-                {previewingClusters ? <><span className="data-annotation__spinner" aria-hidden="true" />{copy.clustering}</> : copy.startClustering}
-              </button>
-              {clusterPreview && <Tag color="blue">最优 K：{clusterPreview.best_k} · {clusterPreview.feature_count || 0} 个特征</Tag>}
-            </div>
-            {previewingClusters && <div className="data-annotation__cluster-loading" role="status"><span className="data-annotation__spinner data-annotation__spinner--large" aria-hidden="true" />{copy.clusteringHint}</div>}
-            {clusterPreview && <div className="data-annotation__cluster-result">
-              <div className="data-annotation__cluster-summary" aria-label={copy.clusterResult}>
-                {clusterPreview.cluster_summaries?.map((item) => <div className="data-annotation__cluster-summary-item" key={item.cluster_id}>
-                  <span className="data-annotation__cluster-swatch" style={{ "--cluster-color": clusterColor(item.cluster_id) } as CSSProperties} aria-hidden="true" />
-                  <span>{lang === "zh" ? `簇${item.cluster_id}（${item.role === "normal" ? copy.normal : copy.anomaly}）：${item.count}条（${item.percentage}%）` : `Cluster ${item.cluster_id} (${item.role === "normal" ? copy.normal : copy.anomaly}): ${item.count} ${copy.rows} (${item.percentage}%)`}</span>
-                </div>)}
-              </div>
-              <div ref={clusterChartRef} className="data-annotation__cluster-chart" aria-label={copy.clusterChart} />
-            </div>}
-            {clusterPreview && <div className="data-annotation__annotation-rules" aria-label={lang === "zh" ? "标注规则列表" : copy.rulesTitle}>
-              <div className="data-annotation__rules-head"><div><h3>{copy.rulesTitle}</h3><p>{copy.rulesHint}</p></div><button type="button" className="ant-btn" onClick={addAnnotationRule}>{copy.addRow}</button></div>
-              <div className="data-annotation__label-type-row"><label htmlFor="annotation-label-dtype">{copy.labelType}</label><select id="annotation-label-dtype" aria-label={copy.labelType} value={labelDtype} onChange={(event) => setLabelDtype(event.target.value as CreatedTargetColumnDtype)}><option value="int">{copy.int}</option><option value="float">{copy.float}</option><option value="string">{copy.stringType}</option></select></div>
-              {annotationRules.map((rule) => <div className="data-annotation__annotation-rule" key={rule.id}>
-                <div className="data-annotation__annotation-rule-head"><strong>{copy.rule}</strong><Tooltip title={copy.deleteRule}><button type="button" className="ant-btn ant-btn-icon-only ant-btn-danger-icon" aria-label={lang === "zh" ? "删除" : `${copy.deleteRule} ${rule.id}`} onClick={() => removeAnnotationRule(rule.id)} disabled={annotationRules.length === 1 && rule.kind !== "fallback"}><DeleteOutlined /></button></Tooltip></div>
-                {rule.kind === "fallback" ? <div className="data-annotation__rule-tokens"><span className="data-annotation__rule-token-value">{copy.fallbackCondition}</span></div> : <div className="data-annotation__rule-tokens">{rule.tokens.map((token, index) => {
-                  const isEditing = token.value === "" || (editingRuleToken?.ruleId === rule.id && editingRuleToken.tokenIndex === index);
-                  return <div className={`data-annotation__rule-token ${isEditing ? "is-editing" : "is-complete"}`} key={`${rule.id}-${index}`}>
-                    {isEditing ? <>
-                      <select aria-label={lang === "zh" ? `规则 ${rule.id} 条件 ${index + 1} 类型` : `${copy.editCondition} ${index + 1}`} value={token.kind} onFocus={() => setEditingRuleToken({ ruleId: rule.id, tokenIndex: index })} onChange={(event) => updateAnnotationRuleToken(rule.id, index, { kind: event.target.value as AnnotationRuleTokenKind, value: "" })}>
-                        <option value="data">{copy.data}</option><option value="number_operator">{copy.numberOperator}</option><option value="logical_operator">{copy.logicalOperator}</option><option value="number">{copy.number}</option><option value="string">{copy.string}</option>
-                      </select>
-                      {token.kind === "data" ? <select aria-label={lang === "zh" ? `规则 ${rule.id} 条件 ${index + 1} 值` : copy.chooseData} value={token.value} onFocus={() => setEditingRuleToken({ ruleId: rule.id, tokenIndex: index })} onChange={(event) => completeAnnotationRuleToken(rule.id, index, event.target.value)}><option value="">{copy.chooseData}</option>{datasetColumns.map((column) => <option value={column.name} key={column.name}>{column.name}</option>)}</select>
-                        : token.kind === "number_operator" ? <select aria-label={lang === "zh" ? `规则 ${rule.id} 条件 ${index + 1} 值` : copy.chooseOperator} value={token.value} onFocus={() => setEditingRuleToken({ ruleId: rule.id, tokenIndex: index })} onChange={(event) => completeAnnotationRuleToken(rule.id, index, event.target.value)}><option value="">{copy.chooseOperator}</option>{["+", "-", "*", "/"].map((value) => <option value={value} key={value}>{value}</option>)}</select>
-                          : token.kind === "logical_operator" ? <select aria-label={lang === "zh" ? `规则 ${rule.id} 条件 ${index + 1} 值` : copy.chooseLogic} value={token.value} onFocus={() => setEditingRuleToken({ ruleId: rule.id, tokenIndex: index })} onChange={(event) => completeAnnotationRuleToken(rule.id, index, event.target.value)}><option value="">{copy.chooseLogic}</option>{[">", ">=", "<", "<=", "==", "!=", "and", "or"].map((value) => <option value={value} key={value}>{value}</option>)}</select>
-                            : <input aria-label={lang === "zh" ? `规则 ${rule.id} 条件 ${index + 1} 值` : copy.editCondition} type={token.kind === "number" ? "number" : "text"} value={token.value} onFocus={() => setEditingRuleToken({ ruleId: rule.id, tokenIndex: index })} onChange={(event) => updateAnnotationRuleToken(rule.id, index, { value: event.target.value })} onBlur={() => token.value !== "" && setEditingRuleToken(null)} onKeyDown={(event) => { if (event.key === "Enter" && token.value !== "") { event.preventDefault(); setEditingRuleToken(null); } }} placeholder={token.kind === "number" ? copy.inputNumber : copy.inputString} />}
-                    </> : <button type="button" className="data-annotation__rule-token-value" aria-label={lang === "zh" ? `编辑条件 ${index + 1}：${token.value}` : `${copy.editCondition} ${index + 1}: ${token.value}`} onClick={() => setEditingRuleToken({ ruleId: rule.id, tokenIndex: index })}>{token.value}</button>}
-                    <Tooltip title={copy.deleteCondition}><button type="button" className="data-annotation__rule-token-delete" aria-label={lang === "zh" ? `删除条件 ${index + 1}` : `${copy.deleteCondition} ${index + 1}`} onClick={() => removeAnnotationRuleToken(rule.id, index)}>×</button></Tooltip>
-                  </div>;
-                })}<button type="button" className="ant-btn ant-btn-sm" onClick={() => addAnnotationRuleToken(rule.id)}>{copy.addCondition}</button></div>}
-                <div className="data-annotation__annotation-rule-label"><label htmlFor={`annotation-rule-label-${rule.id}`}>{copy.hitLabel}</label><input id={`annotation-rule-label-${rule.id}`} aria-label={lang === "zh" ? `规则 ${rule.id} 标签` : `${copy.rule} ${rule.id} ${copy.hitLabel}`} value={rule.label} onChange={(event) => updateAnnotationRule(rule.id, { label: event.target.value })} placeholder={copy.inputLabel} /></div>
-              </div>)}
-            </div>}
-          </>}
-        </section>
-        <div className="data-annotation__setup-footer data-annotation__setup-footer--centered">
-          <button type="button" className="ant-btn" onClick={() => setAutomaticSetupStep(1)} disabled={preparingRun}><LeftOutlined />{copy.previous}</button>
-          <button type="button" className="ant-btn ant-btn-primary" onClick={() => void handleSelectedDataset()} disabled={!canCreate || !projectId || !datasetArtifactId || !selectedModelId || preparingRun}>
-            {preparingRun ? copy.preparing : copy.startAutomatic}
-          </button>
-        </div>
-        </>}
-        {labelMode === "manual" && <div className="data-annotation__setup-footer">
-          <button type="button" className="ant-btn ant-btn-primary" onClick={() => void handleSelectedDataset()} disabled={!canCreate || !projectId || !datasetArtifactId || !targetColumn.trim() || preparingRun}>
-            {preparingRun ? copy.preparing : copy.startManual}
-          </button>
-        </div>}
-      </section>
-    </>
-  );
-
   const modelIneligibleReasonText = (reason?: string | null) => {
     if (reason === "MODEL_SOURCE_UNSUPPORTED") return copy.modelIneligibleSourceUnsupported;
     if (reason === "MODEL_OUTPUT_CONTRACT_INVALID") return copy.modelIneligibleContractInvalid;
@@ -2955,7 +2385,7 @@ export default function DataAnnotationPage() {
           {genericFinalPreviewId && genericDiscoveryTask ? (
             <div className="data-annotation__setup-field" aria-label="最终预览">
               <label>最终预览</label>
-              {!genericFinalPreviewError && !["completed", "ready"].includes(String(genericDiscoveryTask.preview?.status)) && <><Spin size="small" /><small>最终预览生成中...</small></>}
+                  {!genericFinalPreviewError && !["completed", "ready"].includes(String(genericDiscoveryTask.preview?.status)) && <><Spin size="small" /><small>最终预览生成中{typeof genericDiscoveryTask.preview?.progress === "number" ? `（进度 ${Math.round(genericDiscoveryTask.preview.progress)}%）` : ""}...</small></>}
               {genericFinalPreviewError && <><p role="alert">{genericFinalPreviewError}</p><button type="button" className="ant-btn" onClick={() => {
                 setGenericFinalPreviewError(null);
                 const configHash = String(genericDiscoveryTask.task_snapshot?.config_hash || "sha256:task");
@@ -2987,6 +2417,16 @@ export default function DataAnnotationPage() {
                   <label>{copy.clusterPreviewTitle}</label>
                   <Spin size="small" />
                   <small>{copy.clusterPreviewRunning}</small>
+                  <DiscoveryElapsedHint />
+                  {typeof genericDiscoveryTask.preview?.progress === "number" && (
+                    <small>进度 {Math.min(100, Math.max(0, Math.round(genericDiscoveryTask.preview.progress)))}%</small>
+                  )}
+                  {typeof genericDiscoveryTask.preview?.progress === "number" && (
+                    <div
+                      aria-label="聚类预览进度"
+                      className="annotation-preview-drawer__progress"
+                    ><span style={{ width: `${Math.min(100, Math.max(0, Math.round(genericDiscoveryTask.preview.progress)))}%` }} /></div>
+                  )}
                 </div>
               : <>
                   {genericDiscoveryError && <div className="data-annotation__setup-field" aria-label="聚类预览失败">
@@ -3184,7 +2624,7 @@ export default function DataAnnotationPage() {
   return (
     <AppLayout>
       <div className="page-shell fade-in spot-weld-annotation">
-        {isTaskList ? (loadingProjects ? <div className="data-annotation__loading"><Spin /></div> : tasksView) : isSetup ? (loadingProjects || loadingDatasets ? <div className="data-annotation__loading"><Spin /></div> : genericSetupMode ? genericSetupView : setupView) : workspaceView}
+        {isTaskList ? (loadingProjects ? <div className="data-annotation__loading"><Spin /></div> : tasksView) : isSetup ? (loadingProjects ? <div className="data-annotation__loading"><Spin /></div> : genericSetupView) : workspaceView}
       </div>
     </AppLayout>
   );

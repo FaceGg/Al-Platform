@@ -7,6 +7,7 @@ import {
   exportReturnBatchPreview,
   listReturnBatches,
   returnReturnBatch,
+  type ExportLabelColumn,
   type ExportPreview,
   type ReturnBatch,
   type ReturnDiffRow,
@@ -72,6 +73,11 @@ function returnValidationLabel(batch: ReturnBatch): string {
 const needsEnglishName = (key: string): boolean => /[^\x00-\x7F]/.test(key);
 
 const isEnglishIdentifier = (value: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
+
+// 验收数据版本里的物理列名=标签名称（display_name），导出是否需要英文名以它为准；
+// renames 仍按 machine_key 提交（稳定的内部标识）。
+const physicalLabelName = (column: ExportLabelColumn): string =>
+  column.physical_name || column.display_name || column.machine_key;
 
 export default function ReturnAcceptancePanel({ projectId }: Props) {
   const [batches, setBatches] = useState<ReturnBatch[]>([]);
@@ -211,7 +217,7 @@ export default function ReturnAcceptancePanel({ projectId }: Props) {
       // need the value→int mapping confirmed, and Chinese column names need an
       // English rename, before saving.
       const needsConfirm = preview.columns.some(
-        column => column.value_type === "string" || needsEnglishName(column.machine_key),
+        column => column.value_type === "string" || needsEnglishName(physicalLabelName(column)),
       );
       if (!needsConfirm) {
         await saveExportDataset(selected, exportName.trim());
@@ -329,15 +335,15 @@ export default function ReturnAcceptancePanel({ projectId }: Props) {
                 {exportPreview.columns.map(column => (
                   <div className="annotation-return-panel__export-column" key={column.machine_key}>
                     <div>
-                      <code>{column.machine_key}</code>（{column.display_name}）{" "}
+                      <code>{column.machine_key}</code>（列名「{physicalLabelName(column)}」）{" "}
                       <Tag color={column.value_type === "string" ? "orange" : "green"}>
                         {column.value_type === "string" ? "文本 · 需映射" : `${column.value_type} · 直接保存`}
                       </Tag>
-                      {needsEnglishName(column.machine_key) && (
-                        <Tag color="red">中文名称 · 需改为英文</Tag>
+                      {needsEnglishName(physicalLabelName(column)) && (
+                        <Tag color="red">中文列名 · 导出需改为英文</Tag>
                       )}
                     </div>
-                    {needsEnglishName(column.machine_key) && (
+                    {needsEnglishName(physicalLabelName(column)) && (
                       <div className="annotation-return-panel__export-rename">
                         <label htmlFor={`export-rename-${column.machine_key}`}>重命名为</label>
                         <input
@@ -367,7 +373,7 @@ export default function ReturnAcceptancePanel({ projectId }: Props) {
                     type="button"
                     className="ant-btn ant-btn-primary"
                     disabled={exportSaving || exportPreview.columns.some(
-                      column => needsEnglishName(column.machine_key) && !isEnglishIdentifier((exportRenames[column.machine_key] || "").trim()),
+                      column => needsEnglishName(physicalLabelName(column)) && !isEnglishIdentifier((exportRenames[column.machine_key] || "").trim()),
                     )}
                     onClick={() => {
                       const renames = Object.fromEntries(

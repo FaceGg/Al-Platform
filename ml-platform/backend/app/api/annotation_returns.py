@@ -38,7 +38,10 @@ class ExportDatasetRequest(BaseModel):
 
 
 def _error(error: AnnotationReturnError, request: Request):
-    status = 422 if error.code in {"RETURN_REASON_REQUIRED", "EXPORT_NAME_REQUIRED", "EXPORT_LABEL_NAME_INVALID"} else 409
+    status = 422 if error.code in {
+        "RETURN_REASON_REQUIRED", "EXPORT_NAME_REQUIRED", "EXPORT_LABEL_NAME_INVALID",
+        "EXPORT_LABEL_NAME_REQUIRED", "RETURN_LABEL_COLUMN_NAME_CONFLICT",
+    } else 409
     if error.code in {"RETURN_BATCH_NOT_FOUND", "ANNOTATION_TASK_NOT_FOUND", "PROJECT_NOT_FOUND"}:
         status = 404
     return HTTPException(

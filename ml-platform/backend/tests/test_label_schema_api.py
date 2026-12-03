@@ -83,6 +83,23 @@ def test_schema_machine_key_allows_hyphen(api_context):
     assert fetched.json()["columns"][0]["machine_key"] == "label-1"
 
 
+def test_schema_rejects_duplicate_display_names(api_context):
+    """标签名称是验收生成数据版本的物理列名：重复在 schema 保存端拦截（422）。"""
+    client, _, _, _, project = api_context
+    created = client.post("/api/annotations/label-schemas", json={
+        "project_id": str(project.id),
+        "name": "dup-display-labels",
+        "columns": [
+            {"machine_key": "label-1", "display_name": "质量", "value_type": "string", "required": True},
+            {"machine_key": "label-2", "display_name": "质量", "value_type": "int", "required": True},
+        ],
+    })
+    assert created.status_code == 422, created.text
+    detail = created.json()["detail"]
+    message = str(detail if not isinstance(detail, list) else detail)
+    assert "display names must be unique" in message
+
+
 def test_schema_api_persists_enum_and_range_constraints(api_context):
     client, _, _, _, project = api_context
     created = client.post("/api/annotations/label-schemas", json={

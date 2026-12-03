@@ -214,7 +214,7 @@ describe("ReturnAcceptancePanel", () => {
     fireEvent.change(await screen.findByLabelText("数据集名称"), { target: { value: "重命名集" } });
     fireEvent.click(screen.getByRole("button", { name: "检测标签并保存" }));
     // Chinese-named columns never save directly; the rename prompt shows up.
-    expect(await screen.findByText("中文名称 · 需改为英文")).toBeVisible();
+    expect(await screen.findByText("中文列名 · 导出需改为英文")).toBeVisible();
     expect(returns.exportReturnBatchDataset).not.toHaveBeenCalled();
     const renameInput = await screen.findByLabelText("英文列名 结果");
     const confirm = screen.getByRole("button", { name: "确认映射并保存到数据管理" });

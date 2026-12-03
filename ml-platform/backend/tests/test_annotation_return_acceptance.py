@@ -126,10 +126,11 @@ def _fixture(source_result_type=None, *, server_owned_scope=False):
         dtype="int64",
         nullable=False,
     ))
-    previous_labels = {"result": "old" if source_result_type in {"string", "object"} else 1} if source_result_type else {}
+    # 源数据里的旧标签列用物理列名（=display_name「Result」）：验收覆盖语义按物理名匹配
+    previous_labels = {"Result": "old" if source_result_type in {"string", "object"} else 1} if source_result_type else {}
     if source_result_type:
         db.add(DatasetSchemaColumn(
-            dataset_version_id=source.id, name="result", position=1,
+            dataset_version_id=source.id, name="Result", position=1,
             dtype=source_result_type, nullable=False,
         ))
     db.add_all([
@@ -300,10 +301,10 @@ def test_return_overwrites_same_type_label_in_new_version_only(source_dtype):
         _freeze_return_batch(db, assignment, batch)
         accepted = accept_return_batch(db, batch.id, expected_revision=4, actor=admin)
         columns = db.query(DatasetSchemaColumn).filter_by(dataset_version_id=accepted.id).order_by(DatasetSchemaColumn.position).all()
-        assert [(column.name, column.dtype) for column in columns] == [("feature", "int64"), ("result", source_dtype)]
+        assert [(column.name, column.dtype) for column in columns] == [("feature", "int64"), ("Result", source_dtype)]
         assert accepted.column_count == 2
-        assert db.query(DatasetSample).filter_by(dataset_version_id=accepted.id, sample_id="sample-1").one().values == {"feature": 1, "result": "pass"}
-        assert db.query(DatasetSample).filter_by(dataset_version_id=source.id, sample_id="sample-1").one().values == {"feature": 1, "result": "old"}
+        assert db.query(DatasetSample).filter_by(dataset_version_id=accepted.id, sample_id="sample-1").one().values == {"feature": 1, "Result": "pass"}
+        assert db.query(DatasetSample).filter_by(dataset_version_id=source.id, sample_id="sample-1").one().values == {"feature": 1, "Result": "old"}
         repeated = accept_return_batch(db, batch.id, expected_revision=4, actor=admin)
         assert repeated.id == accepted.id
         assert db.query(DatasetVersion).count() == 2
@@ -322,7 +323,7 @@ def test_return_rejects_same_name_different_type_without_partial_version():
         assert error.value.code == "RETURN_LABEL_COLUMN_TYPE_MISMATCH"
         assert db.query(DatasetVersion).count() == 1
         assert db.get(AnnotationReturnBatch, batch.id).state == "pending"
-        assert db.query(DatasetSample).filter_by(dataset_version_id=source.id, sample_id="sample-1").one().values == {"feature": 1, "result": 1}
+        assert db.query(DatasetSample).filter_by(dataset_version_id=source.id, sample_id="sample-1").one().values == {"feature": 1, "Result": 1}
     finally:
         db.close()
         engine.dispose()
@@ -453,9 +454,9 @@ def test_acceptance_creates_new_dataset_version_without_mutating_source():
         assert accepted.status == "ready"
         assert accepted.id != source.id
         assert [column.name for column in db.query(DatasetSchemaColumn).filter_by(dataset_version_id=source.id).order_by(DatasetSchemaColumn.position)] == ["feature"]
-        assert [column.name for column in db.query(DatasetSchemaColumn).filter_by(dataset_version_id=accepted.id).order_by(DatasetSchemaColumn.position)] == ["feature", "result"]
+        assert [column.name for column in db.query(DatasetSchemaColumn).filter_by(dataset_version_id=accepted.id).order_by(DatasetSchemaColumn.position)] == ["feature", "Result"]
         assert db.query(DatasetSample).filter_by(dataset_version_id=source.id, sample_id="sample-1").one().values == {"feature": 1}
-        assert db.query(DatasetSample).filter_by(dataset_version_id=accepted.id, sample_id="sample-1").one().values == {"feature": 1, "result": "pass"}
+        assert db.query(DatasetSample).filter_by(dataset_version_id=accepted.id, sample_id="sample-1").one().values == {"feature": 1, "Result": "pass"}
         assert db.get(AnnotationReturnBatch, batch.id).state == "accepted"
         task = db.get(GenericAnnotationTask, db.get(AnnotationAssignment, assignment.id).task_id)
         assert task.status == "completed"
@@ -563,7 +564,9 @@ def test_diff_and_acceptance_use_the_frozen_return_snapshot_not_assignment_rows(
             dataset_version_id=accepted.id,
             sample_id="sample-1",
         ).one().values
-        assert value["result"] == "pass"
+        # 验收数据版本的标签值按物理列名（=display_name）存放，不再是 machine_key
+        assert value["Result"] == "pass"
+        assert "result" not in value
     finally:
         db.close()
         engine.dispose()
@@ -596,8 +599,83 @@ def test_export_preview_reports_string_label_mapping():
         assert len(preview["columns"]) == 1
         column = preview["columns"][0]
         assert column["machine_key"] == "result"
+        # 验收数据版本的物理列名=标签名称（display_name）
+        assert column["physical_name"] == "Result"
         assert column["value_type"] == "string"
         assert column["mapping"] == {"pass": 0, "fail": 1}
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_accept_writes_columns_under_display_names_with_conflict_defense():
+    """物理列名=标签名称：与源数据同名异型列 fail-closed，同型列原位覆盖不追加重复列。"""
+    engine, db, admin, _annotator, _project, source, assignment, batch = _fixture()
+    try:
+        # 源数据里已有同名（display name「Result」）异型列 → 拒绝验收、不产出版本
+        db.add(DatasetSchemaColumn(
+            dataset_version_id=source.id, name="Result", position=1,
+            dtype="int64", nullable=False,
+        ))
+        db.commit()
+        assignment = db.get(AnnotationAssignment, batch.assignment_id)
+        _freeze_return_batch(db, assignment, batch)
+        with pytest.raises(AnnotationReturnError, match="RETURN_LABEL_COLUMN_TYPE_MISMATCH"):
+            accept_return_batch(db, batch.id, expected_revision=4, actor=admin)
+        assert db.query(DatasetVersion).count() == 1
+        # 同名同型 → 原列被标签值覆盖（不追加重复列）；DatasetSchemaColumn 是
+        # ORM 不可变模型，类型修正走 Core update（同文件对 DatasetVersion 有先例）
+        from sqlalchemy import update as sa_update
+        db.execute(
+            sa_update(DatasetSchemaColumn)
+            .where(
+                DatasetSchemaColumn.dataset_version_id == source.id,
+                DatasetSchemaColumn.name == "Result",
+            )
+            .values(dtype="string")
+        )
+        db.commit()
+        accepted = accept_return_batch(db, batch.id, expected_revision=4, actor=admin)
+        names = [
+            item.name for item in db.query(DatasetSchemaColumn)
+            .filter_by(dataset_version_id=accepted.id)
+            .order_by(DatasetSchemaColumn.position).all()
+        ]
+        assert names.count("Result") == 1
+        assert "result" not in names
+        value = db.query(DatasetSample).filter_by(
+            dataset_version_id=accepted.id, sample_id="sample-1",
+        ).one().values
+        assert value["Result"] == "pass"
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_accept_rejects_duplicate_display_names_in_snapshot():
+    """两个标签列的标签名称相同 → 落库列名冲突，验收 fail-closed（源头由 schema 保存端拦截，这里兜底）。"""
+    engine, db, admin, _annotator, _project, _source, assignment, batch = _fixture()
+    try:
+        task = db.get(GenericAnnotationTask, assignment.task_id)
+        snapshot = dict(task.task_snapshot or {})
+        schema_section = dict(snapshot.get("label_schema") or {})
+        columns = [dict(item) for item in (schema_section.get("columns") or [])]
+        columns.append({**columns[0], "machine_key": "label-2", "required": False})
+        schema_section["columns"] = columns
+        snapshot["label_schema"] = schema_section
+        # 快照是 ORM 不可变模型，走 Core update（同文件对 DatasetVersion 有先例）
+        from sqlalchemy import update as sa_update
+        db.execute(
+            sa_update(GenericAnnotationTask)
+            .where(GenericAnnotationTask.id == task.id)
+            .values(task_snapshot=snapshot)
+        )
+        db.commit()
+        assignment = db.get(AnnotationAssignment, batch.assignment_id)
+        _freeze_return_batch(db, assignment, batch)
+        with pytest.raises(AnnotationReturnError, match="RETURN_LABEL_COLUMN_NAME_CONFLICT"):
+            accept_return_batch(db, batch.id, expected_revision=4, actor=admin)
+        assert db.query(DatasetVersion).count() == 1
     finally:
         db.close()
         engine.dispose()
@@ -636,25 +714,25 @@ def test_export_creates_named_dataset_with_mapped_int_labels(tmp_path, monkeypat
         assert artifact.storage_uri
         with service.materialize(artifact.id, artifact.project_id, expected_type="dataset") as path:
             lines = Path(path).read_text(encoding="utf-8").strip().splitlines()
-        assert lines == ["feature,result", "1,0", "2,1"]
+        assert lines == ["feature,Result", "1,0", "2,1"]
         columns = db.query(DatasetSchemaColumn).filter_by(
             dataset_version_id=version.id,
         ).order_by(DatasetSchemaColumn.position).all()
-        assert [(column.name, column.dtype) for column in columns] == [("feature", "int64"), ("result", "int")]
+        assert [(column.name, column.dtype) for column in columns] == [("feature", "int64"), ("Result", "int")]
         samples = db.query(DatasetSample).filter_by(
             dataset_version_id=version.id,
         ).order_by(DatasetSample.row_index).all()
         assert [sample.values for sample in samples] == [
-            {"feature": 1, "result": 0},
-            {"feature": 2, "result": 1},
+            {"feature": 1, "Result": 0},
+            {"feature": 2, "Result": 1},
         ]
         # The accepted version keeps its original string labels; export is a copy.
         accepted_samples = db.query(DatasetSample).filter_by(
             dataset_version_id=accepted.id,
         ).order_by(DatasetSample.row_index).all()
         assert [sample.values for sample in accepted_samples] == [
-            {"feature": 1, "result": "pass"},
-            {"feature": 2, "result": "fail"},
+            {"feature": 1, "Result": "pass"},
+            {"feature": 2, "Result": "fail"},
         ]
         # Repeating the export with the same name gets a -2 suffix (before the
         # file extension); a name already ending in the suffix is not doubled.

@@ -461,7 +461,11 @@ def _insert_dataset_samples(
     source: DatasetVersion,
     task: GenericAnnotationTask,
     accepting_batch_id,
+    physical_names: dict[str, str] | None = None,
 ) -> int:
+    # 标签值在冻结批次/修订里按 machine_key 存取；写入验收数据版本时翻译成
+    # 物理列名（=标签名称），与 final_columns 的命名一致。
+    key_map = physical_names or {}
     count = 0
     for source_rows in _source_sample_batches(db, source.id):
         labels = _accepted_values_for_source_page(
@@ -477,7 +481,10 @@ def _insert_dataset_samples(
                 "dataset_version_id": dataset_version_id,
                 "sample_id": str(row.sample_id),
                 "row_index": int(row.row_index),
-                "values": {**dict(row.values or {}), **labels.get(str(row.sample_id), {})},
+                "values": {
+                    **dict(row.values or {}),
+                    **{key_map.get(key, key): value for key, value in labels.get(str(row.sample_id), {}).items()},
+                },
             }
             for row in source_rows
         ])
@@ -544,17 +551,29 @@ def accept_return_batch(db: Session, return_batch_id, expected_revision: int, ac
             "int": "int", "int64": "int",
             "float": "float", "float64": "float",
         }
+        # 验收生成数据版本的物理列名=标签名称（display_name）：machine_key 只是
+        # 任务内部的稳定标识（label-N），落到数据里的列名必须是用户填写的名称。
+        # 展示名缺失时回落 machine_key（兼容旧快照），标签名称重复一律 fail-closed。
+        physical_names: dict[str, str] = {}
         for column in label_columns:
             machine_key = str(column.get("machine_key") or "")
             value_type = str(column.get("value_type") or "")
             if not machine_key or value_type not in {"int", "float", "string"}:
                 raise AnnotationReturnError("RETURN_LABEL_SCHEMA_INVALID")
-            existing = source_by_name.get(machine_key)
-            if existing is not None and type_aliases.get(existing.dtype.lower()) != value_type:
-                raise AnnotationReturnError("RETURN_LABEL_COLUMN_TYPE_MISMATCH")
+            physical = str(column.get("display_name") or "").strip() or machine_key
+            if physical in physical_names.values():
+                raise AnnotationReturnError("RETURN_LABEL_COLUMN_NAME_CONFLICT")
+            physical_names[machine_key] = physical
+        for machine_key, physical in physical_names.items():
+            existing = source_by_name.get(physical)
+            if existing is not None:
+                column = next(item for item in label_columns if str(item.get("machine_key")) == machine_key)
+                value_type = str(column.get("value_type") or "")
+                if type_aliases.get(existing.dtype.lower()) != value_type:
+                    raise AnnotationReturnError("RETURN_LABEL_COLUMN_TYPE_MISMATCH")
         appended_columns = [
             column for column in label_columns
-            if str(column["machine_key"]) not in source_by_name
+            if physical_names[str(column["machine_key"])] not in source_by_name
         ]
         final_columns = [
             DatasetSchemaColumn(
@@ -566,7 +585,7 @@ def accept_return_batch(db: Session, return_batch_id, expected_revision: int, ac
             for column in source_columns
         ] + [
             DatasetSchemaColumn(
-                name=str(column["machine_key"]),
+                name=physical_names[str(column["machine_key"])],
                 position=len(source_columns) + index,
                 dtype=str(column["value_type"]),
                 nullable=not bool(column.get("required", False)),
@@ -633,6 +652,7 @@ def accept_return_batch(db: Session, return_batch_id, expected_revision: int, ac
             source=source,
             task=task,
             accepting_batch_id=batch.id,
+            physical_names=physical_names,
         )
         if inserted_count != source_row_count:
             raise AnnotationReturnError("RETURN_SOURCE_ROW_COUNT_MISMATCH")
@@ -737,11 +757,12 @@ def _export_label_columns_or_error(db: Session, batch: AnnotationReturnBatch, ta
     return columns
 
 
-def _string_label_mapping(db: Session, *, column: dict, accepted_version_id) -> dict[str, int]:
+def _string_label_mapping(db: Session, *, column: dict, accepted_version_id, physical_name: str | None = None) -> dict[str, int]:
     """value→int mapping for one string label column. Values keep the schema's
     enum order first, then any remaining values by first appearance in the
-    accepted samples (0, 1, 2, ...)."""
-    key = str(column["machine_key"])
+    accepted samples (0, 1, 2, ...). Accepted-sample values are keyed by the
+    physical column name (= display name), not machine_key."""
+    key = str(physical_name or column.get("physical_name") or column.get("display_name") or column["machine_key"])
     appeared: list[str] = []
     for rows in _source_sample_batches(db, accepted_version_id):
         for row in rows:
@@ -760,6 +781,12 @@ def _string_label_mapping(db: Session, *, column: dict, accepted_version_id) -> 
     return {value: index for index, value in enumerate(ordered)}
 
 
+def _physical_label_name(column: dict) -> str:
+    """Physical column name of a label column in the accepted dataset version:
+    the user-facing display name, falling back to machine_key for old snapshots."""
+    return str(column.get("display_name") or "").strip() or str(column.get("machine_key") or "")
+
+
 def _export_label_plan(db: Session, *, batch: AnnotationReturnBatch, task: GenericAnnotationTask, accepted: DatasetVersion) -> list[dict]:
     """Per label column: int/float columns pass through unchanged, string
     columns get a value→int mapping built from the accepted samples."""
@@ -769,10 +796,14 @@ def _export_label_plan(db: Session, *, batch: AnnotationReturnBatch, task: Gener
         entry: dict = {
             "machine_key": str(column["machine_key"]),
             "display_name": str(column.get("display_name") or column.get("machine_key")),
+            # 验收数据版本里的物理列名=标签名称（display_name 缺失回落 machine_key）
+            "physical_name": _physical_label_name(column),
             "value_type": value_type,
         }
         if value_type == "string":
-            entry["mapping"] = _string_label_mapping(db, column=column, accepted_version_id=accepted.id)
+            entry["mapping"] = _string_label_mapping(
+                db, column=column, accepted_version_id=accepted.id, physical_name=entry["physical_name"],
+            )
         plan.append(entry)
     return plan
 
@@ -853,19 +884,20 @@ def _write_export_table_file(path: Path, file_format: str, columns: list[Dataset
 _EXPORT_LABEL_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-def _validate_export_renames(renames: dict | None, label_keys: set[str], source_columns) -> dict[str, str]:
+def _validate_export_renames(renames: dict | None, label_keys: set[str], physical_names: set[str], source_columns) -> dict[str, str]:
     """Label column names must be English identifiers in the exported dataset;
-    Chinese names have to be renamed (e.g. 结果 → outcome) before saving."""
+    Chinese names have to be renamed (e.g. 结果 → outcome) before saving.
+    renames are keyed by the label column's machine_key (stable API identifier)."""
     if not renames:
         return {}
-    other_names = {column.name for column in source_columns if column.name not in label_keys}
+    other_names = {column.name for column in source_columns if column.name not in physical_names}
     seen_targets: set[str] = set()
     for key, target in renames.items():
         if key not in label_keys:
             raise AnnotationReturnError("EXPORT_LABEL_NAME_INVALID")
         if not isinstance(target, str) or not _EXPORT_LABEL_NAME_PATTERN.match(target.strip()) or target.strip() != target:
             raise AnnotationReturnError("EXPORT_LABEL_NAME_INVALID")
-        if target in other_names or target in seen_targets or target in label_keys - {key}:
+        if target in other_names or target in seen_targets or target in physical_names:
             raise AnnotationReturnError("EXPORT_LABEL_NAME_INVALID")
         seen_targets.add(target)
     return dict(renames)
@@ -874,7 +906,9 @@ def _validate_export_renames(renames: dict | None, label_keys: set[str], source_
 def export_return_batch_dataset(db: Session, return_batch_id, name: str, actor, renames: dict | None = None) -> tuple[Artifact, DatasetVersion, dict]:
     """Save an accepted batch into data management as a named dataset: numeric
     label columns are copied as-is, string label columns are mapped to ints.
-    Chinese label column names must be renamed (renames) to English first."""
+    Chinese label column names must be renamed (renames) to English first.
+    renames are keyed by machine_key; accepted values/columns use the physical
+    display name, translated via the plan."""
     name = (name or "").strip()
     if not name or len(name) > 256:
         raise AnnotationReturnError("EXPORT_NAME_REQUIRED")
@@ -882,6 +916,7 @@ def export_return_batch_dataset(db: Session, return_batch_id, name: str, actor, 
         batch, task, accepted = _accepted_version_or_error(db, return_batch_id)
         plan = _export_label_plan(db, batch=batch, task=task, accepted=accepted)
         label_keys = {entry["machine_key"] for entry in plan}
+        machine_by_physical = {entry["physical_name"]: entry["machine_key"] for entry in plan}
         mapping_by_key = {
             entry["machine_key"]: entry["mapping"]
             for entry in plan if entry["value_type"] == "string"
@@ -889,13 +924,20 @@ def export_return_batch_dataset(db: Session, return_batch_id, name: str, actor, 
         source_columns = db.query(DatasetSchemaColumn).filter_by(
             dataset_version_id=accepted.id,
         ).order_by(DatasetSchemaColumn.position).all()
-        renames = _validate_export_renames(renames, label_keys, source_columns)
+        renames = _validate_export_renames(renames, label_keys, set(machine_by_physical), source_columns)
+        # 物理列名（display name）可能是中文：导出数据集列名必须英文标识符，
+        # 未提供改名时 fail-closed（前端对话框同规则禁用保存按钮）。
+        for entry in plan:
+            target = renames.get(entry["machine_key"], entry["physical_name"])
+            if not _EXPORT_LABEL_NAME_PATTERN.match(str(target)):
+                raise AnnotationReturnError("EXPORT_LABEL_NAME_REQUIRED")
         final_columns = [
             DatasetSchemaColumn(
-                name=renames.get(column.name, column.name),
+                # renames 按 machine_key 传入，列名按物理名（display name）改写
+                name=renames.get(machine_by_physical.get(column.name, ""), column.name),
                 position=column.position,
                 # String label columns are stored as their mapped ints.
-                dtype="int" if column.name in mapping_by_key else column.dtype,
+                dtype="int" if machine_by_physical.get(column.name) in mapping_by_key else column.dtype,
                 nullable=column.nullable,
             )
             for column in source_columns
@@ -913,10 +955,13 @@ def export_return_batch_dataset(db: Session, return_batch_id, name: str, actor, 
             for row in rows:
                 values = dict(row.values or {})
                 for key in label_keys:
-                    value = values.pop(key, None)
+                    # 验收样本的标签值按物理列名（display name）存放；
+                    # renames/映射按 machine_key 索引。
+                    physical = next(entry["physical_name"] for entry in plan if entry["machine_key"] == key)
+                    value = values.pop(physical, None)
                     if value is None:
                         continue
-                    mapped_key = renames.get(key, key)
+                    mapped_key = renames.get(key, physical)
                     mapping = mapping_by_key.get(key)
                     if mapping is not None:
                         mapped = mapping.get(str(value))

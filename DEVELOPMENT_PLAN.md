@@ -2397,3 +2397,21 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 ## 弱监督聚类路径特征重放补齐（2026-12-02，用户实测追问驱动）
 
 用户用同样数据+模型新建自动标注报「输入列不对」——排查：06:51 的失败尝试勾选了**「弱监督标注（聚类）」**（CLUSTER_FEATURE_MISSING：聚类在模型特征空间进行，原始数据缺 18 列生成列）；08:20 用「模型原始输出」的任务实际已成功（awaiting_annotation）。修：annotation_strategies 新增 `_replay_feature_rows`——聚类分支 `_cluster_artifact_from_package` 前按随冠军工件的特征脚本同沙箱重放补齐生成列（与模型输出路径同口径：行数一致+特征列齐全+可数值化，失败原样透传保留真实报错）。**组合约束如实说明**：无监督冠军 bundle 不携带特征重要性向量，聚类模式仍会报 FEATURE_IMPORTANCE_UNAVAILABLE——弱监督聚类请配监督平台模型（带重要性），无监督冠军配「模型原始输出」。测试：聚类重放用例（含透传语义）+ 策略族 38 passed；backend/worker 已重建部署。
+
+## 2026-12-03 标签列命名语义反转：验收数据列名改用标签名称（label-N 退为内部序号）
+
+**用户裁定**：新建标注任务→标注→验收通过后，数据里保存的标签列名应是用户手动输入的「标签名称」，label-1/label-2 只是「有几个标签」的内部序号标识，不是真实使用的列名——**反转 12-02 84d20769「机器键固定=数据列名」的落地口径**（该条目的注意②「列名=label-N 需知会用户」自此作废，历史记录保留不改写）。
+
+**实现**：①`accept_return_batch`：验收生成数据版本的物理列名=快照里的 `display_name`（缺失回落 machine_key 兼容旧快照），`DatasetSchemaColumn.name` 与 `DatasetSample.values` 键一致改写（`_insert_dataset_samples` 按映射翻译键名）；防御：标签名称重复→`RETURN_LABEL_COLUMN_NAME_CONFLICT`、与源数据同名异型列→`RETURN_LABEL_COLUMN_TYPE_MISMATCH`（同名同型=原列被标签值原位覆盖，不追加重复列）；②导出链路（保存到数据管理）：plan 增 `physical_name`、`_string_label_mapping`/落盘值按物理名读取，**renames API 键保持 machine_key**（稳定内部标识）；新增 fail-closed：物理列名非英文标识符且未提供改名→`EXPORT_LABEL_NAME_REQUIRED`（旧行为 machine_key 恒为标识符所以无需此闸）；③手动任务「来源列预填」改按 display_name 匹配（84d20769 曾无意打断该特性，本次恢复；旧快照无 display_name 回落 machine_key）；④标签名称唯一性：`LabelSchemaCreate` pydantic 校验 + 前端编辑器保存拦截（「标签名称不能重复：它是验收后写入数据集的列名」）。
+
+**测试**：`test_annotation_return_acceptance` 22 过（夹具源列名改「Result」对齐物理名语义；断言验收版本列名/值键=Result、预览含 physical_name、导出 CSV 表头=feature,Result；新增三用例：中文名冲突防御两段式、快照内名称重复 fail-closed——ORM 不可变模型走 Core update 先例）；`test_label_schema_api` 增重复 display_name→422 用例；标注并发/策略/schema/replay 套件 116 过无回归；前端编辑器增重名拦截用例、ReturnAcceptancePanel 改用物理名判定需改名（Tag 文案「中文列名 · 导出需改为英文」）——前端全量 682 过、tsc 零错误。
+
+## 2026-12-03 确认/回传大任务性能根修 + 进行中反馈（用户实测：7 万样本确认无反应反复点击）
+
+**现象**：70087 样本任务点「确认任务」无反应（门户代理 60s 超时，服务端逐样本校验要 2~3 分钟），用户反复点击堆叠并发请求；「发起回传」同步校验同样逐样本三次查询。实测时间线：三次点击最终一次落库 awaiting_return，页面全程无反馈。
+
+**根因**：`confirm_assignment`/`_validate_assignment_for_return`/`_refresh_global_annotation_state` 均逐样本查询（每样本 1~3 次），7 万样本=分钟级。
+
+**实现**：①新增分片批量助手 `_batch_current_labels`/`_batch_confirmed_sample_ids`/`_batch_revision_ids`（元组 IN 按 1 万分片，PG 绑定参数上限内；元组配对避免错配），三处逐样本循环改集合查询——确认/回传从分钟级到秒级；语义零变化（补插确认、修订一致性、NOT_READY 判定口径不变）；②门户「确认任务/发起回传」按钮：忙碌态禁用防重复点击+「正在确认/提交，样本量大时需要 1~3 分钟，请勿重复点击（已进行 N 秒）」实时提示；③平台向导聚类/预览运行态：静态「生成中」升级为「已进行 N 秒+进度百分比+进度条」（复用后端 progress 字段与抽屉进度条样式；秒数计时抽成独立小组件 DiscoveryElapsedHint，只重渲染自身避免整页每秒重渲染）；手动任务来源列预填按 display_name 匹配顺带修复（84d20769 曾无意打断）。
+
+**测试**：标注并发/验收/标签 API/任务状态等八套件 200 过（批量化语义等价）；门户 TaskWorkspacePage 62 过、平台向导 DataAnnotationPage 65 过（秒数计时曾放页面级每秒重渲染毒化用例——抽独立组件后恢复；另观察到并行会话同树跑测试时的资源竞争 flake，--maxWorkers=2 复跑 0 失败）；前端 tsc 双端零错误。

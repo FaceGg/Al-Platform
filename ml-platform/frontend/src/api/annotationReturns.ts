@@ -49,6 +49,9 @@ export async function returnReturnBatch(returnBatchId: string, payload: { task_r
 export interface ExportLabelColumn {
   machine_key: string;
   display_name: string;
+  /** 验收数据版本里的物理列名（=display_name，旧快照回落 machine_key）；
+   * 是否需要英文名、导出实际落盘的列名都以它为准 */
+  physical_name?: string;
   value_type: "int" | "float" | "string" | string;
   mapping?: Record<string, number>;
 }
