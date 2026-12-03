@@ -7,7 +7,7 @@ RUN set -eu; \
         if apk add --no-cache \
             python-3.11=3.11.17-r3 \
             py3.11-pip=26.2.2-r2 \
-            postgresql-16-client=16.14-r1 \
+            postgresql-16-client=16.15-r0 \
             glibc \
             libgomp; then \
             exit 0; \
@@ -17,6 +17,14 @@ RUN set -eu; \
         fi; \
         sleep "$attempt"; \
     done
+    # 〔2026-12-03 trivy HIGH 修复〕wolfi 已发布安全更新：定点升级到
+    # openssl-4.0.4-r0 / postgresql-16.15-r0（CVE-2026-107494/124709 与
+    # postgresql-16-client 18 项 CVE；点名单独升级不影响 python/pin）。
+    if apk upgrade --no-cache \
+        openssl-4.0-libcrypto openssl-4.0-libssl \
+        postgresql-16-client postgresql-16-client-base; then \
+        :; \
+    fi
 RUN python3.11 -c "import sqlite3"
 RUN addgroup -S -g 1000 app && adduser -S -D -H -h /home/app -u 1000 -G app app
 COPY requirements.txt .
