@@ -296,8 +296,17 @@ const FORMAT_SHORT: Record<string, string> = {
   custom: 'Chat',
 }
 
+// 供应商圆点状态（2026-12-03 用户需求）：跟随供应商启用开关——开（组内
+// 存在启用模型）= 绿；关但有档案（已配置但停用）= 黄；无档案 = 灰。
+// 此前绿色只给「含平台默认档案」的供应商，开着开关也显示黄（实测截图反馈）。
+function providerEnabled(entry: ProviderEntry): boolean {
+  return entry.profiles.some((p) => p.enabled !== false)
+}
+
 function dotColor(entry: ProviderEntry): string {
-  if (entry.profiles.some((p) => p.is_default)) return '#52c41a'
+  // 开且已配 Key = 绿（可调用）；开着但缺 Key 保持黄（配置不完整，
+  // 实际不可调用——不为视觉一致误导成可用）
+  if (providerEnabled(entry) && entry.profiles.some((p) => p.api_key_masked)) return '#52c41a'
   if (entry.profiles.some((p) => p.api_key_masked)) return '#faad14'
   return entry.profiles.length ? '#faad14' : '#d9d9d9'
 }
@@ -980,7 +989,17 @@ export default function LLMGatewayPage() {
                       <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.title}</span>
                       <span
                         aria-hidden="true"
-                        title={dotColor(entry) === '#52c41a' ? (zh ? '默认在用' : 'default in use') : dotColor(entry) === '#faad14' ? (zh ? '已配置' : 'configured') : (zh ? '未配置' : 'not configured')}
+                        title={
+                          dotColor(entry) === '#52c41a'
+                            ? (zh
+                              ? (entry.profiles.some((p) => p.is_default) ? '默认在用' : '已启用')
+                              : (entry.profiles.some((p) => p.is_default) ? 'default in use' : 'enabled'))
+                            : dotColor(entry) === '#faad14'
+                              ? (zh
+                                ? (providerEnabled(entry) ? '已配置' : '已停用')
+                                : (providerEnabled(entry) ? 'configured' : 'disabled'))
+                              : (zh ? '未配置' : 'not configured')
+                        }
                         style={{ width: 8, height: 8, borderRadius: '50%', background: dotColor(entry), flex: '0 0 auto' }}
                       />
                     </button>
