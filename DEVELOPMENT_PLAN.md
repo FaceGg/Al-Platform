@@ -2447,3 +2447,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①`configuration.cluster_source`：`raw`（默认）/`model`；②预览发现分支：raw=源数据数值列（按 schema dtype 过滤，≥2 列否则 CLUSTER_INPUT_INVALID）+ `build_weighted_clusters_streaming(model=None, importance_method_hint="uniform")` 全列等权（不依赖模型）；model=维持模型特征空间+重放+重要性加权，前置快失败（模型无 feature_importances_/coef_ → 中文提示「该模型不支持特征重要性聚类：无监督模型没有特征重要性。请改用原始数据列聚类（默认），或选择监督模型」）；已知错误码（FEATURE_IMPORTANCE_UNAVAILABLE/CLUSTER_FEATURE_MISSING）中文化透出；③weighted_clustering：`importance_method_hint="uniform"` 快路径（等权直取，model 可为 None），模型模式重要性解析恢复原 fail-closed（无向量/退化全零→UNAVAILABLE，本日早前的等权兜底撤销）；④向导新增「聚类特征来源」下拉（默认原始数据列，选项说明两种模式语义），发现轮询错误显示优先 message（中文明细透出）；⑤决策链路：发现工件冻结后决策按工件权重（uniform）走既有 frozen 分支，无改动。
 
 **测试**：strategies 新增两用例（raw 模式 model=None 等权聚类+assignment 全量、无向量模型维持 UNAVAILABLE fail-closed）+既有「原生全零→UNAVAILABLE」fail-closed 用例仍过——strategies/replay/task_state 119 过；向导 56 过（configuration 断言补 cluster_source）；双端 tsc 零错误。
+
+## 2026-12-03 向导发现预览分状态渲染：假进度/无效重试/切换来源重置（用户实测三反馈）
+
+**现象**：模型特征空间模式下预览失败后（FEATURE_IMPORTANCE_UNAVAILABLE），页面仍显示「生成中…已进行 10 秒、进度 10%」假运行态（失败处理器会把 progress 保底抬到 ≥10，而运行态占位符只排除 completed/ready 未排除 failed/cancelled）；错误下方仍有「重试聚类预览」按钮（永久性配置错误重试必败）；切换聚类特征来源后无法回到重新创建入口；无停止/重置入口。
+
+**实现**：①发现预览改分状态渲染（IIFE）：仅 queued/running 显示运行态（spinner+耗时+进度条）；failed/cancelled 显示失败信息块（不再渲染假进度）；completed/ready 显示簇预览+策略编辑器（内容与 HEAD 一致）；②错误码状态 `genericDiscoveryErrorCode`：`FEATURE_IMPORTANCE_UNAVAILABLE` 为永久性配置错误——不提供重试按钮，改为「切换聚类特征来源并重新创建」（复位 discovery 状态回到生成按钮，用户改选来源后创建新任务）；其余错误保留重试；③「聚类特征来源」从下拉改为 Segmented 平铺互斥单选（两选项常驻可见），切换即复位发现状态（放弃当前任务回到重新创建）；④发现轮询错误显示优先 message（中文明细透出）。
+
+**测试**：向导 56 过（含 configuration 断言补 cluster_source）；解析 0 诊断（completed 块恢复时曾丢失 fragment 闭合致整文件结构错——TS17014/17015 定位后补 `</>`）；双端 tsc 零错误。

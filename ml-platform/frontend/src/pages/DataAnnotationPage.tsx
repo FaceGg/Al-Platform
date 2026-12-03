@@ -498,6 +498,7 @@ export default function DataAnnotationPage() {
   const [genericDiscoveryTask, setGenericDiscoveryTask] = useState<AnnotationTask | null>(null);
   const [genericDiscoveryPreviewId, setGenericDiscoveryPreviewId] = useState<string | null>(null);
   const [genericDiscoveryError, setGenericDiscoveryError] = useState<string | null>(null);
+  const [genericDiscoveryErrorCode, setGenericDiscoveryErrorCode] = useState<string | null>(null);
   const [genericFinalPreviewId, setGenericFinalPreviewId] = useState<string | null>(null);
   const [genericFinalPreviewError, setGenericFinalPreviewError] = useState<string | null>(null);
   const [genericFinalStage, setGenericFinalStage] = useState(false);
@@ -793,6 +794,7 @@ export default function DataAnnotationPage() {
         setGenericDiscoveryTask((current) => current ? { ...current, preview: { ...preview, id: previewId } } : current);
         const previewStatus = String(preview.status);
         if (["failed", "cancelled"].includes(previewStatus)) {
+          setGenericDiscoveryErrorCode(String(preview.error?.code || preview.error_code || previewStatus));
           setGenericDiscoveryError(preview.error?.message || preview.error_code || copy.clusterPreviewFailed);
         }
       } catch (error) {
@@ -2367,17 +2369,24 @@ export default function DataAnnotationPage() {
             <small>{genericClustering ? copy.clusteringOnHint : copy.clusteringOffHint}</small>
           </div>
           {genericClustering && <div className="data-annotation__setup-field">
-            <label htmlFor="generic-cluster-source">{lang === "zh" ? "聚类特征来源" : "Clustering features"}</label>
-            <select
-              id="generic-cluster-source"
-              aria-label={lang === "zh" ? "聚类特征来源" : "Clustering features"}
+            <label>聚类特征来源</label>
+            {/* 两个来源平铺互斥（Segmented 单选），切换即放弃当前发现任务回到重新创建 */}
+            <Segmented
+              aria-label="聚类特征来源"
               value={genericClusterSource}
               disabled={!!genericDiscoveryTask}
-              onChange={(event) => setGenericClusterSource(event.target.value as "raw" | "model")}
-            >
-              <option value="raw">{lang === "zh" ? "原始数据列（默认，直接对数据聚类，不依赖模型）" : "Raw data columns (default, cluster data directly, no model)"}</option>
-              <option value="model">{lang === "zh" ? "模型特征空间（按模型特征重要性加权）" : "Model feature space (weighted by model importance)"}</option>
-            </select>
+              onChange={(value) => {
+                setGenericClusterSource(value as "raw" | "model");
+                setGenericDiscoveryTask(null);
+                setGenericDiscoveryPreviewId(null);
+                setGenericDiscoveryError(null);
+                setGenericDiscoveryErrorCode(null);
+              }}
+              options={[
+                { value: "raw", label: lang === "zh" ? "原始数据列（默认）" : "Raw data columns" },
+                { value: "model", label: lang === "zh" ? "模型特征空间" : "Model feature space" },
+              ]}
+            />
             <small>
               {genericClusterSource === "raw"
                 ? (lang === "zh" ? "直接对源数据的数值列等权聚类，不使用模型与其特征重要性。" : "Cluster numeric source columns with equal weights; no model or importance involved.")
@@ -2431,36 +2440,49 @@ export default function DataAnnotationPage() {
                 </div>
               )}
             </div>
-          ) : genericClustering && selectedGenericModelVersion && (genericDiscoveryTask ? (
-            (!genericDiscoveryPreviewId || !["completed", "ready"].includes(String(genericDiscoveryTask.preview?.status))) && !genericDiscoveryError
-              ? <div className="data-annotation__setup-field" aria-label="聚类预览">
-                  <label>{copy.clusterPreviewTitle}</label>
-                  <Spin size="small" />
-                  <small>{copy.clusterPreviewRunning}</small>
-                  <DiscoveryElapsedHint />
-                  {typeof genericDiscoveryTask.preview?.progress === "number" && (
-                    <small>进度 {Math.min(100, Math.max(0, Math.round(genericDiscoveryTask.preview.progress)))}%</small>
-                  )}
-                  {typeof genericDiscoveryTask.preview?.progress === "number" && (
-                    <div
-                      aria-label="聚类预览进度"
-                      className="annotation-preview-drawer__progress"
-                    ><span style={{ width: `${Math.min(100, Math.max(0, Math.round(genericDiscoveryTask.preview.progress)))}%` }} /></div>
-                  )}
-                </div>
-              : <>
-                  {genericDiscoveryError && <div className="data-annotation__setup-field" aria-label="聚类预览失败">
-                    <label>{copy.clusterPreviewTitle}</label>
-                    <p role="alert">{genericDiscoveryError}</p>
-                    <button type="button" className="ant-btn" onClick={() => {
+          ) : genericClustering && selectedGenericModelVersion && (genericDiscoveryTask ? (() => {
+            // 发现预览分状态渲染：只有 queued/running 才显示「生成中」——
+            // 失败/取消的预览（含失败处理器保底的 progress≥10）绝不能渲染成
+            // 运行中（2026-12-03 用户实测：失败后仍显示假进度+无停止入口）。
+            const discoveryStatus = String(genericDiscoveryTask.preview?.status ?? "");
+            const discoveryRunning = Boolean(genericDiscoveryPreviewId)
+              && !["completed", "ready", "failed", "cancelled"].includes(discoveryStatus);
+            if (genericDiscoveryError) {
+              const permanentImportanceError = genericDiscoveryErrorCode === "FEATURE_IMPORTANCE_UNAVAILABLE";
+              return <div className="data-annotation__setup-field" aria-label="聚类预览失败">
+                <label>{copy.clusterPreviewTitle}</label>
+                <p role="alert">{genericDiscoveryError}</p>
+                {permanentImportanceError
+                  ? <div>
+                      <small>该模型没有特征重要性，无法按模型特征空间聚类。点击下方按钮改用「原始数据列」聚类（将创建新任务），或返回上一步更换监督模型。</small>
+                      <button type="button" className="ant-btn" onClick={() => {
+                        // 永久性配置错误重试无意义：回到来源选择态，改选后重新创建
+                        setGenericDiscoveryTask(null);
+                        setGenericDiscoveryPreviewId(null);
+                        setGenericDiscoveryError(null);
+                        setGenericDiscoveryErrorCode(null);
+                      }}>切换聚类特征来源并重新创建</button>
+                    </div>
+                  : <button type="button" className="ant-btn" onClick={() => {
                       setGenericDiscoveryError(null);
+                      setGenericDiscoveryErrorCode(null);
                       const configHash = String(genericDiscoveryTask.task_snapshot?.config_hash || "sha256:task");
                       void createAnnotationPreview(genericDiscoveryTask.id, genericDiscoveryTask.task_revision, configHash)
                         .then((preview) => setGenericDiscoveryPreviewId(preview.preview_id))
                         .catch((error) => setGenericDiscoveryError(formatApiError(error, copy.clusterPreviewFailed)));
-                    }}>{copy.retryClusterPreview}</button>
-                  </div>}
-                  {!genericDiscoveryError && <div className="data-annotation__setup-field">
+                    }}>{copy.retryClusterPreview}</button>}
+              </div>;
+            }
+            if (["failed", "cancelled"].includes(discoveryStatus)) {
+              const failedMessage = String(genericDiscoveryTask.preview?.error?.message || genericDiscoveryTask.preview?.error_code || copy.clusterPreviewFailed);
+              return <div className="data-annotation__setup-field" aria-label="聚类预览失败">
+                <label>{copy.clusterPreviewTitle}</label>
+                <p role="alert">{failedMessage}</p>
+              </div>;
+            }
+            if (["completed", "ready"].includes(discoveryStatus)) {
+              return <>
+                  <div className="data-annotation__setup-field">
                     <ClusterPreviewPanel
                       clusters={clusterOptionsForTask(genericDiscoveryTask)}
                       evaluation={clusterEvaluationForTask(genericDiscoveryTask)}
@@ -2511,9 +2533,11 @@ export default function DataAnnotationPage() {
                       </div>
                     </div>
                     <small>{copy.clusterPreviewReadyHint}</small>
-                  </div>}
-                </>
-          ) : <div className="data-annotation__setup-field" aria-label="聚类预览">
+                  </div>
+                </>;
+            }
+            return null;
+          })() : <div className="data-annotation__setup-field" aria-label="聚类预览">
               <label>{copy.clusterPreviewTitle}</label>
               <button type="button" className="ant-btn" onClick={() => void startGenericDiscovery()} disabled={genericSetupBasicsIncomplete || genericCreating}>
                 {genericCreating ? copy.clusterPreviewRunning : copy.generateClusters}
