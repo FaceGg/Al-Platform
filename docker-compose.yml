@@ -316,6 +316,10 @@ services:
       - ./ml-platform/backend/data:/app/data
       - ./ml-platform/backend/uploads:/app/app/uploads
       - python-script-venv:/data/python-script-venv
+      # 工件存储持久卷（2026-12-04 UMAP 簇束实证）：/app/artifact_store 原是
+      # 镜像内易失层（dockerignore 排除宿主快照），容器重建即清零——运行时
+      # 写入的簇模型束/密封工件全部丢失，DB 引用悬空
+      - artifact-store:/app/artifact_store
     restart: unless-stopped
     logging: *default-logging
     depends_on:
@@ -382,6 +386,7 @@ services:
     volumes:
       - tensorboard-events:/var/lib/tensorboard/runs
       - python-script-venv:/data/python-script-venv
+      - artifact-store:/app/artifact_store
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -414,6 +419,8 @@ services:
       - --loglevel=INFO
       - --schedule=/tmp/celerybeat-schedule
     environment: *production-environment
+    volumes:
+      - artifact-store:/app/artifact_store
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -502,6 +509,9 @@ volumes:
   python-script-venv:
   neo4j-data:
   kafka-data:
+  # 工件存储持久卷：簇模型束（UMAP+HDBSCAN）等运行时写入 /app/artifact_store
+  # 的文件必须跨容器重建存活（2026-12-04 UMAP 重跑分配 CLUSTER_MODEL_UNAVAILABLE 实证）
+  artifact-store:
 
 secrets:
   notification_master_key:

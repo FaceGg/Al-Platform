@@ -888,6 +888,7 @@ def build_streaming_cluster_artifact_from_package(
     task_revision: int,
     total_sample_count: int,
     on_batch: Callable[[], None] | None = None,
+    on_phase: Callable[[str], None] | None = None,
     cluster_method: str = "weighted_kmeans",
 ):
     """Freeze weighted-cluster metadata without materializing all source rows."""
@@ -902,6 +903,7 @@ def build_streaming_cluster_artifact_from_package(
         feature_importance=frozen_importance,
         importance_method_hint=importance_method if frozen_importance is not None else None,
         on_batch=on_batch,
+        on_phase=on_phase,
         cluster_method=cluster_method,
         # The density route persists its fitted models so later batches and
         # re-run previews can assign without refitting.

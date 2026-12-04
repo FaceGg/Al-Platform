@@ -610,7 +610,11 @@ def mark_preview_completed(db, task_id, preview_id, owner_id, *, commit: bool = 
         raise ValueError("PREVIEW_NOT_COMPLETED")
     if preview.task_revision != task.task_revision:
         raise ValueError("TASK_REVISION_CONFLICT")
-    if task.status == "previewing":
+    previous_status = task.status
+    if previous_status in {"previewing", "failed"}:
+        # failed 同样放行：durable operation 复位重派会跳过 failed→previewing
+        # 迁移（重派直接从 failed 预览行续跑），完成时必须照常推进任务状态，
+        # 否则预览 completed 而任务永远卡 failed（2026-12-04 UMAP 重试实证）
         summary = dict(preview.summary or {})
         if summary.get("configuration_complete") is False or int(summary.get("needs_review_count", 0) or 0) > 0:
             task.status = "needs_review"
@@ -625,7 +629,7 @@ def mark_preview_completed(db, task_id, preview_id, owner_id, *, commit: bool = 
             resource_id=str(task.id),
             result="success",
             request_id=uuid.uuid4(),
-            changes={"from_status": "previewing", "to_status": task.status, "task_revision": task.task_revision},
+            changes={"from_status": previous_status, "to_status": task.status, "task_revision": task.task_revision},
         ))
         # A completed, fully configured preview is the publication gate:
         # manual tasks publish automatically and automatic tasks start their

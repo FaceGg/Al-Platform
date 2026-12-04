@@ -2570,3 +2570,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①后端 `record_stream_progress` 节流进度记录器（≥2s 一次防写风暴、单调防回退、失败仅告警不致命）+ `progress_on_batches` 闭包：流式聚类两分支 on_batch 按批次计数线性映射 10→60（on_batch 在读取遍+加权遍各触发一次≈2×批数做归一）；分配循环逐批 62→98（未跑发现则 10→98），阶段切换 force 写；完成仍写 100。②前端恢复运行态分支：进度条（spot-weld-annotation__progress-track）+百分比+DiscoveryElapsedHint（「已进行 N 秒，样本量大时需要几分钟」）。
 
 **测试**：前端 59 过（新增运行态卡片用例：47% 渲染+耗时 status+完成态内容不提前出现）；后端 174 过（task_state/strategies/async_contract/replay）。**真实栈端到端**：拧紧 v5 全量 70,087 行跑发现 → 运行态卡片 8 秒即显示 33%，全程 33%（发现阶段长计算）→ 69 → 82 → 95 → 100，总时长约 4.4 分钟；完成后向导进入 K=5 簇预览。探针任务验证后取消+删除清理。
+
+## 2026-12-04 UMAP+HDBSCAN 发现预览四层修复：束持久化/NaN 嵌入噪声化/拟合段进度/工件卷持久化（用户实测 v6+umap 卡 10% 后 CLUSTER_MODEL_UNAVAILABLE）
+
+**现象**：聚类方式选 UMAP+HDBSCAN（raw 来源、v6 5431 行）→ 进度卡 10% 二十多秒 → 分配报「frozen cluster artifact cannot assign this preview batch」。层层剥开四个真问题：①**raw 发现分支没接 model_store**——UMAP/HDBSCAN 拟合束从未持久化（artifact.model_ref=None），分配 CLUSTER_MODEL_UNAVAILABLE 必炸（决策路径 annotation_strategies 早接了，发现路径两分支漏网，与「同语义路径全排查」教训一致）；②**umap.transform 对远离训练分布的点输出 NaN**（近邻加权归零），approximate_predict 的 KD 树查询对非有限值崩；③**拟合段无逐批回调**——小数据集流式遍在 2s 节流窗口内跑完，进度恒 10% 直到拟合结束（进度假象第二形态）；④**分配包装只给固定文案**不透原始错误，排障全靠猜。
+
+**修复链外暴露的两个基建坑（同根因连带修）**：⑤**重跑同一预览行时初始 progress=10 回写触发 PREVIEW_PROGRESS_REGRESSION**（重派 SOP 早晚会踩）——初始写改 max(10, 现值)，节流器初值从现值起步；⑥**预览完成处理器只认 previewing**——重派跳过 failed→previewing 迁移致任务卡 failed（上一轮已 SQL 手工修过一次），mark_preview_completed 放行 failed 并动态记 from_status。⑦**根因中的根因：/app/artifact_store 不在卷上**（dockerignore 排除宿主快照、backend 容器实measure为空目录）——运行时写盘的簇束/密封工件随容器重建全灭，DB 引用悬空，重跑时好时坏的真凶。docker-compose 新增具名卷 artifact-store 挂 backend/worker/scheduler 三服务，compose config 校验通过。
+
+**实现**：①raw 分支 `model_store=_persist_cluster_model_bundle if method!=weighted_kmeans else None`；②`assign_clusters_from_artifact` UMAP 分支：嵌入 NaN/inf 行按密度噪声（-1→无簇→兜底值/needs_review）处理，有限行才送 approximate_predict；③`build_weighted_clusters_streaming` 新增 on_phase 钩子（流式遍结束进拟合段时回调 "fitting"），preview 任务 force 写 40（ticks 映射同步调 10→38）；`build_streaming_cluster_artifact_from_package` 转发 on_phase；④分配包装消息追加原始错误+worker 日志 exc_info。
+
+**测试**：聚类+任务相关八套件 205 过。**真实栈端到端**（UMAP验证探针，v6 全量 raw+umap_hdbscan）：运行态卡片 7 秒显示 38%（拟合段强写生效）；全新发现→分配完成（K 自动定簇、NaN 嵌入行按噪声走兜底）；**决定性验证：docker compose up -d --force-recreate worker 后复位重跑直接 completed**——簇束从卷加载，跨容器重建存活；任务状态自动迁移 needs_review（failed→完成迁移修复生效，零手工 SQL）。探针任务已归档清理。

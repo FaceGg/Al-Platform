@@ -47,6 +47,7 @@ from app.services.annotation_task_state import (
 from app.services.annotation_scope import iter_scope_batches, scope_count
 from app.services.weighted_clustering import (
     InputContract,
+    _persist_cluster_model_bundle,
     assign_clusters_from_artifact,
     build_weighted_clusters_streaming,
     cluster_artifact_from_payload,
@@ -239,7 +240,10 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                 preview_uuid,
                 owner_uuid,
                 status="running",
-                progress=10,
+                # 重跑同一预览行（durable operation 复位重派）时进度单调：
+                # 已有更高进度不能回写 10 触发 PREVIEW_PROGRESS_REGRESSION
+                # （2026-12-04 实测 UMAP 重试即炸此坑）
+                progress=max(10, int(preview.progress or 0)),
                 summary={
                     "sample_scope_count": scope_count(
                         db,
@@ -261,7 +265,7 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
             # 开跑 10% 与完成 100% 两次写入。按已完成批次计数线性映射真实进度，
             # ≥2s 节流防写风暴，失败不影响预览主流程。
             _PROGRESS_MIN_INTERVAL = 2.0
-            progress_state = {"value": 10, "last_write": time.monotonic()}
+            progress_state = {"value": max(10, int(preview.progress or 0)), "last_write": time.monotonic()}
 
             def record_stream_progress(target: int, *, force: bool = False) -> None:
                 try:
@@ -296,7 +300,13 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                     ticks["count"] += 1
                     record_stream_progress(base + int(span * min(1.0, ticks["count"] / total_ticks)))
 
-                return on_batch
+                def on_phase(phase: str) -> None:
+                    # 阶段切换立即写：拟合段（选 K/聚类/UMAP）无逐批回调，
+                    # 不强写会一直停在最后一个节流值（2026-12-04 用户实测卡 10%）
+                    if phase == "fitting":
+                        record_stream_progress(base + span, force=True)
+
+                return on_batch, on_phase
 
             def frozen_scope_batches():
                 yield from iter_scope_batches(
@@ -372,6 +382,8 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                             # build_weighted_clusters_streaming 返回单个 ClusterArtifact
                             # （与 build_streaming_cluster_artifact_from_package 的
                             # (artifact, payload) 元组不同）——payload 由 asdict 现做
+                            discovery_batch_cb, discovery_phase_cb = progress_on_batches(10, 28)
+                            cluster_method_value = str(configuration.get("cluster_method") or "weighted_kmeans")
                             frozen_cluster_artifact = build_weighted_clusters_streaming(
                                 cluster_source_batches,
                                 None,
@@ -379,9 +391,15 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                                 seed=int(configuration.get("random_seed", 42)),
                                 task_revision=preview.task_revision,
                                 total_sample_count=sample_scope_count,
-                                on_batch=progress_on_batches(10, 50),
-                                cluster_method=str(configuration.get("cluster_method") or "weighted_kmeans"),
+                                on_batch=discovery_batch_cb,
+                                on_phase=discovery_phase_cb,
+                                cluster_method=cluster_method_value,
                                 importance_method_hint="uniform",
+                                # 密度路线（UMAP+HDBSCAN）必须持久化拟合束：分配阶段
+                                # 按 artifact.model_ref 加载 umap/hdbscan 做批量变换，
+                                # 缺 model_ref 会 CLUSTER_MODEL_UNAVAILABLE（2026-12-04
+                                # 用户实测 v6+umap_hdbscan 发现成功但分配必炸）
+                                model_store=_persist_cluster_model_bundle if cluster_method_value != "weighted_kmeans" else None,
                             )
                             frozen_cluster_payload = asdict(frozen_cluster_artifact)
                         except StrategyConfigError:
@@ -422,6 +440,7 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                                 yield tuple(sample_id_batch), _replay_feature_frame(model_package, frame)
 
                         try:
+                            model_batch_cb, model_phase_cb = progress_on_batches(10, 28)
                             frozen_cluster_artifact, frozen_cluster_payload = (
                                 build_streaming_cluster_artifact_from_package(
                                     model_package,
@@ -429,7 +448,8 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                                     seed=int(configuration.get("random_seed", 42)),
                                     task_revision=preview.task_revision,
                                     total_sample_count=sample_scope_count,
-                                    on_batch=progress_on_batches(10, 50),
+                                    on_batch=model_batch_cb,
+                                    on_phase=model_phase_cb,
                                     cluster_method=str(configuration.get("cluster_method") or "weighted_kmeans"),
                                 )
                             )
@@ -500,8 +520,15 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                             )
                         except (ValueError, TypeError, KeyError) as error:
                             code = str(error).split(":", 1)[0]
+                            # 原始错误透出（此前只给固定文案，用户无法区分
+                            # 模型束缺失/特征缺失/数值不合规等真实原因）
+                            logger.warning(
+                                "preview cluster assignment failed: code=%s", code,
+                                exc_info=True,
+                            )
                             raise StrategyConfigError(
-                                "frozen cluster artifact cannot assign this preview batch",
+                                "frozen cluster artifact cannot assign this preview batch"
+                                + f"（原始错误：{str(error)[:160]}）",
                                 code if code.startswith("CLUSTER_") else "CLUSTERING_FAILED",
                             ) from error
                         assigned_by_id = dict(zip(assign_rows.keys(), cluster_ids))

@@ -380,12 +380,22 @@ def assign_clusters_from_artifact(frame: pd.DataFrame, artifact: ClusterArtifact
         bundle = _load_cluster_model_bundle(artifact.model_ref)
         try:
             embedding = np.asarray(bundle["umap"].transform(weighted), dtype=float)
-            labels, _strengths = _hdbscan.approximate_predict(bundle["clusterer"], embedding)
-            labels = np.asarray(labels, dtype=int)
         except Exception as error:
             raise ValueError("CLUSTER_MODEL_UNAVAILABLE") from error
-        if labels.shape[0] != matrix.shape[0]:
+        if embedding.shape[0] != matrix.shape[0]:
             raise ValueError("CLUSTER_MODEL_UNAVAILABLE")
+        # UMAP transform 对远离训练分布/无有效近邻的点会输出 NaN（近邻加权
+        # 归零）——approximate_predict 的 KD 树查询对非有限值直接崩（2026-12-04
+        # 用户实测 v6+umap_hdbscan 分配必炸）。NaN 行按密度噪声（-1→无簇→
+        # 兜底值/needs_review）处理，与噪声样本同语义，不炸整批。
+        finite_mask = np.isfinite(embedding).all(axis=1)
+        labels = np.full(matrix.shape[0], -1, dtype=int)
+        if finite_mask.any():
+            try:
+                predicted, _strengths = _hdbscan.approximate_predict(bundle["clusterer"], embedding[finite_mask])
+                labels[finite_mask] = np.asarray(predicted, dtype=int)
+            except Exception as error:
+                raise ValueError("CLUSTER_MODEL_UNAVAILABLE") from error
         return tuple(int(value) for value in labels)
 
     centers = np.asarray(artifact.centers, dtype=float)
@@ -705,6 +715,7 @@ def build_weighted_clusters_streaming(
     feature_importance: Mapping[str, float] | Sequence[float] | None = None,
     importance_method_hint: str | None = None,
     on_batch: Callable[[], None] | None = None,
+    on_phase: Callable[[str], None] | None = None,
     cluster_method: str = CLUSTER_METHOD_WEIGHTED_KMEANS,
     model_store: Callable[[dict], str] | None = None,
 ) -> ClusterArtifact:
@@ -843,6 +854,12 @@ def build_weighted_clusters_streaming(
             collector.add(sample_id, vector)
         if on_batch is not None:
             on_batch()
+
+    # 流式读取/加权遍完成，进入纯计算段（轮廓系数选 K / KMeans / UMAP+HDBSCAN
+    # 拟合）——该段没有逐批回调，调用方借此推进阶段进度（2026-12-04 用户反馈
+    # 小数据集流式遍在节流窗口内跑完，进度一直停在 10% 直到拟合结束）
+    if on_phase is not None:
+        on_phase("fitting")
 
     if density_rows is not None:
         if not weighted_space_has_distinct:
