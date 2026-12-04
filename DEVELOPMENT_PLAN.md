@@ -2498,3 +2498,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 ⑤ 依赖 446 包：离线库 1 匹配（未列名，待核）+433 未知；门禁侧 trivy/npm audit/pip audit 已由六绿 CI 实证清零。
 
 **结论纪律**：不作「项目完全安全」结论。**遗留收口（同日复核）**：①temp_test 排除确无仓库侧配置点——scan contract 无 scope 字段，`security_scan_start` 参数仅 project/depth/focusFiles/outputDir，排除属扫描器/插件侧能力（仓库侧 `.gitignore` 已含 temp_test/ 但扫描器按文件系统收集）；不动 `.mimosa` 运行态（finding-ledger 手改有 hook 死锁前科）。②离线 advisory 1 条匹配无落点：findings.json 无依赖类条目（kinds 仅 business-logic/static/cross-file）、扫描器未列包名不可复核；独立证据=六绿 run 密封 pip-audit 148 包零漏洞 + 门禁 trivy/npm audit 清零——风险敞口已被 CI 门禁覆盖，判定为扫描器离线库低置信匹配、不跟进。
+
+## 2026-12-04 temp_test 历史产物清理：扫描降噪 340→60（用户批准清单）
+
+**配置面定论**：Mimosa 在此安装形态下无任何用户可达的路径排除配置——MCP 参数、`contracts/scan-profiles.json`（仅 gate/audit 两 profile 无路径过滤）、密封引擎（AES-256-GCM+protected-loader，不可逆向）、README 环境变量清单（全为 hook 行为开关）、manifest/marketplace/DELIVERY（无 userConfig schema）逐面查证；本机亦无独立 CLI 安装。等效手段＝清理噪音源文件。
+
+**清理**（用户批准清单，temp_test ~3.4G→364M）：删 `test-suite/`(3.1G，run_suite 临时区内嵌整仓快照=286 条噪音主力)、`win-drill/`(29M r19 演练副本)、全部历史批次产物目录（b12/b13/b17/pw_ev/sec_ev*/gate_sec*_unpack/stale-previews/tmp*/ci_*_ev 等）、frontend-dist 旧构建产物、顶层散的 CI 轮询 log/json；保留 320 个散文件工具脚本（含 git 零副本的 seed_synthetic_line_data.js/m1_rehearsal_synthetic.js/update-portal-image.sh 等）、wolfi-*.tar.gz 豁免核查数据源、torch-addon 轮子缓存。**已知残留**：`test-suite/1787105442|5466/system_test_dag/test_databus_*` 两个 36K 空壳目录 ACL 死锁（连 ACL 都不可读，takeown/icacls/PowerShell/WSL root/`\\?\` 前缀全失败；即 coverage `readFailures: 2` 来源）——扫描器读不进故不产 finding，留待 WSL 重启后顺手删，勿再耗轮次强攻。
+
+**验证**：重跑 deep 扫描（scan `…97177486b50e`，seal `sha256:ab9b80dc…ed3b`）：finding **340→60**（high 28/medium 30/low 2；ml-platform 51+packaging 3+temp_test 6），真仓 54 条与上轮复核基准逐项一致（复核结论不变）；temp_test 残留 6 条全部来自批准保留的两个 M1 播种脚本（fetch 调 localhost API 本为脚本功能，本地工具性质，非风险）。
