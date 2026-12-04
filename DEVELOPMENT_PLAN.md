@@ -2497,4 +2497,4 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 ④ 反序列化 30 处（2 high：model_port.py:34、vector_store.py:255）：平台密封工件的 joblib/pickle 加载，11-03 HMAC 密封+结构白名单防线覆盖，已知设计面。
 ⑤ 依赖 446 包：离线库 1 匹配（未列名，待核）+433 未知；门禁侧 trivy/npm audit/pip audit 已由六绿 CI 实证清零。
 
-**结论纪律**：不作「项目完全安全」结论。**遗留**：temp_test 排除需 Mimosa 扫描器侧配置（仓库侧不动 `.mimosa` 运行态——手改 finding-ledger 有 hook 死锁前科）；离线 advisory 那 1 条匹配待人工核对包名。
+**结论纪律**：不作「项目完全安全」结论。**遗留收口（同日复核）**：①temp_test 排除确无仓库侧配置点——scan contract 无 scope 字段，`security_scan_start` 参数仅 project/depth/focusFiles/outputDir，排除属扫描器/插件侧能力（仓库侧 `.gitignore` 已含 temp_test/ 但扫描器按文件系统收集）；不动 `.mimosa` 运行态（finding-ledger 手改有 hook 死锁前科）。②离线 advisory 1 条匹配无落点：findings.json 无依赖类条目（kinds 仅 business-logic/static/cross-file）、扫描器未列包名不可复核；独立证据=六绿 run 密封 pip-audit 148 包零漏洞 + 门禁 trivy/npm audit 清零——风险敞口已被 CI 门禁覆盖，判定为扫描器离线库低置信匹配、不跟进。
