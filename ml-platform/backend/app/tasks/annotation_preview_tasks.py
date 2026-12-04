@@ -400,6 +400,7 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                                 # 缺 model_ref 会 CLUSTER_MODEL_UNAVAILABLE（2026-12-04
                                 # 用户实测 v6+umap_hdbscan 发现成功但分配必炸）
                                 model_store=_persist_cluster_model_bundle if cluster_method_value != "weighted_kmeans" else None,
+                                cluster_params=configuration.get("cluster_params"),
                             )
                             frozen_cluster_payload = asdict(frozen_cluster_artifact)
                         except StrategyConfigError:
@@ -451,6 +452,7 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                                     on_batch=model_batch_cb,
                                     on_phase=model_phase_cb,
                                     cluster_method=str(configuration.get("cluster_method") or "weighted_kmeans"),
+                                    cluster_params=configuration.get("cluster_params"),
                                 )
                             )
                         except StrategyConfigError:

@@ -492,6 +492,21 @@ export default function DataAnnotationPage() {
   const [genericModelVersionId, setGenericModelVersionId] = useState("");
   const [genericClustering, setGenericClustering] = useState(false);
   const [genericClusterMethod, setGenericClusterMethod] = useState<"weighted_kmeans" | "umap_hdbscan">("weighted_kmeans");
+  // 密度聚类（UMAP+HDBSCAN）可选参数覆盖：留空用平台默认（2026-12-04 用户
+  // 拍板：固定参数对不同粒度的数据不合理）。值为字符串，提交前转数字校验
+  const [genericClusterParams, setGenericClusterParams] = useState<Record<string, string>>({});
+
+  const buildClusterParams = (): { params?: Record<string, number>; error?: string } => {
+    const params: Record<string, number> = {};
+    for (const [key, raw] of Object.entries(genericClusterParams)) {
+      const text = String(raw).trim();
+      if (!text) continue;
+      const numeric = Number(text);
+      if (!Number.isFinite(numeric)) return { error: `密度聚类参数「${key}」必须是数字` };
+      params[key] = numeric;
+    }
+    return { params: Object.keys(params).length ? params : undefined };
+  };
   // 聚类特征来源：raw=原始数据列等权（默认，不依赖模型）；model=模型特征空间按模型重要性加权
   const [genericClusterSource, setGenericClusterSource] = useState<"raw" | "model">("raw");
   const [genericSourceUpdating, setGenericSourceUpdating] = useState(false);
@@ -508,6 +523,7 @@ export default function DataAnnotationPage() {
     const visibleColumns = Array.isArray(snapshot.visible_columns) ? snapshot.visible_columns.map(String) : [];
     setGenericSourceUpdating(true);
     try {
+      const clusterParamsBuilt = buildClusterParams();
       const updated = await updateGenericAnnotationTaskConfiguration(task.id, {
         task_revision: task.task_revision,
         name: task.name,
@@ -518,6 +534,7 @@ export default function DataAnnotationPage() {
           cluster_discovery: true,
           cluster_method: genericClusterMethod,
           cluster_source: nextSource,
+          ...(clusterParamsBuilt.params ? { cluster_params: clusterParamsBuilt.params } : {}),
         },
       });
       setGenericDiscoveryTask({ ...updated, preview: null });
@@ -1326,6 +1343,7 @@ export default function DataAnnotationPage() {
     setGenericModelVersionId("");
     setGenericClustering(false);
     setGenericClusterMethod("weighted_kmeans");
+    setGenericClusterParams({});
     resetGenericScopeDraft();
     setGenericAutomaticDraft(createAutomaticStrategyDraft([]));
     setGenericAutoSchema(null);
@@ -1517,6 +1535,19 @@ export default function DataAnnotationPage() {
         && JSON.stringify(item.sample_scope || {}) === JSON.stringify(sampleScope)
       );
       let task: AnnotationTask;
+      const clusterParamsBuilt = buildClusterParams();
+      if (clusterParamsBuilt.error) {
+        setGenericCreating(false);
+        message.error(clusterParamsBuilt.error);
+        return;
+      }
+      const clusterConfiguration = {
+        clustering: true,
+        cluster_discovery: true,
+        cluster_method: genericClusterMethod,
+        cluster_source: genericClusterSource,
+        ...(clusterParamsBuilt.params ? { cluster_params: clusterParamsBuilt.params } : {}),
+      };
       if (reusable) {
         const updated = await updateGenericAnnotationTaskConfiguration(reusable.id, {
           task_revision: reusable.task_revision,
@@ -1525,7 +1556,7 @@ export default function DataAnnotationPage() {
           instructions: genericInstructions,
           completion_criteria: genericCompletionCriteria,
           due_at: genericDueAt ? new Date(`${genericDueAt}T23:59:59`).toISOString() : null,
-          configuration: { clustering: true, cluster_discovery: true, cluster_method: genericClusterMethod, cluster_source: genericClusterSource },
+          configuration: clusterConfiguration,
         });
         task = updated;
         if (updated.name && updated.name !== genericTaskName.trim()) {
@@ -1545,7 +1576,7 @@ export default function DataAnnotationPage() {
           instructions: genericInstructions,
           completion_criteria: genericCompletionCriteria,
           due_at: genericDueAt ? new Date(`${genericDueAt}T23:59:59`).toISOString() : null,
-          configuration: { clustering: true, cluster_discovery: true, cluster_method: genericClusterMethod, cluster_source: genericClusterSource },
+          configuration: clusterConfiguration,
           field_descriptions: genericFieldDescriptions,
         }, createUuid());
         notifyAutoRenamedTask(task, genericTaskName.trim());
@@ -2572,6 +2603,37 @@ export default function DataAnnotationPage() {
                 : (lang === "zh" ? "默认路线：全范围有界流式，K 由轮廓系数自动选择。" : "Default route: bounded streaming, silhouette-selected K.")}
             </small>
           </div>}
+          {genericClustering && genericClusterMethod === "umap_hdbscan" && (
+            <div className="data-annotation__setup-field" aria-label="密度聚类参数">
+              <label>密度聚类参数（可选，留空用默认）</label>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                {[
+                  { key: "n_neighbors", label: "近邻数", placeholder: "15" },
+                  { key: "min_dist", label: "最小间距", placeholder: "0.1" },
+                  { key: "n_components", label: "嵌入维度", placeholder: "8" },
+                  { key: "min_cluster_size", label: "最小簇规模", placeholder: "20" },
+                  { key: "min_samples", label: "核心点数", placeholder: "5" },
+                ].map((item) => (
+                  <label key={item.key} style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 2 }}>
+                    {item.label}
+                    <input
+                      aria-label={`密度聚类参数 ${item.label}`}
+                      value={genericClusterParams[item.key] ?? ""}
+                      placeholder={item.placeholder}
+                      disabled={!!genericDiscoveryTask}
+                      onChange={(event) => setGenericClusterParams((current) => ({ ...current, [item.key]: event.target.value }))}
+                      style={{ width: 96 }}
+                    />
+                  </label>
+                ))}
+              </div>
+              <small>
+                {lang === "zh"
+                  ? "簇数过多时调大「最小簇规模」和「核心点数」可得到更少更大的簇；改参数后需重新生成预览（默认值：15 / 0.1 / 8 / 20 / 5）。"
+                  : "Raise min cluster size / core points to get fewer, larger clusters; changing params requires regenerating the preview (defaults: 15 / 0.1 / 8 / 20 / 5)."}
+              </small>
+            </div>
+          )}
           {genericFinalPreviewId && genericDiscoveryTask ? (
             <div className="data-annotation__setup-field" aria-label="最终预览">
               <label>最终预览</label>

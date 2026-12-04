@@ -2588,3 +2588,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：向导完成态簇预览上方新增「簇数过多提示」（>60 簇触发，role=alert）：说明簇数过多=粒度过细、逐簇映射难维护，建议改用加权 KMeans（同数据通常个位数簇）或按条件筛选缩小样本范围。**不擅改算法默认值**（20/5 按报告级数据调的，提示只给决策依据，调参需用户拍板）。
 
 **测试**：tsc 零错误+前端 59 过；frontend 重建部署 bundle 标记已验。
+
+## 2026-12-04 密度聚类参数可配（用户拍板：固定参数对不同粒度数据不合理）
+
+**背景**：UMAP+HDBSCAN 五参数（n_neighbors=15/min_dist=0.1/n_components=8/min_cluster_size=20/min_samples=5）原为代码常量仅小范围收缩，向导/API 均不可调。参数对照：n_neighbors=15、min_dist=0.1 与 UMAP 库默认一致；n_components=8（库默认 2）、min_cluster_size=20（库默认 5）、min_samples=5（库默认 None→min_cluster_size）为人为选定（标注场景调优）。
+
+**实现**：①weighted_clustering 新增 CLUSTER_PARAM_SPECS（五键+区间：n_neighbors 2-200/min_dist 0-0.99/n_components 2-64/min_cluster_size 2-5万/min_samples 1-500）与 `_cluster_param_value` 校验器；`_fit_umap_hdbscan` 接受覆盖后仍走小范围收缩夹紧（数据上限不让位）；两个 builder（streaming/内存）签名加 cluster_params。②generic_tasks `_validated_cluster_params`：未知键/越界/不可解析 StrategyConfigError CLUSTER_PARAMS_INVALID（fail-closed），清洗后归一化回写 configuration（配置哈希随参数变化=新 revision 语义自然成立）；create/PUT 两路接入。③preview 任务两分支透传 configuration.cluster_params；build_streaming_cluster_artifact_from_package 转发。④前端：UMAP 方式下渲染「密度聚类参数（可选，留空用默认）」五行输入（占位符=默认值+调参提示），buildClusterParams 非数字前端拦截，三处载荷（新建/复用 PUT/来源切换 PUT）携带 cluster_params；openSetup 与弱监督切换重置。
+
+**测试**：umap 套件新增参数生效用例（覆盖值入档 fit_params 25/8/10 实证+越界服务层抛错+API 层未知键/越界/清洗/None 四断言）106 过；task_state_api+strategies 75 过；前端 59 过+双端 tsc 零错误。注意：未知键拒绝在 API 层（服务层只读已知键）；pytest.raises(match=) 匹配消息文本非错误码。
+
+**部署**：WSL Docker 停容器通道卡死（docker stop/rm -f 挂起）→ wsl --shutdown 打破后 WSL 进入崩溃循环（uptime 归零反复重启，16 容器齐启挤内存触发已知循环）——两轮 shutdown+静默等待后 docker 可用但引擎仍不稳；参数生效的活体端到端验证待栈稳定后补做（单测已覆盖逻辑）。frontend 强制重建后 bundle 标记（密度聚类参数/簇数过多提示）已验；backend/worker 镜像含 CLUSTER_PARAM_SPECS/cluster_params 透传已验（grep 容器内源文件）。

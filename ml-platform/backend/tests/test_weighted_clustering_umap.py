@@ -189,3 +189,60 @@ def test_noise_cluster_ids_survive_decision_construction():
     )
     validate_strategy_config(config, LabelSchemaContract([]))
     assert config.cluster_method == "umap_hdbscan"
+
+
+def test_umap_hdbscan_cluster_params_override_reaches_fit(tmp_path, monkeypatch):
+    """密度聚类参数可选覆盖（2026-12-04 用户拍板：固定参数对不同粒度数据
+    不合理）：cluster_params 传入的 min_cluster_size/min_samples/n_neighbors
+    必须真实生效（fit_params 入档）；越界/未知键 CLUSTER_PARAMS_INVALID。"""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "artifact_storage_dir", str(tmp_path))
+    frame = _two_blobs(count_per_blob=40)
+    sample_ids = [f"s-{index}" for index in range(len(frame))]
+
+    def batches():
+        half = len(frame) // 2
+        yield tuple(sample_ids[:half]), frame.iloc[:half]
+        yield tuple(sample_ids[half:]), frame.iloc[half:]
+
+    artifact = build_weighted_clusters_streaming(
+        batches,
+        _ImportanceModel(),
+        type("Contract", (), {"feature_columns": ("feature_a", "feature_b")})(),
+        seed=7,
+        total_sample_count=len(frame),
+        cluster_method=CLUSTER_METHOD_UMAP_HDBSCAN,
+        model_store=_store(tmp_path),
+        cluster_params={"min_cluster_size": 25, "min_samples": 8, "n_neighbors": 10},
+    )
+    fit_params = dict(artifact.preprocessing["fit_params"])
+    assert fit_params["min_cluster_size"] == 25
+    assert fit_params["min_samples"] == 8
+    assert fit_params["n_neighbors"] == 10
+
+    # 越界值在服务层抛 CLUSTER_PARAMS_INVALID；未知键在 API 层拦截
+    # （服务层只读取五个已知键，多余键用默认值）
+    with pytest.raises(ValueError, match="CLUSTER_PARAMS_INVALID"):
+        build_weighted_clusters_streaming(
+            batches,
+            _ImportanceModel(),
+            type("Contract", (), {"feature_columns": ("feature_a", "feature_b")})(),
+            seed=7,
+            total_sample_count=len(frame),
+            cluster_method=CLUSTER_METHOD_UMAP_HDBSCAN,
+            model_store=_store(tmp_path),
+            cluster_params={"min_cluster_size": 0},
+        )
+
+    from app.api.generic_tasks import _validated_cluster_params
+    from app.services.annotation_strategies import StrategyConfigError
+
+    with pytest.raises(StrategyConfigError, match="out of range or not a number"):
+        _validated_cluster_params({"min_cluster_size": 0})
+    with pytest.raises(StrategyConfigError, match="unknown cluster params"):
+        _validated_cluster_params({"unknown_key": 3})
+    cleaned = _validated_cluster_params({"min_cluster_size": 25, "min_samples": 8})
+    assert cleaned == {"min_cluster_size": 25, "min_samples": 8}
+    assert _validated_cluster_params(None) is None
+    assert _validated_cluster_params({}) is None

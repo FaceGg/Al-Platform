@@ -473,6 +473,38 @@ def _validate_output_contract_label_schema(db: Session, schema: LabelSchema, con
         )
 
 
+def _validated_cluster_params(raw: object) -> dict[str, object] | None:
+    """密度聚类（UMAP+HDBSCAN）可选参数覆盖校验（2026-12-04 用户拍板：固定
+    参数对不同粒度的数据不合理）。仅接受五个已知键且在允许区间内——未知键
+    （拼写错误）与越界值一律 CLUSTER_PARAMS_INVALID（fail-closed，避免静默
+    忽略用户意图）。"""
+    from app.services.weighted_clustering import CLUSTER_PARAM_SPECS, _cluster_param_value
+
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise StrategyConfigError("cluster params must be an object", "CLUSTER_PARAMS_INVALID")
+    unknown = [str(key) for key in raw if str(key) not in CLUSTER_PARAM_SPECS]
+    if unknown:
+        raise StrategyConfigError(
+            f"unknown cluster params: {', '.join(unknown)}",
+            "CLUSTER_PARAMS_INVALID",
+        )
+    cleaned: dict[str, object] = {}
+    for key in CLUSTER_PARAM_SPECS:
+        value = raw.get(key)
+        if value in (None, ""):
+            continue
+        try:
+            cleaned[key] = _cluster_param_value({key: value}, key)
+        except ValueError as error:
+            raise StrategyConfigError(
+                f"cluster param {key} out of range or not a number",
+                "CLUSTER_PARAMS_INVALID",
+            ) from error
+    return cleaned or None
+
+
 def _validate_automatic_configuration(
     db: Session,
     task: GenericAnnotationTask | None,
@@ -982,6 +1014,13 @@ def create_generic_annotation_task(
                     commit=False,
                 )
             configuration = _automatic_configuration(configuration, model_version, output_contract)
+            # 密度聚类可选参数覆盖：清洗校验后回写（快照携带归一化值，配置哈希
+            # 随参数变化——改参数=新 revision 语义自然成立）
+            cluster_params_clean = _validated_cluster_params(configuration.get("cluster_params"))
+            if cluster_params_clean is not None:
+                configuration["cluster_params"] = cluster_params_clean
+            else:
+                configuration.pop("cluster_params", None)
             _validate_automatic_configuration(
                 db,
                 None,
@@ -1185,6 +1224,12 @@ def update_generic_annotation_task_configuration(
             except StrategyConfigError as error:
                 raise _contract_error(request, error.code, str(error), status_code=422) from error
         try:
+            if configuration.get("cluster_params") is not None:
+                cluster_params_clean = _validated_cluster_params(configuration.get("cluster_params"))
+                if cluster_params_clean is not None:
+                    configuration["cluster_params"] = cluster_params_clean
+                else:
+                    configuration.pop("cluster_params", None)
             _validate_automatic_configuration(
                 db,
                 task,

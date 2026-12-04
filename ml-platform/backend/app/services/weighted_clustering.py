@@ -650,11 +650,40 @@ def _persist_cluster_model_bundle(bundle: dict) -> str:
     return reference
 
 
+CLUSTER_PARAM_SPECS: dict[str, tuple[type, float, float]] = {
+    # key: (类型, 下限, 上限)——向导可选覆盖（2026-12-04 用户拍板：固定参数
+    # 对不同粒度的数据不合理）；越界/未知键/不可解析一律 CLUSTER_PARAMS_INVALID
+    "n_neighbors": (int, 2, 200),
+    "min_dist": (float, 0.0, 0.99),
+    "n_components": (int, 2, 64),
+    "min_cluster_size": (int, 2, 50_000),
+    "min_samples": (int, 1, 500),
+}
+
+
+def _cluster_param_value(params: Mapping[str, object] | None, key: str) -> float | int | None:
+    spec = CLUSTER_PARAM_SPECS.get(key)
+    if spec is None:
+        raise ValueError("CLUSTER_PARAMS_INVALID")
+    raw = (params or {}).get(key)
+    if raw is None or raw == "":
+        return None
+    value_type, low, high = spec
+    try:
+        value = value_type(raw)
+    except (TypeError, ValueError):
+        raise ValueError("CLUSTER_PARAMS_INVALID") from None
+    if not np.isfinite(value) or value < low or value > high:
+        raise ValueError("CLUSTER_PARAMS_INVALID")
+    return value
+
+
 def _fit_umap_hdbscan(
     weighted_matrix: np.ndarray,
     *,
     seed: int,
     model_store: Callable[[dict], str] | None,
+    cluster_params: Mapping[str, object] | None = None,
 ) -> tuple[np.ndarray, int, int, str | None, dict[str, object], np.ndarray]:
     """Fit UMAP+HDBSCAN on the full weighted matrix.
 
@@ -664,17 +693,22 @@ def _fit_umap_hdbscan(
     The 8-D embedding is returned so the preview scatter can show the space
     clustering actually ran in (PCA of the original space interleaves clusters
     and misleads visual inspection).
+    Hyper-parameters may be overridden per task via cluster_params (validated
+    against CLUSTER_PARAM_SPECS); overrides are applied BEFORE the small-scope
+    shrink so data limits still cap impossible values.
     """
     if not UMAP_HDBSCAN_AVAILABLE:
         raise ValueError("CLUSTER_METHOD_UNAVAILABLE")
     count = int(weighted_matrix.shape[0])
-    n_neighbors = min(UMAP_HDBSCAN_N_NEIGHBORS, max(2, count - 1))
-    min_cluster_size = min(UMAP_HDBSCAN_MIN_CLUSTER_SIZE, max(2, count // 3))
-    min_samples = min(UMAP_HDBSCAN_MIN_SAMPLES, max(1, min_cluster_size - 1))
+    n_neighbors = min(_cluster_param_value(cluster_params, "n_neighbors") or UMAP_HDBSCAN_N_NEIGHBORS, max(2, count - 1))
+    min_cluster_size = min(_cluster_param_value(cluster_params, "min_cluster_size") or UMAP_HDBSCAN_MIN_CLUSTER_SIZE, max(2, count // 3))
+    min_samples = min(_cluster_param_value(cluster_params, "min_samples") or UMAP_HDBSCAN_MIN_SAMPLES, max(1, min_cluster_size - 1))
+    n_components_override = _cluster_param_value(cluster_params, "n_components")
+    min_dist_override = _cluster_param_value(cluster_params, "min_dist")
     reducer = _umap.UMAP(
-        n_components=UMAP_HDBSCAN_N_COMPONENTS,
+        n_components=int(min(n_components_override or UMAP_HDBSCAN_N_COMPONENTS, max(2, count - 1))),
         n_neighbors=n_neighbors,
-        min_dist=UMAP_HDBSCAN_MIN_DIST,
+        min_dist=float(min_dist_override if min_dist_override is not None else UMAP_HDBSCAN_MIN_DIST),
         random_state=seed,
         n_jobs=1,
         transform_seed=seed,
@@ -718,6 +752,7 @@ def build_weighted_clusters_streaming(
     on_phase: Callable[[str], None] | None = None,
     cluster_method: str = CLUSTER_METHOD_WEIGHTED_KMEANS,
     model_store: Callable[[dict], str] | None = None,
+    cluster_params: Mapping[str, object] | None = None,
 ) -> ClusterArtifact:
     """Fit weighted clusters from repeatable bounded source batches.
 
@@ -871,6 +906,7 @@ def build_weighted_clusters_streaming(
             full_matrix,
             seed=seed,
             model_store=model_store,
+            cluster_params=cluster_params,
         )
         weights = {column: float(value) for column, value in zip(columns, raw_importance)}
         preprocessing = {
@@ -1012,6 +1048,7 @@ def build_weighted_clusters(
     importance_method_hint: str | None = None,
     cluster_method: str = CLUSTER_METHOD_WEIGHTED_KMEANS,
     model_store: Callable[[dict], str] | None = None,
+    cluster_params: Mapping[str, object] | None = None,
 ) -> ClusterArtifact:
     if cluster_method not in CLUSTER_METHODS:
         raise ValueError("CLUSTER_METHOD_INVALID")
@@ -1046,6 +1083,7 @@ def build_weighted_clusters(
             weighted,
             seed=seed,
             model_store=model_store,
+            cluster_params=cluster_params,
         )
         weights = {column: float(value) for column, value in zip(columns, raw_importance)}
         preprocessing = {
