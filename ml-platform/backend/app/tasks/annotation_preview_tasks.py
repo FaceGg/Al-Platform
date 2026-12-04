@@ -11,12 +11,15 @@ import re
 import pandas as pd
 from sqlalchemy import and_, or_
 
+import logging
 import re
 
 import pandas as pd
 from sqlalchemy import and_, or_
 
 from app.database import SessionLocal
+
+logger = logging.getLogger(__name__)
 
 # 聚类失败的中文错误映射（预览失败信息向用户透出，向导直接显示）
 _CLUSTER_ERROR_MESSAGES = {
@@ -346,9 +349,14 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                             raise
                         except (ValueError, TypeError, KeyError, AttributeError) as error:
                             code = str(error).split(":", 1)[0]
+                            # 原始错误透出到 worker 日志（通用映射会掩盖真实原因）
+                            logger.warning(
+                                "preview clustering failed: code=%s", code,
+                                exc_info=True,
+                            )
                             message = _CLUSTER_ERROR_MESSAGES.get(
                                 code, "weighted clustering cannot complete for this task range"
-                            )
+                            ) + f"（原始错误：{str(error)[:160]}）"
                             raise StrategyConfigError(message, code if code.startswith(("CLUSTER_", "FEATURE_IMPORTANCE_")) else "CLUSTERING_FAILED") from error
                     else:
                         # 模型特征空间模式：无监督模型没有特征重要性——直接明确
@@ -390,9 +398,14 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                             raise
                         except (ValueError, TypeError, KeyError, AttributeError) as error:
                             code = str(error).split(":", 1)[0]
+                            # 原始错误透出到 worker 日志（通用映射会掩盖真实原因）
+                            logger.warning(
+                                "preview clustering failed: code=%s", code,
+                                exc_info=True,
+                            )
                             message = _CLUSTER_ERROR_MESSAGES.get(
                                 code, "weighted clustering cannot complete for this task range"
-                            )
+                            ) + f"（原始错误：{str(error)[:160]}）"
                             raise StrategyConfigError(message, code if code.startswith(("CLUSTER_", "FEATURE_IMPORTANCE_")) else "CLUSTERING_FAILED") from error
 
                 needs_review_count = 0
