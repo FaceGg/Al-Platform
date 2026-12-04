@@ -772,6 +772,72 @@ describe("DataAnnotationPage", () => {
     expect(automlPayload).not.toHaveProperty("model_artifact_id");
   });
 
+  it("allows renaming model-output label columns and binds the renamed schema on create", async () => {
+    // 2026-12-04 用户需求：弱监督=否的自动任务标签列名称可选修改（机器键保持
+    // 契约键，标签名称=验收生成数据版本的物理列名）；不保存则维持默认列名。
+    datasetVersions.mockResolvedValue([{
+      id: "version-1",
+      project_id: "project-1",
+      version: 1,
+      status: "ready",
+      row_count: 2,
+      column_count: 2,
+      columns: [{ name: "feature", dtype: "float", nullable: false, position: 0 }],
+    }]);
+    modelVersions.mockResolvedValue([{
+      id: "model-version-1",
+      registered_model_id: "registered-1",
+      model_name: "模型一",
+      version_number: 1,
+      algorithm: "RandomForestClassifier",
+      feature_schema: [{ name: "feature", dtype: "float64" }],
+      output_contract: {
+        model_version_id: "model-version-1",
+        registered_model_id: "registered-1",
+        model_name: "模型一",
+        version_number: 1,
+        columns: [{ machine_key: "label", display_name: "label", value_type: "int", required: true }],
+        contract_hash: "contract-hash-1",
+      },
+    }]);
+    post.mockImplementation((url: string) => {
+      if (url === "/annotations/label-schemas") return Promise.resolve({ data: { id: "schema-9", project_id: "project-1", name: "labels", version: 1 } });
+      return Promise.resolve({ data: {} });
+    });
+
+    render(
+      <MemoryRouter>
+        <AntApp><DataAnnotationPage /></AntApp>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
+    fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "改名任务" } });
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    // 改名卡片按契约预填
+    const nameInput = await screen.findByLabelText("标签列名称 1");
+    expect(nameInput).toHaveValue("label");
+    fireEvent.change(nameInput, { target: { value: "异常评分" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存标签名称" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/annotations/label-schemas", expect.objectContaining({
+      columns: [{ machine_key: "label", display_name: "异常评分", value_type: "int", required: true }],
+    })));
+    // 冻结契约摘要的输出列跟随改名
+    expect(await screen.findByText("异常评分")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "创建通用任务" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith(
+      "/annotation-tasks",
+      expect.objectContaining({
+        model_version_id: "model-version-1",
+        label_schema_id: "schema-9",
+        configuration: { clustering: false, strategy: "model" },
+      }),
+      expect.anything(),
+    ));
+  });
+
   it("keeps polling the cluster preview until it finishes and constrains the strategy by the label definition", async () => {
     datasetVersions.mockResolvedValue([{
       id: "version-1",

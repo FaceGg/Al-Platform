@@ -428,6 +428,51 @@ def _cluster_discovery_ids(db: Session, task: GenericAnnotationTask) -> set[str]
     return set()
 
 
+def _validate_output_contract_label_schema(db: Session, schema: LabelSchema, contract_columns: list[dict]) -> None:
+    """非聚类（模型原始输出）自动任务的标签 schema 校验：模型输出按 machine_key
+    写入标签值，schema 的 machine_key 集合与值类型必须与模型输出契约逐列一致，
+    仅 display_name（验收生成数据版本的物理列名）可改名——2026-12-04 用户需求
+    「标签列名称可选修改，不改则沿用契约」；改键/改类型会让模型输出映射失配，
+    一律拒绝（fail-closed）。"""
+    provided = db.query(LabelColumn).filter(
+        LabelColumn.schema_id == schema.id,
+    ).order_by(LabelColumn.ordinal.asc()).all()
+    contract_by_key = {str(column.get("machine_key")): column for column in contract_columns}
+    provided_by_key = {str(column.machine_key): column for column in provided}
+    if set(provided_by_key) != set(contract_by_key):
+        raise StrategyConfigError(
+            "label schema machine keys must match the model output contract exactly",
+            "AUTOMATIC_SCHEMA_CONTRACT_MISMATCH",
+        )
+    display_names: list[str] = []
+    for key, contract_column in contract_by_key.items():
+        column = provided_by_key[key]
+        if str(column.value_type) != str(contract_column.get("value_type")):
+            raise StrategyConfigError(
+                f"label column {key} value type must stay {contract_column.get('value_type')}",
+                "AUTOMATIC_SCHEMA_CONTRACT_MISMATCH",
+            )
+        # 契约枚举（如分类模型类别表）必须原样保留：标注员门户按它渲染点选值
+        contract_enum = list(contract_column.get("enum_values") or [])
+        if contract_enum != list(column.enum_values or []):
+            raise StrategyConfigError(
+                f"label column {key} enum values must match the model output contract",
+                "AUTOMATIC_SCHEMA_CONTRACT_MISMATCH",
+            )
+        name = str(column.display_name or "").strip()
+        if not name:
+            raise StrategyConfigError(
+                f"label column {key} requires a display name",
+                "AUTOMATIC_SCHEMA_CONTRACT_MISMATCH",
+            )
+        display_names.append(name)
+    if len(set(display_names)) != len(display_names):
+        raise StrategyConfigError(
+            "label display names must be unique: they become the acceptance dataset column names",
+            "AUTOMATIC_SCHEMA_CONTRACT_MISMATCH",
+        )
+
+
 def _validate_automatic_configuration(
     db: Session,
     task: GenericAnnotationTask | None,
@@ -899,19 +944,19 @@ def create_generic_annotation_task(
             output_contract = _model_output_contract(model_version, contract_columns)
             if data.label_schema_id is not None:
                 # Spec 7.1 step 5: weak-supervision (clustering) tasks may pin
-                # user-specified label columns; the model output contract stays
-                # authoritative only for non-clustering tasks (spec 7.2).
-                if not configuration.get("clustering"):
-                    raise StrategyConfigError(
-                        "automatic task labels are derived from the model output contract",
-                        "AUTOMATIC_SCHEMA_MANAGED",
-                    )
+                # user-specified label columns. Non-clustering (model raw output)
+                # tasks may also bind a user schema since 2026-12-04: the model
+                # output contract stays authoritative — machine keys and value
+                # types must match the contract exactly, only display_name (the
+                # physical acceptance column name) may be renamed.
                 schema = db.get(LabelSchema, data.label_schema_id)
                 if schema is None or schema.project_id != project_id:
                     raise StrategyConfigError(
                         "the label schema does not belong to this project",
                         "LABEL_SCHEMA_NOT_FOUND",
                     )
+                if not configuration.get("clustering"):
+                    _validate_output_contract_label_schema(db, schema, contract_columns)
             elif configuration.get("clustering"):
                 if not configuration.get("cluster_discovery"):
                     raise StrategyConfigError(
@@ -1129,6 +1174,16 @@ def update_generic_annotation_task_configuration(
             if key in configuration and configuration[key] != value:
                 raise _contract_error(request, "MODEL_VERSION_IMMUTABLE", "The automatic task model version is frozen.", status_code=422)
         configuration = {**configuration, **protected}
+        if replacement_schema is not None and not configuration.get("clustering"):
+            # 非聚类（模型原始输出）任务经 PUT 换绑 schema 时同样只允许改名：
+            # machine_key/值类型必须与冻结的模型输出契约逐列一致。
+            frozen_contract_columns = list(
+                ((protected.get("model_output_contract") or {}).get("columns")) or []
+            )
+            try:
+                _validate_output_contract_label_schema(db, replacement_schema, frozen_contract_columns)
+            except StrategyConfigError as error:
+                raise _contract_error(request, error.code, str(error), status_code=422) from error
         try:
             _validate_automatic_configuration(
                 db,

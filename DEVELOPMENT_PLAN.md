@@ -2542,3 +2542,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **测试**：前端 57 过（新增「reuses an unfinished failed discovery task」：同版本+模型+范围失败任务 PUT 复用+同任务预览+零新建 POST 断言）；后端 task_state 31 过（新增决策未落库放行/落库后仍 422 双分支用例）；双端 tsc 零错误。
 
 **真实栈端到端（拧紧项目 v6/5431 行/iforest v4）**：生成聚类预览（model 来源）→ 已复用未完成任务 toast + FEATURE_IMPORTANCE_UNAVAILABLE 失败卡片 → 点「切换为「原始数据列」重新聚类」→ 原位 PUT（rev1→2 raw）→ 同任务生成预览 → 完成（K=5，248 条弃用提示正常）→ **任务总数全程保持 2，零新建**；原失败任务「自动」变为可配置策略的 needs_review/raw（rev 2）。
+
+## 2026-12-04 弱监督=否自动任务标签列名称可选改名（用户需求：不再全部固定 anomaly）
+
+**需求**：新建自动标注任务、弱监督=否（直接用模型原始输出）时，标签列名称应支持修改（也可以不改），而不是所有任务都固定用模型输出契约的「anomaly」。用户补充：模型本身不动，只在新建任务处新增改名入口。
+
+**原状**：后端 create 端点对非聚类自动任务绑定 label_schema_id 一律拒绝（AUTOMATIC_SCHEMA_MANAGED），自动按契约列建 schema（display_name=anomaly）；验收侧物理列名=快照 label_schema 的 display_name（fail-closed 重复检查已有）。
+
+**实现**：①后端新增 `_validate_output_contract_label_schema`：绑定 schema 的 machine_key 集合、值类型、枚举值（分类类别表）必须与模型输出契约逐列一致，仅 display_name 可改名——不一致 AUTOMATIC_SCHEMA_CONTRACT_MISMATCH 拒绝（fail-closed，模型输出按 machine_key 写入不能失配）；create 与 PUT 换绑两路接入。②前端弱监督=否时渲染「标签列名称（可选修改）」卡片：按契约预填、机器键只读提示、改名后「保存标签名称」建 schema（契约同构、无约束字段，与原自动建 schema 形状一致）并显示「恢复默认列名」；创建任务时绑定该 schema，未保存则维持原行为；切换弱监督清空改名草稿与已存 schema；冻结契约摘要「输出列」跟随改名显示。
+
+**测试**：后端 task_state 31 过（新增四分支用例：改名绑定成功快照校验/机器键不一致 422/类型不一致 422/不绑定维持默认——注意 create 幂等键须每次新键，复用键会命中缓存返回首个任务）；前端 58 过（新增改名→保存 schema→创建携带 label_schema_id 全链用例）；双端 tsc 零错误。真实栈端到端：拧紧 v6/iforest v4 改名「异常评分」→任务快照 machine_key=anomaly/display_name=异常评分/float ✓→正常发布；测试任务取消后删除清理。

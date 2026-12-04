@@ -541,6 +541,9 @@ export default function DataAnnotationPage() {
   const [genericAutomaticDraft, setGenericAutomaticDraft] = useState<AutomaticStrategyDraft>(() => createAutomaticStrategyDraft([]));
   // 聚类预览后管理员可在向导第 2 步定义标签列；保存后优先于模型输出契约列参与策略配置
   const [genericAutoSchema, setGenericAutoSchema] = useState<{ id: string; columns: LabelColumnDraft[] } | null>(null);
+  // 弱监督=否（模型原始输出）任务的标签列可选改名：机器键=契约键（模型输出按
+  // 它写入，不可改），标签名称=验收生成数据版本的物理列名（2026-12-04 用户需求）
+  const [genericLabelRenames, setGenericLabelRenames] = useState<Record<string, string>>({});
   const [genericSavedStrategies, setGenericSavedStrategies] = useState<SavedAnnotationStrategy[]>([]);
   const [genericStrategyName, setGenericStrategyName] = useState("");
   const [genericImportStrategyId, setGenericImportStrategyId] = useState("");
@@ -1326,6 +1329,7 @@ export default function DataAnnotationPage() {
     resetGenericScopeDraft();
     setGenericAutomaticDraft(createAutomaticStrategyDraft([]));
     setGenericAutoSchema(null);
+    setGenericLabelRenames({});
     setGenericSavedStrategies([]);
     setGenericStrategyName("");
     setGenericImportStrategyId("");
@@ -1427,7 +1431,11 @@ export default function DataAnnotationPage() {
     }
     setGenericCreating(true);
     try {
-      const schema = labelMode === "manual" ? { id: genericManualSchema!.id } : null;
+      // 弱监督=否且保存过标签名称时绑定用户 schema（机器键=契约键，仅改名）；
+      // 未保存则沿用后端按契约自动建的 schema（默认列名）
+      const schema = labelMode === "manual"
+        ? { id: genericManualSchema!.id }
+        : (labelMode === "automatic" && !genericClustering && genericAutoSchema ? { id: genericAutoSchema.id } : null);
       const task = await createGenericAnnotationTask({
         project_id: projectId,
         dataset_version_id: genericVersionId,
@@ -1605,6 +1613,17 @@ export default function DataAnnotationPage() {
     } catch (error) {
       message.error(formatApiError(error, lang === "zh" ? "标签 schema 保存失败" : "Failed to save the label schema"));
     }
+  };
+
+  // 弱监督=否：按模型输出契约保存改名后的标签列（机器键/值类型保持契约值，
+  // 仅 display_name 可改——后端按契约逐列校验，改名只影响验收物理列名）
+  const saveContractLabelNames = async () => {
+    if (!selectedGenericModelVersion) return;
+    const columns = defaultLabelColumns(selectedGenericOutputColumns).map((column) => ({
+      ...column,
+      display_name: (genericLabelRenames[column.machine_key] ?? column.display_name).trim() || column.display_name,
+    }));
+    await saveGenericAutoSchema(columns);
   };
 
   const saveStrategyDraftToLibrary = async () => {
@@ -2428,12 +2447,53 @@ export default function DataAnnotationPage() {
             <label htmlFor="generic-weak-supervision">{copy.weakSupervision}</label>
             <select id="generic-weak-supervision" aria-label={copy.weakSupervision} value={genericClustering ? "yes" : "no"} disabled={!!genericDiscoveryTask} onChange={(event) => {
               setGenericClustering(event.target.value === "yes");
+              // 切换弱监督清掉改名草稿与已存 schema：聚类流程在发现后重新定义
+              // 标签列，模型输出流程的改名 schema 与其机器键语义不同，不能跨用
+              setGenericAutoSchema(null);
+              setGenericLabelRenames({});
             }}>
               <option value="no">{copy.weakSupervisionNo}</option>
               <option value="yes">{copy.weakSupervisionYes}</option>
             </select>
             <small>{genericClustering ? copy.clusteringOnHint : copy.clusteringOffHint}</small>
           </div>
+          {!genericClustering && selectedGenericModelVersion && (() => {
+            const contractColumns = defaultLabelColumns(selectedGenericOutputColumns);
+            return (
+              <div className="data-annotation__setup-field" aria-label="标签列名称">
+                <label>标签列名称（可选修改）</label>
+                {contractColumns.map((column, index) => {
+                  const value = genericLabelRenames[column.machine_key] ?? column.display_name;
+                  return (
+                    <div key={column.machine_key} className="data-annotation__strategy-library-row">
+                      <input
+                        aria-label={`标签列名称 ${index + 1}`}
+                        value={value}
+                        onChange={(event) => setGenericLabelRenames((current) => ({ ...current, [column.machine_key]: event.target.value }))}
+                      />
+                      <code style={{ fontSize: 12, color: "var(--text-tertiary)" }}>{column.machine_key}</code>
+                    </div>
+                  );
+                })}
+                <small>
+                  {lang === "zh"
+                    ? `模型按机器键（${selectedGenericOutputColumns.map((column) => column.machine_key).join("、")}）写入标签值，机器键不可改；左侧标签名称是验收后写入数据集的物理列名，可改为中文等。改名后点「保存标签名称」，创建任务时生效；不改名直接创建则沿用模型输出列名。`
+                    : `The model writes label values by machine key (${selectedGenericOutputColumns.map((column) => column.machine_key).join(", ")}); the display name becomes the physical dataset column after acceptance. Save renamed names to apply, or create the task as-is to keep the contract names.`}
+                </small>
+                <div className="data-annotation__strategy-library-row">
+                  <button type="button" className="ant-btn ant-btn-sm" onClick={() => { void saveContractLabelNames(); }}>
+                    {lang === "zh" ? "保存标签名称" : "Save label names"}
+                  </button>
+                  {genericAutoSchema && (
+                    <button type="button" className="ant-btn ant-btn-sm" onClick={() => { setGenericAutoSchema(null); setGenericLabelRenames({}); }}>
+                      {lang === "zh" ? "恢复默认列名" : "Reset to default names"}
+                    </button>
+                  )}
+                </div>
+                {genericAutoSchema && <small>{lang === "zh" ? `已保存：创建任务将使用以上标签名称作为数据列名（schema ${genericAutoSchema.columns.length} 列）。` : `Saved: the task will use these names as dataset columns (${genericAutoSchema.columns.length} columns).`}</small>}
+              </div>
+            );
+          })()}
           {genericClustering && (() => {
             const discoveryStatus = String(genericDiscoveryTask?.preview?.status ?? "");
             const discoveryBusy = Boolean(genericDiscoveryPreviewId) && !["completed", "ready", "failed", "cancelled"].includes(discoveryStatus);
@@ -2686,7 +2746,7 @@ export default function DataAnnotationPage() {
                 <div className="data-annotation__contract-row"><span>{lang === "zh" ? "数据版本" : "Data version"}</span><b>{selectedGenericVersion ? `${selectedGenericVersion.source_name || `v${selectedGenericVersion.version}`} · ${selectedGenericVersion.row_count} ${copy.rows}` : "—"}</b></div>
                 <div className="data-annotation__contract-row"><span>{lang === "zh" ? "模型版本" : "Model version"}</span><b>{selectedGenericModelVersion ? `${selectedGenericModelVersion.model_name} · v${selectedGenericModelVersion.version_number}` : "—"}</b></div>
                 <div className="data-annotation__contract-row"><span>{lang === "zh" ? "样本范围" : "Sample scope"}</span><b>{genericScopeMode === "all" ? copy.scopeAll : `${copy.scopeFilter} · ${genericScopeConditions.length} ${lang === "zh" ? "个条件" : "conditions"}`}</b></div>
-                <div className="data-annotation__contract-row"><span>{lang === "zh" ? "输出列" : "Output columns"}</span><b>{selectedGenericOutputColumns.length ? selectedGenericOutputColumns.map((column) => column.display_name).join(" / ") : "—"}</b></div>
+                <div className="data-annotation__contract-row"><span>{lang === "zh" ? "输出列" : "Output columns"}</span><b>{effectiveAutoColumns.length ? effectiveAutoColumns.map((column) => column.display_name).join(" / ") : "—"}</b></div>
                 <div className="data-annotation__contract-row"><span>{lang === "zh" ? "契约状态" : "Contract"}</span><b className="data-annotation__contract-status">{selectedGenericModelVersion ? (lang === "zh" ? "已冻结" : "Frozen") : "—"}</b></div>
                 <p className="data-annotation__contract-hint">{lang === "zh" ? "第 1 步已锁定的信息在此常驻展示，避免跨步骤来回切换。" : "Step 1 selections stay visible here."}</p>
               </>;

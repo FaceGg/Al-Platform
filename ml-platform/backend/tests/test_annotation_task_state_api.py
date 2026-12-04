@@ -980,6 +980,93 @@ def test_configuration_update_narrows_scope_to_strategy_hits_and_restores_full()
         app.dependency_overrides.clear(); db.close(); engine.dispose()
 
 
+def test_model_output_task_accepts_renamed_label_schema_and_rejects_contract_mismatch():
+    """2026-12-04 用户需求「弱监督=否的自动任务标签列名称可选修改」：非聚类自动
+    任务可绑定与模型输出契约逐列同构（machine_key/值类型/枚举一致）的用户
+    schema，仅 display_name（验收物理列名）可改名；键集合/类型/枚举不一致一律
+    AUTOMATIC_SCHEMA_CONTRACT_MISMATCH 拒绝。"""
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine, expire_on_commit=False)()
+    user = User(username=f"rename-schema-{uuid.uuid4().hex}", password_hash="hash")
+    db.add(user); db.flush()
+    project = Project(name="Rename schema project", owner_id=user.id)
+    db.add(project); db.flush()
+    version = DatasetVersion(project_id=project.id, operator_id=user.id, version=1, row_count=1, column_count=1, content_hash="sha256:rename-data", schema_hash="sha256:rename-schema")
+    db.add(version); db.flush()
+    db.add_all([
+        DatasetSchemaColumn(dataset_version_id=version.id, name="feature", position=0, dtype="float", nullable=False),
+        DatasetSample(dataset_version_id=version.id, sample_id="sample-1", row_index=0, values={"feature": 1.0}),
+    ])
+    model_version, _source_artifact = _enabled_annotation_model(db, project, user, columns=[
+        {"name": "result", "dtype": "object", "task": "classification"},
+        {"name": "score", "dtype": "int64", "task": "classification"},
+    ])
+    db.commit()
+
+    def _schema(name: str, columns: list[dict]) -> LabelSchema:
+        schema = LabelSchema(project_id=project.id, name=name, version=1, status="active", purpose="annotation")
+        db.add(schema)
+        db.flush()
+        for ordinal, column in enumerate(columns):
+            db.add(LabelColumn(schema_id=schema.id, ordinal=ordinal, **column))
+        db.flush()
+        return schema
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: user
+    client = TestClient(app)
+
+    def _create(label_schema_id):
+        payload = {
+            "project_id": str(project.id), "dataset_version_id": str(version.id),
+            "model_version_id": str(model_version.id), "mode": "automatic",
+            "sample_scope": {"kind": "all"},
+            "configuration": {"clustering": False, "strategy": "model"},
+        }
+        if label_schema_id is not None:
+            payload["label_schema_id"] = str(label_schema_id)
+        create_headers = {"X-Request-ID": str(uuid.uuid4()), "Idempotency-Key": str(uuid.uuid4())}
+        return client.post("/api/annotation-tasks", headers=create_headers, json=payload)
+
+    try:
+        # 契约同构 + 仅改名 display_name：放行，任务快照使用改名后的标签列
+        renamed = _schema(f"renamed-{uuid.uuid4().hex[:6]}", [
+            {"machine_key": "result", "display_name": "判定结果", "value_type": "string", "required": True},
+            {"machine_key": "score", "display_name": "得分", "value_type": "int", "required": True},
+        ])
+        created = _create(renamed.id)
+        assert created.status_code == 201, created.text
+        label_columns = created.json()["task_snapshot"]["label_schema"]["columns"]
+        names = {column["machine_key"]: column["display_name"] for column in label_columns}
+        assert names == {"result": "判定结果", "score": "得分"}
+
+        # machine_key 集合不一致：拒绝
+        wrong_keys = _schema(f"wrong-keys-{uuid.uuid4().hex[:6]}", [
+            {"machine_key": "label-1", "display_name": "判定结果", "value_type": "string", "required": True},
+        ])
+        mismatched = _create(wrong_keys.id)
+        assert mismatched.status_code == 422, mismatched.text
+        assert mismatched.json()["detail"]["code"] == "AUTOMATIC_SCHEMA_CONTRACT_MISMATCH"
+
+        # 值类型与契约不一致：拒绝
+        wrong_type = _schema(f"wrong-type-{uuid.uuid4().hex[:6]}", [
+            {"machine_key": "result", "display_name": "判定结果", "value_type": "int", "required": True},
+            {"machine_key": "score", "display_name": "得分", "value_type": "int", "required": True},
+        ])
+        typed = _create(wrong_type.id)
+        assert typed.status_code == 422, typed.text
+        assert typed.json()["detail"]["code"] == "AUTOMATIC_SCHEMA_CONTRACT_MISMATCH"
+
+        # 不绑定 schema：维持原行为（后端按契约自动建 schema，沿用模型输出列名）
+        default_created = _create(None)
+        assert default_created.status_code == 201, default_created.text
+        default_names = {column["machine_key"]: column["display_name"] for column in default_created.json()["task_snapshot"]["label_schema"]["columns"]}
+        assert default_names == {"result": "result", "score": "score"}
+    finally:
+        app.dependency_overrides.clear(); db.close(); engine.dispose()
+
+
 def test_preview_detail_is_owner_scoped():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
