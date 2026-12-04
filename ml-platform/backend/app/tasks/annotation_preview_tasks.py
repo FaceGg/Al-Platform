@@ -3,16 +3,11 @@
 import uuid
 import hashlib
 import json
-import threading
-from types import SimpleNamespace
-
-import re
-
-import pandas as pd
-from sqlalchemy import and_, or_
-
 import logging
 import re
+import threading
+from dataclasses import asdict
+from types import SimpleNamespace
 
 import pandas as pd
 from sqlalchemy import and_, or_
@@ -332,19 +327,21 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                                 )
 
                         try:
-                            frozen_cluster_artifact, frozen_cluster_payload = (
-                                build_weighted_clusters_streaming(
-                                    cluster_source_batches,
-                                    None,
-                                    InputContract(feature_columns=tuple(numeric_columns)),
-                                    seed=int(configuration.get("random_seed", 42)),
-                                    task_revision=preview.task_revision,
-                                    total_sample_count=sample_scope_count,
-                                    on_batch=lambda: heartbeat_operation(db, operation_id, worker_id, 300),
-                                    cluster_method=str(configuration.get("cluster_method") or "weighted_kmeans"),
-                                    importance_method_hint="uniform",
-                                )
+                            # build_weighted_clusters_streaming 返回单个 ClusterArtifact
+                            # （与 build_streaming_cluster_artifact_from_package 的
+                            # (artifact, payload) 元组不同）——payload 由 asdict 现做
+                            frozen_cluster_artifact = build_weighted_clusters_streaming(
+                                cluster_source_batches,
+                                None,
+                                InputContract(feature_columns=tuple(numeric_columns)),
+                                seed=int(configuration.get("random_seed", 42)),
+                                task_revision=preview.task_revision,
+                                total_sample_count=sample_scope_count,
+                                on_batch=lambda: heartbeat_operation(db, operation_id, worker_id, 300),
+                                cluster_method=str(configuration.get("cluster_method") or "weighted_kmeans"),
+                                importance_method_hint="uniform",
                             )
+                            frozen_cluster_payload = asdict(frozen_cluster_artifact)
                         except StrategyConfigError:
                             raise
                         except (ValueError, TypeError, KeyError, AttributeError) as error:

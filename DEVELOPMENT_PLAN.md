@@ -2514,3 +2514,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①补缺失赋值改布尔掩码定位（`matrix[bad_rows, bad_cols] = imputation_values[bad_cols]`）；②收集批次分类行：±inf 行→`excluded_sample_ids` 弃用（不参与聚类与分配），NaN/缺失行→保留并按列中位数补齐；kept==0 → CLUSTER_INPUT_INVALID、kept<3 → CLUSTER_TOO_FEW_ROWS（全不可用明确报错，让用户换数据）；③`ClusterArtifact` 新增 `excluded_sample_ids` 与 `imputation`（列名→中位数）字段，asdict 入档+payload 解析回读；④分配阶段：弃用行 cluster_id=None（与噪声同路径→兜底值/needs_review），`assign_clusters_from_artifact` 按 artifact.imputation 补缺失；`_frozen_cluster_ids` 容忍 NULL 簇决策行（返回 None 不再误报范围不匹配）；⑤`_source_rows_for_sample_ids` 归一化列表形态 values（**这才是用户通用聚类失败的最早根因**：该数据版本样本值按 schema 列序数组存储，下游全部按列名字典消费）；⑥schema 查询加防御性 LIMIT(1000)（有界查询守卫要求）；⑦向导完成态展示「已弃用 N 条不可用样本」提示；「切换聚类特征来源并重新创建」自动切到 raw。
 
 **测试**：strategies 新增 inf 行弃用路径用例待补（本轮以 130 过回归+真实栈端到端复现验证）；相关五套件 130 过。
+
+## 2026-12-04 raw 聚类三轮修复：元组解包 TypeError（诊断日志透出后抓到的真根因）
+
+**现象**：前两轮修复部署后用户重试仍报通用 CLUSTERING_FAILED（3.1 秒即失败）。诊断日志（worker traceback 透出）抓到真根因：**raw 分支把单返回值的 `build_weighted_clusters_streaming` 当成 `(artifact, payload)` 元组解包 → TypeError: cannot unpack non-iterable ClusterArtifact object**——聚类本身每次都成功跑完（含 248 条 ±inf 行弃用），崩在解包行，被通用映射掩盖。此前多轮下游修复（数值列/缺失补齐/广播 bug）均在此行之后、从未被真正执行验证。
+
+**实现**：①raw 分支改单赋值 `frozen_cluster_artifact = build_weighted_clusters_streaming(...)`，payload 由 `asdict(artifact)` 现做（dataclasses.asdict 导入补齐；bash heredoc 曾致 import 块重复——已清理）；②worker 日志透出：聚类失败映射处 `logger.warning(exc_info=True)` + message 追加「原始错误：…」；③已知错误码中文映射提为模块级 `_CLUSTER_ERROR_MESSAGES`（两分支共用）。
+
+**测试**：task_state 75 过；真实栈端到端：admin API 重触发预览 → worker traceback 确认真的根因 → 修复部署后重触发验证聚类完成。
