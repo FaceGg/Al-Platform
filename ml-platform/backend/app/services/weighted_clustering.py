@@ -112,6 +112,12 @@ class ClusterArtifact:
     method: str = CLUSTER_METHOD_WEIGHTED_KMEANS
     noise_count: int = 0
     model_ref: str | None = None
+    # 缺失补缺值（列名→列中位数）：raw 模式对源数据缺失按列中位数补齐后聚类，
+    # 分配阶段用同一组值补齐（旧工件无此字段 → 缺失值维持 fail-closed）
+    imputation: dict[str, float] = field(default_factory=dict)
+    # ±inf/非法行弃用名单：这些样本不参与聚类与分配（原始数据不动），
+    # 策略层按「无簇」处理 → 兜底值或 needs_review（与噪声样本同路径）
+    excluded_sample_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -434,6 +440,13 @@ def cluster_artifact_from_payload(payload: Mapping[str, object]) -> ClusterArtif
             method=str(payload.get("method") or CLUSTER_METHOD_WEIGHTED_KMEANS),
             noise_count=int(payload.get("noise_count") or 0),
             model_ref=str(payload["model_ref"]) if payload.get("model_ref") else None,
+            imputation={
+                str(key): float(value)
+                for key, value in (payload.get("imputation") or {}).items()
+            } if isinstance(payload.get("imputation"), Mapping) else {},
+            excluded_sample_ids=tuple(
+                str(sample_id) for sample_id in (payload.get("excluded_sample_ids") or ())
+            ),
         )
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ValueError("CLUSTER_ARTIFACT_INVALID") from error
@@ -724,7 +737,8 @@ def build_weighted_clusters_streaming(
     # 标注创建（2026-12-03 用户实测 7 万样本 raw 聚类被缺失值卡死）。矩阵驻留
     # 内存（7 万×20 列≈11MB），后续两遍处理直接走内存不再重复读库。
     collected: list[tuple[list[str], np.ndarray]] = []
-    observed_count = 0
+    excluded_sample_ids: list[str] = []
+    seen_count = 0
     for sample_ids, frame in batches():
         if len(sample_ids) != len(frame):
             raise ValueError("CLUSTER_SAMPLE_ID_COUNT_MISMATCH")
@@ -732,29 +746,39 @@ def build_weighted_clusters_streaming(
         if missing:
             raise ValueError(f"CLUSTER_FEATURE_MISSING:{','.join(missing)}")
         matrix = frame.loc[:, list(columns)].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-        collected.append(([str(sample_id) for sample_id in sample_ids], matrix))
-        observed_count += len(matrix)
+        # ±inf/非法行直接弃用（不参与聚类与分配；原始数据不动）——用户裁定
+        row_bad = (~np.isfinite(matrix)).any(axis=1)
+        if row_bad.any():
+            excluded_sample_ids.extend([sid for sid, bad in zip(sample_ids, row_bad) if bad])
+            matrix = matrix[~row_bad]
+        collected.append(([str(sample_id) for sample_id, keep in zip(sample_ids, ~row_bad) if keep], matrix))
+        # seen 校验按「所有范围行都被读到」计（弃用行也算已读）；可用行数单独校验
+        seen_count += len(sample_ids)
         if on_batch is not None:
             on_batch()
-    if observed_count != expected_count:
+    if seen_count != expected_count:
         raise ValueError("CLUSTER_SAMPLE_ID_COUNT_MISMATCH")
-    if not collected:
-        raise ValueError("CLUSTER_INPUT_EMPTY")
-    sample_ids_all: list[str] = []
-    matrices: list[np.ndarray] = []
+    kept_count = sum(len(matrix) for _, matrix in collected)
+    if kept_count == 0:
+        # 全部样本都不合规（±inf/无法解析）：明确告知用户更换数据，而非静默失败
+        raise ValueError("CLUSTER_INPUT_INVALID")
+    if kept_count < 3:
+        raise ValueError("CLUSTER_TOO_FEW_ROWS")
+    matrices = [matrix for _, matrix in collected]
     imputation_values: np.ndarray | None = None
-    all_matrix: np.ndarray | None = None
-    for sample_ids, matrix in collected:
-        sample_ids_all.extend(sample_ids)
-        matrices.append(matrix)
     if matrices:
         all_matrix = np.vstack(matrices)
         imputation_values = np.nanmedian(all_matrix, axis=0)
         imputation_values = np.where(np.isfinite(imputation_values), imputation_values, 0.0)
         for index, matrix in enumerate(matrices):
-            bad_mask = ~np.isfinite(matrix)
-            if bad_mask.any():
-                matrices[index] = np.where(bad_mask, np.take(imputation_values, np.where(bad_mask)[1]), matrix)
+            bad_rows, bad_cols = np.where(~np.isfinite(matrix))
+            if bad_rows.size:
+                # 缺失（NaN/None/脏值强转）按所在列的中位数补齐；布尔掩码定位
+                # 赋值——不能用 np.where 三元广播（一维值数组与矩阵形状不匹配）
+                matrix[bad_rows, bad_cols] = imputation_values[bad_cols]
+                matrices[index] = matrix
+    # 缺失补缺值入档（列名→中位数）：分配阶段对原始行按同值补齐
+    imputation_map = dict(zip(columns, map(float, imputation_values)))
     sample_iter = list(zip(
         [ids for ids, _ in collected],
         matrices,
@@ -831,11 +855,12 @@ def build_weighted_clusters_streaming(
         return ClusterArtifact(
             labels=(),
             k_scores={},
+            excluded_sample_ids=tuple(excluded_sample_ids),
             selected_k=found_clusters,
             seed=int(seed),
             weights=weights,
             feature_map=FeatureMap(tuple(columns), {}),
-            sample_count_evaluated=expected_count,
+            imputation=imputation_map,            sample_count_evaluated=expected_count,
             total_sample_count=expected_count,
             sampling_mode="all_rows",
             sampling_hash=_evaluation_sample_hash(
@@ -914,10 +939,12 @@ def build_weighted_clusters_streaming(
     return ClusterArtifact(
         labels=(),
         k_scores=scores,
+        excluded_sample_ids=tuple(excluded_sample_ids),
         selected_k=selected_k,
         seed=int(seed),
         weights=weights,
         feature_map=FeatureMap(tuple(columns), {}),
+        imputation=imputation_map,
         sample_count_evaluated=len(evaluation_rows),
         total_sample_count=expected_count,
         sampling_mode=sampling_mode,

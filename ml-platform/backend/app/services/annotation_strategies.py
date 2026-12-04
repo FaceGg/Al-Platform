@@ -1018,14 +1018,19 @@ def _frozen_cluster_ids(
     artifact: AnnotationStrategyArtifact,
     payload: Mapping[str, object],
     sample_ids: Sequence[str],
-) -> dict[str, int]:
-    """Resolve frozen cluster ids only for the caller's current batch."""
-    resolved: dict[str, int] = {}
+) -> dict[str, int | None]:
+    """Resolve frozen cluster ids only for the caller's current batch.
+
+    决策行 cluster_id 为 NULL（HDBSCAN 噪声/±inf 弃用行）→ 返回 None：
+    策略层按「无簇」处理（兜底值或 needs_review），不算范围不匹配。"""
+    resolved: dict[str, int | None] = {}
+    seen: set[str] = set()
     for ids in _value_batches((str(sample_id) for sample_id in sample_ids)):
         for item in db.query(AnnotationStrategyDecision).filter(
             AnnotationStrategyDecision.strategy_artifact_id == artifact.id,
             AnnotationStrategyDecision.sample_id.in_(ids),
         ).all():
+            seen.add(item.sample_id)
             if item.cluster_id is not None:
                 resolved[item.sample_id] = int(item.cluster_id)
 
@@ -1037,13 +1042,13 @@ def _frozen_cluster_ids(
         for sample_id in sample_ids:
             if sample_id not in resolved and sample_id in legacy_assignments:
                 resolved[sample_id] = int(legacy_assignments[sample_id])
-    missing = [sample_id for sample_id in sample_ids if sample_id not in resolved]
+    missing = [sample_id for sample_id in sample_ids if sample_id not in seen and sample_id not in resolved]
     if missing:
         raise StrategyConfigError(
             "cluster discovery artifact does not match the frozen sample scope",
             "CLUSTER_DISCOVERY_REQUIRED",
         )
-    return resolved
+    return {sample_id: resolved.get(sample_id) for sample_id in sample_ids}
 
 
 def _validated_model_output(values: Mapping[str, object], schema: LabelSchemaContract) -> dict[str, object]:

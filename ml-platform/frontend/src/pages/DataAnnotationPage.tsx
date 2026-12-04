@@ -2518,7 +2518,17 @@ export default function DataAnnotationPage() {
               </div>;
             }
             if (["completed", "ready"].includes(discoveryStatus)) {
+              const excludedInfo = (genericDiscoveryTask.preview?.summary as { cluster_excluded?: { count?: number; sample_ids?: string[] } } | undefined)?.cluster_excluded;
               return <>
+                  {excludedInfo && (excludedInfo.count || 0) > 0 && (
+                    <div className="data-annotation__setup-field" role="status" aria-label="弃用样本提示">
+                      <p style={{ margin: "4px 0", fontSize: 12, lineHeight: 1.7, color: "#b45309" }}>
+                        {lang === "zh"
+                          ? `已弃用 ${excludedInfo.count} 条不可用样本（含无限大/无限小等非法值或缺失值）：这些样本不参与聚类，按策略的兜底值或人工复核处理；原始数据未做任何改动。`
+                          : `${excludedInfo.count} unusable sample(s) (infinite/invalid/missing values) were excluded from clustering; they fall back to the strategy's default values or manual review. Original data untouched.`}
+                      </p>
+                    </div>
+                  )}
                   <div className="data-annotation__setup-field">
                     <ClusterPreviewPanel
                       clusters={clusterOptionsForTask(genericDiscoveryTask)}

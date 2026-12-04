@@ -781,6 +781,30 @@ def test_raw_clustering_uniform_hint_clusters_without_a_model():
     assert len(assigned) == len(frame)
 
 
+def test_streaming_excludes_nonfinite_rows_from_clustering():
+    """±inf/非法行弃用（用户裁定）：不参与聚类与分配，excluded_sample_ids 入档；
+    原始数据不动，其余行正常聚类。"""
+    frame = pd.DataFrame({
+        "x": [0.0, np.inf, 0.1, 5.0, 5.1],
+        "y": [0.0, np.inf, 0.1, 5.0, 5.1],
+    })
+    ids = tuple(f"sample-{index}" for index in range(len(frame)))
+
+    def batches():
+        for start in range(0, len(frame), 2):
+            yield list(ids[start:start + 2]), frame.iloc[start:start + 2].copy()
+
+    artifact = weighted_clustering.build_weighted_clusters_streaming(
+        batches, None, InputContract(feature_columns=("x", "y")), seed=7,
+        task_revision=1, total_sample_count=len(frame), importance_method_hint="uniform",
+    )
+    assert artifact.excluded_sample_ids == ("sample-1",)
+    assigned = tuple(weighted_clustering.assign_clusters_from_artifact(
+        frame.drop(index=1), artifact,
+    ))
+    assert len(assigned) == 4
+
+
 def test_model_without_importance_vector_stays_fail_closed():
     """模型模式选无监督模型（无重要性向量且置换不敏感）：仍明确报
     FEATURE_IMPORTANCE_UNAVAILABLE（用户指定：直接提示不能使用特征重要性聚类，

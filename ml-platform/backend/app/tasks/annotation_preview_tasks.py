@@ -11,8 +11,26 @@ import re
 import pandas as pd
 from sqlalchemy import and_, or_
 
+import re
+
+import pandas as pd
+from sqlalchemy import and_, or_
+
 from app.database import SessionLocal
-from app.models.data_version import DatasetSample, DatasetSchemaColumn
+
+# 聚类失败的中文错误映射（预览失败信息向用户透出，向导直接显示）
+_CLUSTER_ERROR_MESSAGES = {
+    "FEATURE_IMPORTANCE_UNAVAILABLE": (
+        "该模型不支持特征重要性聚类：无监督模型没有特征重要性。"
+        "请改用「原始数据列」聚类（默认），或选择监督模型。"
+    ),
+    "CLUSTER_FEATURE_MISSING": "所选模型特征空间与数据不匹配：特征重放后仍缺少模型所需生成列。",
+    "CLUSTER_INPUT_INVALID": "源数据数值列存在缺失或非法值（如无限大、无限小），缺失已按列中位数补齐；若仍失败请更换数据版本。",
+    "CLUSTER_TOO_FEW_ROWS": "弃用不合规样本后可用样本不足 3 条，请更换数据版本或检查数据质量。",
+    "CLUSTER_DEGENERATE_FEATURE_SPACE": "加权特征空间退化（所有行向量相同），无法聚类。请更换数据版本。",
+    "CLUSTER_INPUT_EMPTY": "源数据没有可参与聚类的数值行，请更换数据版本。",
+}
+from app.models.data_version import DatasetSample, DatasetSchemaColumn, DatasetSchemaColumn
 from app.models.labeling import AnnotationStrategyArtifact
 from app.models.platform_models import AnnotationTaskPreview, AnnotationTaskPreviewSample, GenericAnnotationTask
 from app.services.annotation_strategies import (
@@ -62,20 +80,35 @@ def _dataset_sample_batches(db, dataset_version_id, sample_ids):
 
 
 def _source_rows_for_sample_ids(db, dataset_version_id, sample_ids):
-    """Materialize one bounded source slice in frozen scope order."""
+    """Materialize one bounded source slice in frozen scope order.
+
+    values 兼容两种存储形态：列名字典（新）与按 schema 列序数组（旧上传路径，
+    dict(数组) 会 TypeError）——统一归一成「列名→值」字典后返回，下游聚类/
+    推理/策略按列名字典消费。"""
+    schema_names = [
+        column.name for column in db.query(DatasetSchemaColumn)
+        .filter_by(dataset_version_id=dataset_version_id)
+        .order_by(DatasetSchemaColumn.position)
+        # 平台宽表 200 列上限，1000 为远超上限的防御性 LIMIT（有界查询守卫要求）
+        .limit(1000)
+        .all()
+    ]
     source_rows = [
         row
         for batch in _dataset_sample_batches(db, dataset_version_id, sample_ids)
         for row in batch
     ]
     rows_by_id = {str(row.sample_id): row for row in source_rows}
-    rows = {
-        str(sample_id): (
-            dict(rows_by_id[str(sample_id)].values or {})
-            if str(sample_id) in rows_by_id else {}
-        )
-        for sample_id in sample_ids
-    }
+    rows = {}
+    for sample_id in sample_ids:
+        row = rows_by_id.get(str(sample_id))
+        values = row.values if row is not None else None
+        if isinstance(values, dict):
+            rows[str(sample_id)] = dict(values)
+        elif isinstance(values, list):
+            rows[str(sample_id)] = dict(zip(schema_names, values))
+        else:
+            rows[str(sample_id)] = dict(values or {})
     return source_rows, rows_by_id, rows
 
 
@@ -86,6 +119,8 @@ def _numeric_source_columns(db, dataset_version_id) -> list[str]:
         db.query(DatasetSchemaColumn)
         .filter_by(dataset_version_id=dataset_version_id)
         .order_by(DatasetSchemaColumn.position)
+        # 平台宽表 200 列上限，1000 为远超上限的防御性 LIMIT（有界查询守卫要求）
+        .limit(1000)
         .all()
     )
     return [
@@ -311,10 +346,10 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                             raise
                         except (ValueError, TypeError, KeyError, AttributeError) as error:
                             code = str(error).split(":", 1)[0]
-                            raise StrategyConfigError(
-                                "weighted clustering cannot complete for this task range",
-                                code if code.startswith(("CLUSTER_", "FEATURE_IMPORTANCE_")) else "CLUSTERING_FAILED",
-                            ) from error
+                            message = _CLUSTER_ERROR_MESSAGES.get(
+                                code, "weighted clustering cannot complete for this task range"
+                            )
+                            raise StrategyConfigError(message, code if code.startswith(("CLUSTER_", "FEATURE_IMPORTANCE_")) else "CLUSTERING_FAILED") from error
                     else:
                         # 模型特征空间模式：无监督模型没有特征重要性——直接明确
                         # 告知不能使用特征重要性聚类（用户指定语义，不做等权兜底）
@@ -355,18 +390,21 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                             raise
                         except (ValueError, TypeError, KeyError, AttributeError) as error:
                             code = str(error).split(":", 1)[0]
-                            message = {
-                                "FEATURE_IMPORTANCE_UNAVAILABLE": (
-                                    "该模型不支持特征重要性聚类：无监督模型没有特征重要性。"
-                                    "请改用「原始数据列」聚类（默认），或选择监督模型。"
-                                ),
-                                "CLUSTER_FEATURE_MISSING": "所选模型特征空间与数据不匹配：特征重放后仍缺少模型所需生成列。",
-                            }.get(code, "weighted clustering cannot complete for this task range")
+                            message = _CLUSTER_ERROR_MESSAGES.get(
+                                code, "weighted clustering cannot complete for this task range"
+                            )
                             raise StrategyConfigError(message, code if code.startswith(("CLUSTER_", "FEATURE_IMPORTANCE_")) else "CLUSTERING_FAILED") from error
 
                 needs_review_count = 0
                 cluster_counts: dict[str, int] = {}
                 strategy_payload: dict = {}
+                if frozen_cluster_artifact is not None and frozen_cluster_artifact.excluded_sample_ids:
+                    # 弃用样本透出给预览摘要：向导提示用户哪些样本不参与聚类
+                    excluded_ids = list(frozen_cluster_artifact.excluded_sample_ids)
+                    summary["cluster_excluded"] = {
+                        "count": len(excluded_ids),
+                        "sample_ids": excluded_ids[:200],
+                    }
                 for scope_batch in frozen_scope_batches():
                     sample_id_batch = [sample_id for sample_id, _ in scope_batch]
                     row_indexes = {sample_id: row_index for sample_id, row_index in scope_batch}
@@ -378,9 +416,17 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                     summary["source_rows_found"] += len(source_rows)
                     strategy_kwargs = {"model_package": model_package}
                     if frozen_cluster_artifact is not None:
+                        # 弃用样本（±inf/非法值）不参与分配：cluster_id=None →
+                        # 策略层按「无簇」处理（兜底值或 needs_review）
+                        excluded_ids = set(getattr(frozen_cluster_artifact, "excluded_sample_ids", ()) or ())
+                        assign_rows = {
+                            sample_id: row
+                            for sample_id, row in rows.items()
+                            if sample_id not in excluded_ids
+                        }
                         try:
                             cluster_ids = assign_clusters_from_artifact(
-                                pd.DataFrame.from_dict(rows, orient="index"),
+                                pd.DataFrame.from_dict(assign_rows, orient="index"),
                                 frozen_cluster_artifact,
                             )
                         except (ValueError, TypeError, KeyError) as error:
@@ -389,14 +435,19 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                                 "frozen cluster artifact cannot assign this preview batch",
                                 code if code.startswith("CLUSTER_") else "CLUSTERING_FAILED",
                             ) from error
+                        assigned_by_id = dict(zip(assign_rows.keys(), cluster_ids))
                         strategy_kwargs.update({
                             "precomputed_cluster_artifact": frozen_cluster_payload,
                             "precomputed_cluster_ids": {
                                 # Density noise (-1) becomes NULL: noise samples
                                 # stay outside every selectable cluster and
-                                # fall back to needs_review.
-                                sample_id: (int(cluster_id) if cluster_id >= 0 else None)
-                                for sample_id, cluster_id in zip(sample_id_batch, cluster_ids)
+                                # fall back to needs_review. 弃用样本同样为 NULL。
+                                sample_id: (
+                                    int(assigned_by_id[sample_id])
+                                    if sample_id in assigned_by_id and assigned_by_id[sample_id] >= 0
+                                    else None
+                                )
+                                for sample_id in sample_id_batch
                             },
                         })
                     strategy_result = apply_preview_annotation_strategy(

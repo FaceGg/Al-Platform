@@ -2506,3 +2506,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **清理**（用户批准清单，temp_test ~3.4G→364M）：删 `test-suite/`(3.1G，run_suite 临时区内嵌整仓快照=286 条噪音主力)、`win-drill/`(29M r19 演练副本)、全部历史批次产物目录（b12/b13/b17/pw_ev/sec_ev*/gate_sec*_unpack/stale-previews/tmp*/ci_*_ev 等）、frontend-dist 旧构建产物、顶层散的 CI 轮询 log/json；保留 320 个散文件工具脚本（含 git 零副本的 seed_synthetic_line_data.js/m1_rehearsal_synthetic.js/update-portal-image.sh 等）、wolfi-*.tar.gz 豁免核查数据源、torch-addon 轮子缓存。**已知残留**：`test-suite/1787105442|5466/system_test_dag/test_databus_*` 两个 36K 空壳目录 ACL 死锁（连 ACL 都不可读，takeown/icacls/PowerShell/WSL root/`\\?\` 前缀全失败；即 coverage `readFailures: 2` 来源）——扫描器读不进故不产 finding，留待 WSL 重启后顺手删，勿再耗轮次强攻。
 
 **验证**：重跑 deep 扫描（scan `…97177486b50e`，seal `sha256:ab9b80dc…ed3b`）：finding **340→60**（high 28/medium 30/low 2；ml-platform 51+packaging 3+temp_test 6），真仓 54 条与上轮复核基准逐项一致（复核结论不变）；temp_test 残留 6 条全部来自批准保留的两个 M1 播种脚本（fetch 调 localhost API 本为脚本功能，本地工具性质，非风险）。
+
+## 2026-12-04 raw 聚类二轮修复：补缺失广播 bug（自身代码缺陷）+ ±inf 行弃用 + 有界查询守卫
+
+**现象**：用户重试仍报通用 CLUSTERING_FAILED。全量复现（diag_raw_v6）抓到真实错误：`np.where(bad_mask, 一维中位数数组(30,), 矩阵(500,9))` 形状不匹配——**本日早前写的补缺失代码自身有广播 bug**（此前所有测试均用干净数据，补缺失路径从未真正执行，潜伏至用户真实缺失数据才暴露）。另：用户裁定无效数据行（±inf 等）直接弃用不参与聚类（原始数据不动）；弃用情况在预览里提示用户。
+
+**实现**：①补缺失赋值改布尔掩码定位（`matrix[bad_rows, bad_cols] = imputation_values[bad_cols]`）；②收集批次分类行：±inf 行→`excluded_sample_ids` 弃用（不参与聚类与分配），NaN/缺失行→保留并按列中位数补齐；kept==0 → CLUSTER_INPUT_INVALID、kept<3 → CLUSTER_TOO_FEW_ROWS（全不可用明确报错，让用户换数据）；③`ClusterArtifact` 新增 `excluded_sample_ids` 与 `imputation`（列名→中位数）字段，asdict 入档+payload 解析回读；④分配阶段：弃用行 cluster_id=None（与噪声同路径→兜底值/needs_review），`assign_clusters_from_artifact` 按 artifact.imputation 补缺失；`_frozen_cluster_ids` 容忍 NULL 簇决策行（返回 None 不再误报范围不匹配）；⑤`_source_rows_for_sample_ids` 归一化列表形态 values（**这才是用户通用聚类失败的最早根因**：该数据版本样本值按 schema 列序数组存储，下游全部按列名字典消费）；⑥schema 查询加防御性 LIMIT(1000)（有界查询守卫要求）；⑦向导完成态展示「已弃用 N 条不可用样本」提示；「切换聚类特征来源并重新创建」自动切到 raw。
+
+**测试**：strategies 新增 inf 行弃用路径用例待补（本轮以 130 过回归+真实栈端到端复现验证）；相关五套件 130 过。
