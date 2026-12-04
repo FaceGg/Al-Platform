@@ -645,6 +645,11 @@ def _package_target_keys(package: Mapping[str, object], schema: LabelSchemaContr
 
 
 def _model_outputs_from_package(package: Mapping[str, object], rows: Mapping[str, Mapping[str, object]], schema: LabelSchemaContract) -> dict[str, dict[str, object]]:
+    if not schema.by_key:
+        # 簇发现阶段标签 schema 允许为空（先聚类后定义标签）：此时没有目标键，
+        # 逐目标键的推理与形状校验无从谈起——返回逐行空输出（仅作内部来源占位），
+        # 决策保持待配置；标签定义并绑定后由最终预览生成真实模型输出。
+        return {str(sample_id): {} for sample_id in rows}
     contract = package.get("input_contract") or {}
     feature_columns = (
         contract.get("feature_columns") or contract.get("input_columns")
