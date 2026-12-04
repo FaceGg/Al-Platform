@@ -2580,3 +2580,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①raw 分支 `model_store=_persist_cluster_model_bundle if method!=weighted_kmeans else None`；②`assign_clusters_from_artifact` UMAP 分支：嵌入 NaN/inf 行按密度噪声（-1→无簇→兜底值/needs_review）处理，有限行才送 approximate_predict；③`build_weighted_clusters_streaming` 新增 on_phase 钩子（流式遍结束进拟合段时回调 "fitting"），preview 任务 force 写 40（ticks 映射同步调 10→38）；`build_streaming_cluster_artifact_from_package` 转发 on_phase；④分配包装消息追加原始错误+worker 日志 exc_info。
 
 **测试**：聚类+任务相关八套件 205 过。**真实栈端到端**（UMAP验证探针，v6 全量 raw+umap_hdbscan）：运行态卡片 7 秒显示 38%（拟合段强写生效）；全新发现→分配完成（K 自动定簇、NaN 嵌入行按噪声走兜底）；**决定性验证：docker compose up -d --force-recreate worker 后复位重跑直接 completed**——簇束从卷加载，跨容器重建存活；任务状态自动迁移 needs_review（failed→完成迁移修复生效，零手工 SQL）。探针任务已归档清理。
+
+## 2026-12-04 簇数过多提示：UMAP+HDBSCAN 过碎预警（用户问「121 簇合理吗」→ 不合理）
+
+**分析**：v6（5431 行）UMAP+HDBSCAN 产出 121 簇+142 噪声，而数据自然粒度只有 24 种力矩规格×2 种标识（≤48 个自然组）；同数据加权 KMeans 轮廓系数选 K=5。密度定义宽松（min_samples=5）把规格内微小波动切成独立密度岛——对标注场景不可用（121 个逐簇映射无法维护）。UMAP 实际拟合参数（工件存档）：n_neighbors=15、min_dist=0.1、n_components=8、min_cluster_size=20、min_samples=5（小范围收缩规则 min(20, max(2, count//3)) 对 5k 行全默认生效）。
+
+**实现**：向导完成态簇预览上方新增「簇数过多提示」（>60 簇触发，role=alert）：说明簇数过多=粒度过细、逐簇映射难维护，建议改用加权 KMeans（同数据通常个位数簇）或按条件筛选缩小样本范围。**不擅改算法默认值**（20/5 按报告级数据调的，提示只给决策依据，调参需用户拍板）。
+
+**测试**：tsc 零错误+前端 59 过；frontend 重建部署 bundle 标记已验。

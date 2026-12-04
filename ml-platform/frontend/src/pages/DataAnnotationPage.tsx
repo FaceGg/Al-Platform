@@ -2652,6 +2652,22 @@ export default function DataAnnotationPage() {
                       </p>
                     </div>
                   )}
+                  {(() => {
+                    // 簇数过多提示（2026-12-04 用户实测 v6 5431 行 UMAP 产出 121 簇，
+                    // 而数据自然粒度只有 24 种力矩规格）：密度聚类的宽松密度定义会
+                    // 把规格内微小波动切成独立密度岛——对标注场景不可用（逐簇映射
+                    // 无法维护），提示改用加权 KMeans 或缩小样本范围。不动算法默认
+                    // 值（那套参数按报告级数据调的，本提示只给决策依据）。
+                    const clusterCount = clusterOptionsForTask(genericDiscoveryTask).length;
+                    if (clusterCount <= 60) return null;
+                    return <div className="data-annotation__setup-field" role="alert" aria-label="簇数过多提示">
+                      <p style={{ margin: "4px 0", fontSize: 12, lineHeight: 1.7, color: "#b45309" }}>
+                        {lang === "zh"
+                          ? `本次聚类产生了 ${clusterCount} 个簇（样本 ${String(genericDiscoveryTask.preview?.summary?.sample_count ?? "")} 条）：簇数过多通常意味着聚类粒度过细，逐簇配置标注策略会很难维护。建议改用「加权 KMeans（轮廓系数自动选 K）」（同数据通常得到个位数簇），或用「按条件筛选」缩小样本范围后重试。`
+                          : `This clustering produced ${clusterCount} clusters; too many clusters usually means over-fine granularity and makes per-cluster strategy mapping hard to maintain. Consider switching to Weighted KMeans (silhouette-selected K) or narrowing the sample scope.`}
+                      </p>
+                    </div>;
+                  })()}
                   <div className="data-annotation__setup-field">
                     <ClusterPreviewPanel
                       clusters={clusterOptionsForTask(genericDiscoveryTask)}
