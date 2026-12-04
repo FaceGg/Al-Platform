@@ -2530,3 +2530,15 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①来源卡片切换改为 `switchClusterSource`：已有发现任务时调用 `PUT /annotation-tasks/{id}/configuration`（该端点允许 draft/failed/needs_review 状态）原位更新 `configuration.cluster_source`（name/visible_columns/instructions 保持任务原值），任务返回新 config_hash；预览在该任务上重新生成，不再新建任务；无任务时仅切来源（创建语义不变）。②发现预览无预览 ID 时（来源刚切换/上次失败）：渲染「生成聚类预览」按钮走同任务 `createAnnotationPreview`（带更新后 config_hash）。③卡片与按钮补 genericSourceUpdating 禁用态。
 
 **测试**：向导 56 过；双端 tsc 零错误。
+
+## 2026-12-04 「一次新建只落一个任务」三层闭环：失败按钮原位切换 + 向导复用守卫 + 后端发现配置守卫放宽（用户裁定）
+
+**现象**：用户实测一次新建仍堆出两个任务（DB 实证：model 任务失败 4 秒后 raw 任务新建，间隔短于人工反应）。两个残留口子：①FEATURE_IMPORTANCE_UNAVAILABLE 失败卡片按钮「切换聚类特征来源并重新创建」仍清空任务走新建语义（68661c86 只改了来源卡片，没改这条）；②进入向导时 `setGenericTasks([])` 清空任务列表 + 「返回任务列表再点新建」路径无复用守卫。**更深的根因在后端**：`_validate_automatic_configuration` 对任何既有任务的 cluster_discovery 配置更新一律抛 CLUSTER_DISCOVERY_IMMUTABLE——此前 68661c86 的来源卡片原位更新 PUT 实际从未成功过（被 422 拦截，仅前端不感知）。
+
+**用户裁定**：一次新建标注任务，不管配置对错、聚类对错，最终只落一个任务，不允许「出错一次修改一次配置就新建一个」。
+
+**实现（三层）**：①失败按钮改走 `switchClusterSource("raw")`（与来源卡片同路径），文案改「切换为「原始数据列」重新聚类（在当前任务上重新生成预览，不新建任务）」；②`startGenericDiscovery` 复用守卫：同项目+同数据版本+同模型版本（冻结契约）+同冻结范围（PUT 端点不收范围）且 `cluster_discovery=true`、状态 draft/pending/failed 的既有任务原位 PUT 更新配置后在其上生成预览，否则才新建——覆盖「返回列表再新建」；向导内保留 genericTasks（不再清空，回列表时 effect 重拉覆盖）；③后端守卫放宽：CLUSTER_DISCOVERY_IMMUTABLE 仅当任务已持久化 AnnotationStrategyDecision（策略已应用/标注已发生）时触发——决策引用簇 ID 改发现会作废它们必须拒绝；决策未落库的 draft/failed 发现任务允许原位改 cluster_source/cluster_method 重跑发现。
+
+**测试**：前端 57 过（新增「reuses an unfinished failed discovery task」：同版本+模型+范围失败任务 PUT 复用+同任务预览+零新建 POST 断言）；后端 task_state 31 过（新增决策未落库放行/落库后仍 422 双分支用例）；双端 tsc 零错误。
+
+**真实栈端到端（拧紧项目 v6/5431 行/iforest v4）**：生成聚类预览（model 来源）→ 已复用未完成任务 toast + FEATURE_IMPORTANCE_UNAVAILABLE 失败卡片 → 点「切换为「原始数据列」重新聚类」→ 原位 PUT（rev1→2 raw）→ 同任务生成预览 → 完成（K=5，248 条弃用提示正常）→ **任务总数全程保持 2，零新建**；原失败任务「自动」变为可配置策略的 needs_review/raw（rev 2）。

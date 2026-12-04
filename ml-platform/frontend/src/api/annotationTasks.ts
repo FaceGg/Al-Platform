@@ -4,6 +4,7 @@ import { createUuid } from "../utils/uuid";
 export type AnnotationTask = {
   id: string;
   project_id: string;
+  dataset_version_id?: string;
   name?: string;
   completion_criteria?: string;
   due_at?: string | null;

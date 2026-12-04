@@ -446,7 +446,19 @@ def _validate_automatic_configuration(
     }
     validate_strategy_config(config, schema, source_column_types=source_column_types)
     if task is not None and config.cluster_discovery:
-        raise StrategyConfigError("create a new automatic task to re-run cluster discovery", "CLUSTER_DISCOVERY_IMMUTABLE")
+        # 2026-12-04 用户裁定「一次新建意图无论失败重试多少次只落一个任务」：
+        # 尚未产生任何持久化决策（策略未应用、标注未发生）的簇发现任务允许
+        # 原位更新发现参数（cluster_source/cluster_method）后重跑发现；
+        # 一旦决策行已落库（簇 → 标签的映射已冻结），改发现会作废已有决策，
+        # 仍然拒绝并要求新建任务。
+        decisions_exist = db.query(AnnotationStrategyDecision.id).join(
+            AnnotationStrategyArtifact,
+            AnnotationStrategyDecision.strategy_artifact_id == AnnotationStrategyArtifact.id,
+        ).filter(
+            AnnotationStrategyArtifact.task_id == task.id,
+        ).first() is not None
+        if decisions_exist:
+            raise StrategyConfigError("create a new automatic task to re-run cluster discovery", "CLUSTER_DISCOVERY_IMMUTABLE")
     if (
         task is not None
         and config.clustering

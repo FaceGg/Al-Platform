@@ -11,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.auth import get_current_user
 from app.database import Base, get_db
 from app.main import app
-from app.models.labeling import AnnotationTaskLabel, LabelColumn, LabelSchema
+from app.models.labeling import AnnotationStrategyArtifact, AnnotationStrategyDecision, AnnotationTaskLabel, LabelColumn, LabelSchema
 from app.models.artifact import Artifact
 from app.models.data_version import DatasetSample, DatasetSchemaColumn, DatasetVersion
 from app.models.model_library import ModelLibrary
@@ -815,6 +815,89 @@ def test_configuration_update_creates_new_revision_and_invalidates_old_preview()
         new_preview = client.post(f"/api/annotation-tasks/{task_id}/preview", json={"task_revision": 1, "config_hash": updated.json()["task_snapshot"]["config_hash"]})
         assert new_preview.status_code == 202, new_preview.text
         assert new_preview.json()["task_revision"] == 1
+    finally:
+        app.dependency_overrides.clear(); db.close(); engine.dispose()
+
+
+def test_discovery_task_configuration_update_allowed_before_decisions_blocked_after():
+    """2026-12-04 用户裁定「一次新建意图无论失败重试多少次只落一个任务」：
+    簇发现任务尚未产生持久化决策时允许原位更新发现参数（cluster_source/
+    cluster_method）重跑发现；决策行落库后改发现配置仍被
+    CLUSTER_DISCOVERY_IMMUTABLE 拒绝。"""
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine, expire_on_commit=False)()
+    user = User(username=f"discovery-reuse-{uuid.uuid4().hex}", password_hash="hash")
+    db.add(user); db.flush()
+    project = Project(name="Discovery reuse project", owner_id=user.id)
+    db.add(project); db.flush()
+    version = DatasetVersion(project_id=project.id, operator_id=user.id, version=1, row_count=1, column_count=1, content_hash="sha256:discovery-data", schema_hash="sha256:discovery-schema")
+    db.add(version); db.flush()
+    db.add_all([
+        DatasetSchemaColumn(dataset_version_id=version.id, name="feature", position=0, dtype="float", nullable=False),
+        DatasetSample(dataset_version_id=version.id, sample_id="sample-1", row_index=0, values={"feature": 1.0}),
+    ])
+    model_version, _source_artifact = _enabled_annotation_model(db, project, user, columns=[{"name": "label", "dtype": "object", "task": "classification"}])
+    db.commit()
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: user
+    client = TestClient(app)
+    try:
+        headers = {"X-Request-ID": str(uuid.uuid4()), "Idempotency-Key": str(uuid.uuid4())}
+        created = client.post("/api/annotation-tasks", headers=headers, json={
+            "project_id": str(project.id), "dataset_version_id": str(version.id),
+            "model_version_id": str(model_version.id), "mode": "automatic",
+            "sample_scope": {"kind": "all"},
+            "configuration": {"clustering": True, "cluster_discovery": True, "cluster_method": "weighted_kmeans", "cluster_source": "model"},
+        })
+        assert created.status_code == 201, created.text
+        task_id = created.json()["id"]
+        db.get(GenericAnnotationTask, uuid.UUID(task_id)).status = "failed"
+        db.commit()
+        # 决策未落库：失败任务原位切换 cluster_source（model → raw）必须放行
+        updated = client.put(f"/api/annotation-tasks/{task_id}/configuration", json={
+            "task_revision": 0,
+            "visible_columns": ["feature"],
+            "instructions": "updated",
+            "configuration": {"clustering": True, "cluster_discovery": True, "cluster_method": "weighted_kmeans", "cluster_source": "raw"},
+        })
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["task_snapshot"]["configuration"]["cluster_source"] == "raw"
+        assert updated.json()["task_revision"] == 1
+
+        # 决策落库后：改发现配置必须仍被 CLUSTER_DISCOVERY_IMMUTABLE 拒绝
+        task_row = db.get(GenericAnnotationTask, uuid.UUID(task_id))
+        artifact = AnnotationStrategyArtifact(
+            task_id=task_row.id,
+            task_revision=task_row.task_revision,
+            config_hash=f"sha256:test-{uuid.uuid4().hex}",
+            strategy="cluster",
+            artifact={"configuration_complete": False, "cluster_artifact": {"assignments": {"sample-1": 0}}},
+            created_by=user.id,
+        )
+        db.add(artifact)
+        db.flush()
+        db.add(AnnotationStrategyDecision(
+            strategy_artifact_id=artifact.id,
+            sample_id="sample-1",
+            row_index=0,
+            status="annotated",
+            values={"label": "a"},
+            provenance={},
+            model_output={},
+            cluster_id=0,
+            matched_rule_ids=[],
+            decision_hash="sha256:test-decision",
+        ))
+        db.commit()
+        blocked = client.put(f"/api/annotation-tasks/{task_id}/configuration", json={
+            "task_revision": updated.json()["task_revision"],
+            "visible_columns": ["feature"],
+            "instructions": "updated",
+            "configuration": {"clustering": True, "cluster_discovery": True, "cluster_method": "weighted_kmeans", "cluster_source": "model"},
+        })
+        assert blocked.status_code == 422
+        assert blocked.json()["detail"]["code"] == "CLUSTER_DISCOVERY_IMMUTABLE"
     finally:
         app.dependency_overrides.clear(); db.close(); engine.dispose()
 

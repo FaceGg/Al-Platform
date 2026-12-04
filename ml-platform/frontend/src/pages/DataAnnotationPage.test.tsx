@@ -1010,6 +1010,96 @@ describe("DataAnnotationPage", () => {
     ));
   });
 
+  it("reuses an unfinished failed discovery task instead of stacking a new one when regenerating", async () => {
+    // 2026-12-04 用户反馈：一次「新建」意图不管失败重试多少次都只落一个任务。
+    // 同项目+同数据版本+同模型版本+同冻结范围的未完成发现任务（failed）在向导
+    // 重新进入后点「生成聚类预览」必须原位复用（PUT 更新配置+同任务生成预览），
+    // 不再 POST 新建。
+    datasetVersions.mockResolvedValue([{
+      id: "version-1",
+      project_id: "project-1",
+      version: 1,
+      status: "ready",
+      row_count: 2,
+      column_count: 2,
+      columns: [{ name: "feature", dtype: "float", nullable: false, position: 0 }],
+    }]);
+    modelVersions.mockResolvedValue([{
+      id: "model-version-1",
+      registered_model_id: "registered-1",
+      model_name: "模型一",
+      version_number: 1,
+      algorithm: "RandomForestClassifier",
+      feature_schema: [{ name: "feature", dtype: "float64" }],
+      output_contract: {
+        model_version_id: "model-version-1",
+        registered_model_id: "registered-1",
+        model_name: "模型一",
+        version_number: 1,
+        columns: [{ machine_key: "label", display_name: "label", value_type: "string", required: true }],
+        contract_hash: "contract-hash-1",
+      },
+    }]);
+    const failedTask = {
+      id: "failed-task-1",
+      project_id: "project-1",
+      dataset_version_id: "version-1",
+      mode: "automatic",
+      status: "failed",
+      task_revision: 0,
+      name: "聚类发现任务",
+      task_snapshot: {
+        config_hash: "sha256:failed",
+        visible_columns: ["feature"],
+        configuration: { clustering: true, cluster_discovery: true, cluster_method: "weighted_kmeans", cluster_source: "model", model_version_id: "model-version-1" },
+        label_schema: { columns: [] },
+      },
+      sample_scope: { kind: "all" },
+      preview: null,
+    };
+    const defaultGet = get.getMockImplementation();
+    get.mockImplementation((url: string, ...rest: unknown[]) => {
+      if (url === "/annotation-tasks") return Promise.resolve({ data: { items: [failedTask], total: 1, next_cursor: null } });
+      if (url === "/annotation-tasks/failed-task-1/previews/preview-1") {
+        return Promise.resolve({ data: {
+          id: "preview-1",
+          status: "completed",
+          task_revision: 1,
+          progress: 100,
+          summary: { clusters: [{ cluster_id: 0, sample_count: 2 }] },
+        } });
+      }
+      return defaultGet ? defaultGet(url, ...rest) : Promise.resolve({ data: { items: [] } });
+    });
+    put.mockResolvedValue({ data: { ...failedTask, status: "draft", task_revision: 1, task_snapshot: { ...failedTask.task_snapshot, config_hash: "sha256:reused" } } });
+    post.mockImplementation((url: string) => {
+      if (url === "/annotation-tasks/failed-task-1/preview") return Promise.resolve({ data: { preview_id: "preview-1", task_revision: 1, status: "queued", dispatch_id: null, operation_id: null } });
+      return Promise.resolve({ data: {} });
+    });
+
+    render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
+    fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
+
+    // 原位复用：配置更新与预览都落在既有失败任务上，没有新建 POST
+    await waitFor(() => expect(put).toHaveBeenCalledWith(
+      "/annotation-tasks/failed-task-1/configuration",
+      expect.objectContaining({
+        task_revision: 0,
+        name: "聚类发现任务",
+        configuration: { clustering: true, cluster_discovery: true, cluster_method: "weighted_kmeans", cluster_source: "raw" },
+      }),
+    ), { timeout: 3000 });
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/annotation-tasks/failed-task-1/preview", expect.anything()), { timeout: 3000 });
+    expect(post).not.toHaveBeenCalledWith("/annotation-tasks", expect.anything(), expect.anything());
+    expect(await screen.findByText(/已复用未完成任务/)).toBeInTheDocument();
+  });
+
   it("narrows the annotation task to strategy hits when the annotation scope is strategy hits", async () => {
     datasetVersions.mockResolvedValue([{
       id: "version-1",

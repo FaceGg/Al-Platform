@@ -696,8 +696,8 @@ export default function DataAnnotationPage() {
 
   useEffect(() => {
     if (!isTaskList) {
-      setGenericTasks([]);
-      setGenericTasksCursor(null);
+      // 保留 genericTasks：向导内的复用守卫（同版本+模型+范围的未完成发现任务
+      // 原位复用，不新建）依赖这份列表；回到任务列表时本 effect 会重新拉取覆盖。
       setAnnotationOperations([]);
       setAnnotationOperationsCursor(null);
       return;
@@ -1495,22 +1495,54 @@ export default function DataAnnotationPage() {
     setGenericCreating(true);
     setGenericDiscoveryError(null);
     try {
-      const task = await createGenericAnnotationTask({
-        project_id: projectId,
-        dataset_version_id: genericVersionId,
-        model_version_id: selectedGenericModelVersion.id,
-        name: genericTaskName.trim(),
-        mode: "automatic",
-        sample_scope: sampleScope,
-        visible_columns: genericVisibleColumns,
-        instructions: genericInstructions,
-        completion_criteria: genericCompletionCriteria,
-        due_at: genericDueAt ? new Date(`${genericDueAt}T23:59:59`).toISOString() : null,
-        configuration: { clustering: true, cluster_discovery: true, cluster_method: genericClusterMethod, cluster_source: genericClusterSource },
-        field_descriptions: genericFieldDescriptions,
-      }, createUuid());
-      notifyAutoRenamedTask(task, genericTaskName.trim());
-      setGenericDiscoveryTask(task);
+      // 一次「新建」意图只落一个任务（2026-12-04 用户反馈）：同项目+同数据版本+
+      // 同模型版本（冻结契约不可改）+同冻结范围（配置更新端点不收范围）的未完成
+      // 簇发现任务（draft/pending/failed）原位复用——把当前表单配置更新上去，
+      // 在同一任务上生成预览；只有真正的新意图（不同数据/模型/范围）才新建任务。
+      const reusable = genericTasks.find((item) =>
+        item.project_id === projectId
+        && item.dataset_version_id === genericVersionId
+        && item.mode === "automatic"
+        && ["draft", "pending", "failed"].includes(String(item.status))
+        && item.task_snapshot?.configuration?.cluster_discovery === true
+        && item.task_snapshot?.configuration?.model_version_id === selectedGenericModelVersion.id
+        && JSON.stringify(item.sample_scope || {}) === JSON.stringify(sampleScope)
+      );
+      let task: AnnotationTask;
+      if (reusable) {
+        const updated = await updateGenericAnnotationTaskConfiguration(reusable.id, {
+          task_revision: reusable.task_revision,
+          name: genericTaskName.trim(),
+          visible_columns: genericVisibleColumns,
+          instructions: genericInstructions,
+          completion_criteria: genericCompletionCriteria,
+          due_at: genericDueAt ? new Date(`${genericDueAt}T23:59:59`).toISOString() : null,
+          configuration: { clustering: true, cluster_discovery: true, cluster_method: genericClusterMethod, cluster_source: genericClusterSource },
+        });
+        task = updated;
+        if (updated.name && updated.name !== genericTaskName.trim()) {
+          setGenericTaskName(updated.name);
+          message.info(lang === "zh" ? `任务名称与现有任务重复，已自动改为「${updated.name}」` : `Task name already existed; renamed to "${updated.name}"`);
+        }
+        message.info(lang === "zh" ? `已复用未完成任务「${task.name}」，配置已更新并在其上重新生成聚类预览` : `Reused unfinished task "${task.name}"; configuration updated and clustering preview regenerated`);
+      } else {
+        task = await createGenericAnnotationTask({
+          project_id: projectId,
+          dataset_version_id: genericVersionId,
+          model_version_id: selectedGenericModelVersion.id,
+          name: genericTaskName.trim(),
+          mode: "automatic",
+          sample_scope: sampleScope,
+          visible_columns: genericVisibleColumns,
+          instructions: genericInstructions,
+          completion_criteria: genericCompletionCriteria,
+          due_at: genericDueAt ? new Date(`${genericDueAt}T23:59:59`).toISOString() : null,
+          configuration: { clustering: true, cluster_discovery: true, cluster_method: genericClusterMethod, cluster_source: genericClusterSource },
+          field_descriptions: genericFieldDescriptions,
+        }, createUuid());
+        notifyAutoRenamedTask(task, genericTaskName.trim());
+      }
+      setGenericDiscoveryTask({ ...task, preview: null });
       setGenericFinalPreviewId(null);
       setGenericFinalPreviewError(null);
       setGenericTasks((items) => [task, ...items.filter((item) => item.id !== task.id)]);
@@ -2523,16 +2555,13 @@ export default function DataAnnotationPage() {
                 <p role="alert">{genericDiscoveryError}</p>
                 {permanentImportanceError
                   ? <div>
-                      <small>该模型没有特征重要性，无法按模型特征空间聚类。点击下方按钮改用「原始数据列」聚类（将创建新任务），或返回上一步更换监督模型。</small>
-                      <button type="button" className="ant-btn" onClick={() => {
-                        // 永久性配置错误重试无意义：自动切到原始数据列（另一选项）
-                        // 并回到来源选择态，用户点击「生成聚类预览」创建新任务
-                        setGenericClusterSource("raw");
-                        setGenericDiscoveryTask(null);
-                        setGenericDiscoveryPreviewId(null);
-                        setGenericDiscoveryError(null);
-                        setGenericDiscoveryErrorCode(null);
-                      }}>切换聚类特征来源并重新创建</button>
+                      <small>该模型没有特征重要性，无法按模型特征空间聚类。点击下方按钮改用「原始数据列」聚类（在当前任务上重新生成预览，不新建任务），或返回上一步更换监督模型。</small>
+                      <button type="button" className="ant-btn" disabled={genericSourceUpdating} onClick={() => {
+                        // 永久性配置错误重试无意义：原位切到原始数据列（与来源卡片
+                        // 同一 switchClusterSource 路径），同一任务上重新生成预览，
+                        // 不再新建任务（2026-12-04 用户反馈：一个操作堆出两个任务）
+                        void switchClusterSource("raw");
+                      }}>{genericSourceUpdating ? "来源切换中..." : "切换为「原始数据列」重新聚类"}</button>
                     </div>
                   : <button type="button" className="ant-btn" onClick={() => {
                       setGenericDiscoveryError(null);
