@@ -838,6 +838,75 @@ describe("DataAnnotationPage", () => {
     ));
   });
 
+  it("renders the discovery running card with real progress while the preview runs", async () => {
+    // 2026-12-04 用户反馈：previewId 存在且 running 时运行态卡片曾丢失
+    // （IIFE 落到 return null 整区消失），且进度恒 10%——后端现按批次回写
+    // 真实进度，前端运行态卡片渲染进度条与百分比。
+    datasetVersions.mockResolvedValue([{
+      id: "version-1",
+      project_id: "project-1",
+      version: 1,
+      status: "ready",
+      row_count: 2,
+      column_count: 2,
+      columns: [{ name: "feature", dtype: "float", nullable: false, position: 0 }],
+    }]);
+    modelVersions.mockResolvedValue([{
+      id: "model-version-1",
+      registered_model_id: "registered-1",
+      model_name: "模型一",
+      version_number: 1,
+      algorithm: "RandomForestClassifier",
+      feature_schema: [{ name: "feature", dtype: "float64" }],
+      output_contract: {
+        model_version_id: "model-version-1",
+        registered_model_id: "registered-1",
+        model_name: "模型一",
+        version_number: 1,
+        columns: [{ machine_key: "label", display_name: "label", value_type: "string", required: true }],
+        contract_hash: "contract-hash-1",
+      },
+    }]);
+    const discoveryTask = {
+      id: "discovery-task-1",
+      mode: "automatic",
+      status: "draft",
+      task_revision: 0,
+      name: "聚类发现任务",
+      task_snapshot: { config_hash: "sha256:discovery", sample_ids: [], visible_columns: ["feature"], label_schema: { columns: [] } },
+      sample_scope: { kind: "all" },
+      preview: null,
+    };
+    post.mockImplementation((url: string) => {
+      if (url === "/annotation-tasks") return Promise.resolve({ data: discoveryTask });
+      if (url === "/annotation-tasks/discovery-task-1/preview") return Promise.resolve({ data: { preview_id: "preview-1", task_revision: 0, status: "queued", dispatch_id: null, operation_id: null } });
+      return Promise.resolve({ data: {} });
+    });
+    const defaultGet = get.getMockImplementation();
+    get.mockImplementation((url: string, ...rest: unknown[]) => {
+      if (url === "/annotation-tasks/discovery-task-1/previews/preview-1") {
+        return Promise.resolve({ data: { id: "preview-1", status: "running", task_revision: 0, progress: 47, summary: {} } });
+      }
+      return defaultGet ? defaultGet(url, ...rest) : Promise.resolve({ data: { items: [] } });
+    });
+
+    render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
+    fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
+
+    // 运行态卡片出现：进度百分比来自 worker 真实回写（47%），并有耗时提示
+    expect(await screen.findByLabelText("聚类预览生成中", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText("47%", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/已进行/);
+    // 未完成前不渲染策略编辑器（保存策略等完成态内容）
+    expect(screen.queryByLabelText("聚类预览效果")).not.toBeInTheDocument();
+  });
+
   it("keeps polling the cluster preview until it finishes and constrains the strategy by the label definition", async () => {
     datasetVersions.mockResolvedValue([{
       id: "version-1",

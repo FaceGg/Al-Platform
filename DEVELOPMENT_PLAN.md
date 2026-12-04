@@ -2560,3 +2560,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①收集循环 kept_ids 空则不入 collected；②`row_bad = np.isinf(matrix).any(axis=1)`——只弃 ±inf，NaN 留给补齐（既有中位数补齐块首次真正生效，imputation 入档含 ACTUAL_TORQUE_TWO=633.0）；③`assign_clusters_from_artifact` 按 artifact.imputation 补缺失后再缩放（旧工件无 imputation 字段维持 fail-closed CLUSTER_INPUT_INVALID）；④预览任务分配循环 `assign_rows` 为空直接跳过 assign（全批样本按无簇 None 处理）。
 
 **测试**：strategies+umap+task_state 81 过（新增 3 用例：整批全弃用不崩/缺失行补齐不弃用且中位数入档/分配按冻结中位数补缺+旧工件 fail-closed）+task_state/genericization 93 过。**真实栈端到端**：重置 durable operation 重跑用户任务 自动-2-2（v5 全量 70,087 行）→ 预览 completed，K=5 五簇覆盖全部 70,087 行（36235+18947+12150+1749+1006），排除 0 行，二轴中位数 633.0 入档；重派路径曾绕过 failed→previewing 迁移致任务卡 failed（预览完成处理器只认 previewing），按 SOP 修状态 needs_review。
+
+## 2026-12-04 发现预览真实进度：worker 批次进度回写 + 向导运行态卡片恢复（用户反馈：恒 10% 直接完成、长时间页面无进度）
+
+**现象**：①向导点「生成聚类预览」后运行期间整个聚类预览区消失（无进度无耗时）；②历史预览进度恒显示 10% 后直接跳完成——不是真实进度。
+
+**根因**：①IIFE 分支覆盖 error/failed/completed/无预览 ID 四态，previewId 存在且 running 时落到 `return null`——运行态卡片（进度条+DiscoveryElapsedHint 耗时提示）在重构中丢失（DiscoveryElapsedHint 组件定义了但全文件零引用）；②后端 worker 只在开跑写 progress=10、完成写 100，流式聚类的 on_batch 只做心跳从不回写进度。
+
+**实现**：①后端 `record_stream_progress` 节流进度记录器（≥2s 一次防写风暴、单调防回退、失败仅告警不致命）+ `progress_on_batches` 闭包：流式聚类两分支 on_batch 按批次计数线性映射 10→60（on_batch 在读取遍+加权遍各触发一次≈2×批数做归一）；分配循环逐批 62→98（未跑发现则 10→98），阶段切换 force 写；完成仍写 100。②前端恢复运行态分支：进度条（spot-weld-annotation__progress-track）+百分比+DiscoveryElapsedHint（「已进行 N 秒，样本量大时需要几分钟」）。
+
+**测试**：前端 59 过（新增运行态卡片用例：47% 渲染+耗时 status+完成态内容不提前出现）；后端 174 过（task_state/strategies/async_contract/replay）。**真实栈端到端**：拧紧 v5 全量 70,087 行跑发现 → 运行态卡片 8 秒即显示 33%，全程 33%（发现阶段长计算）→ 69 → 82 → 95 → 100，总时长约 4.4 分钟；完成后向导进入 K=5 簇预览。探针任务验证后取消+删除清理。

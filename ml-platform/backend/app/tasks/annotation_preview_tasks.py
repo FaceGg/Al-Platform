@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import threading
+import time
 from dataclasses import asdict
 from types import SimpleNamespace
 
@@ -256,6 +257,47 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                 snapshot=snapshot,
             )
 
+            # 真实进度回写（2026-12-04 用户反馈「恒 10% 直接完成」）：此前只有
+            # 开跑 10% 与完成 100% 两次写入。按已完成批次计数线性映射真实进度，
+            # ≥2s 节流防写风暴，失败不影响预览主流程。
+            _PROGRESS_MIN_INTERVAL = 2.0
+            progress_state = {"value": 10, "last_write": time.monotonic()}
+
+            def record_stream_progress(target: int, *, force: bool = False) -> None:
+                try:
+                    now = time.monotonic()
+                    if not force and now - progress_state["last_write"] < _PROGRESS_MIN_INTERVAL:
+                        return
+                    clamped = max(progress_state["value"], min(98, int(target)))
+                    if clamped == progress_state["value"]:
+                        return
+                    record_annotation_preview_progress(
+                        db,
+                        task_uuid,
+                        preview_uuid,
+                        owner_uuid,
+                        status="running",
+                        progress=clamped,
+                    )
+                    progress_state["value"] = clamped
+                    progress_state["last_write"] = now
+                except Exception:
+                    # 进度写入失败（含 PREVIEW_PROGRESS_REGRESSION 竞态）不致命
+                    logger.warning("preview progress write failed", exc_info=True)
+
+            def progress_on_batches(base: int, span: int):
+                """批次计数→线性进度闭包。返回 on_batch 回调；计数按 on_batch
+                总触发次数归一（流式聚类读取遍+加权遍各触发一次≈2×批数）。"""
+                total_ticks = max(1, 2 * -(-sample_scope_count // _PREVIEW_BATCH_SIZE))
+                ticks = {"count": 0}
+
+                def on_batch() -> None:
+                    heartbeat_operation(db, operation_id, worker_id, 300)
+                    ticks["count"] += 1
+                    record_stream_progress(base + int(span * min(1.0, ticks["count"] / total_ticks)))
+
+                return on_batch
+
             def frozen_scope_batches():
                 yield from iter_scope_batches(
                     db,
@@ -337,7 +379,7 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                                 seed=int(configuration.get("random_seed", 42)),
                                 task_revision=preview.task_revision,
                                 total_sample_count=sample_scope_count,
-                                on_batch=lambda: heartbeat_operation(db, operation_id, worker_id, 300),
+                                on_batch=progress_on_batches(10, 50),
                                 cluster_method=str(configuration.get("cluster_method") or "weighted_kmeans"),
                                 importance_method_hint="uniform",
                             )
@@ -387,7 +429,7 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                                     seed=int(configuration.get("random_seed", 42)),
                                     task_revision=preview.task_revision,
                                     total_sample_count=sample_scope_count,
-                                    on_batch=lambda: heartbeat_operation(db, operation_id, worker_id, 300),
+                                    on_batch=progress_on_batches(10, 50),
                                     cluster_method=str(configuration.get("cluster_method") or "weighted_kmeans"),
                                 )
                             )
@@ -415,6 +457,11 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                         "count": len(excluded_ids),
                         "sample_ids": excluded_ids[:200],
                     }
+                # 分配阶段真实进度：发现跑完→62 起、未发现→沿用 10 起，逐批推到 98
+                assignment_progress_base = 62 if frozen_cluster_artifact is not None else 10
+                record_stream_progress(assignment_progress_base, force=True)
+                assignment_batches_total = max(1, -(-sample_scope_count // _PREVIEW_BATCH_SIZE))
+                assignment_ticks = {"count": 0}
                 for scope_batch in frozen_scope_batches():
                     sample_id_batch = [sample_id for sample_id, _ in scope_batch]
                     row_indexes = {sample_id: row_index for sample_id, row_index in scope_batch}
@@ -424,6 +471,11 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                         sample_id_batch,
                     )
                     summary["source_rows_found"] += len(source_rows)
+                    assignment_ticks["count"] += 1
+                    record_stream_progress(
+                        assignment_progress_base
+                        + int((98 - assignment_progress_base) * min(1.0, assignment_ticks["count"] / assignment_batches_total))
+                    )
                     strategy_kwargs = {"model_package": model_package}
                     if frozen_cluster_artifact is not None:
                         # 弃用样本（±inf/非法值）不参与分配：cluster_id=None →

@@ -2706,6 +2706,23 @@ export default function DataAnnotationPage() {
                   </div>
                 </>;
             }
+            if (discoveryRunning) {
+              // 运行态卡片：进度条（worker 真实批次进度）+ 耗时提示。此分支曾在
+              // 重构中丢失（previewId 存在且 running 时 IIFE 落到 return null，
+              // 整个聚类预览区消失——2026-12-04 用户实测截图）
+              const progressValue = Math.min(99, Math.max(3, Math.round(Number(genericDiscoveryTask.preview?.progress) || 0)));
+              return <div className="data-annotation__setup-field" aria-label="聚类预览生成中">
+                <label>{copy.clusterPreviewTitle}</label>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, maxWidth: 520 }}>
+                  <Spin size="small" />
+                  <div className="spot-weld-annotation__progress-track" style={{ flex: 1 }} aria-hidden="true">
+                    <i style={{ width: `${progressValue}%` }} />
+                  </div>
+                  <b style={{ minWidth: 44, textAlign: "right" }}>{progressValue}%</b>
+                </div>
+                <DiscoveryElapsedHint />
+              </div>;
+            }
             if (!genericDiscoveryPreviewId) {
               // 已有发现任务但尚未生成预览（来源刚切换/上次失败）：同一任务上
               // 重新生成预览，不再新建任务（2026-12-04 用户反馈）
