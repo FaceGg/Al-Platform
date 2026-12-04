@@ -2485,3 +2485,16 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **⑥ 豁免合同版本锚点连带（run 47116003338 双 Quality 挂）**：⑤ 的「合同自动休眠不动」只对 CI 门成立——`test_week12_security_gates` 两个「真实合同 ⇄ 真实前端」一致性钉子用例挂（合同 package_versions 锚 7.18.2，真实前端已 7.18.7 → VERSION_MISMATCH 级联 summarize 1!=0）。修复：合同锚点刷新至 7.18.7，mitigation 登记 supersession（rsc-mode advisories 已上游修复，audit rc=0 后合同休眠，保留至 2026-12-12 到期）；不采用「删合同退役」路线——summarize 校验器硬编码真实合同路径，删除会牵动安全工具与更多用例。两个原失败用例+相邻两豁免用例 4 过；fixture 类 7.18.2 断言自洽不受影响。
 **⑥ 补（run 47130625113 双 Quality 挂）**：`test_ci_workflow.py::test_react_router_audit_exception_is_scoped_time_bound_and_owned` 还有第三处合同治理钉子（硬编码断言 7.18.2），同口径刷新 7.18.7；ci_workflow 全文件 66 过+1 跳。教训重申并升级为规则：**改共享契约文件（豁免合同等）必须全仓搜硬编码引用**——本次只搜了 test_week12_security_gates 与 ci.yml 两处，漏掉第三处，多烧一轮 CI。
 **测试**：task_state_api 29 过、week12_security_gates 豁免族 4 过、ci_workflow 66 过+1 跳（均本地）；**全量 CI 收敛：run 47142861552 六 job 全绿 @ 4a0c1ea6 一次通过（2026-12-04 凌晨）**——openssl/postgresql-client 豁免合同（含扩展两包）经 Security 门真实验证，react-router-dom 7.18.7 + ws 8.23.1 升级与合同锚点三处同步闭环。本轮共 8 轮 CI（47065698927→47142861552），失败面五层：Dockerfile 回退误伤 → task_state_api 漏网用例 → week_manifest 第三坑 → Security 前端 CVE/audit → 合同钉子两连；每层根修均经后续 run 实证后才收敛。
+
+## 2026-12-04 Mimosa 完整深扫复核：scanner_enobufs 积压清偿，无新真缺口（用户指示「跑」）
+
+**扫描**：deep，静态边界；scanId `scan-2026-12-03T23-52-34.639Z-f0d11718e18d`，seal `sha256:7bef822e…4fc50`，4385 文件全解析（completeness=partial，验证阶段深查 1 假设）。340 条 finding：high 105 / medium 229 / low 6。**构成**：286 条（84%）在 `temp_test/`——gitignored 演练归档与 week12 套件快照里的同批仓库文件副本（扫描器按文件系统扫，`.gitignore` 不生效；排除需扫描器侧配置），真仓净 54 条（去重≈9 个文件面）。
+
+**逐层复核结论**（无新真缺口，均不动代码）：
+① 凭据 4 条全部误报：`packaging/install-ubuntu.sh:44-46` 是 `openssl rand -hex 32` 运行时随机生成（字面值不存在）；`run_performance.sh:79` 运行时读 600 权限上下文文件。
+② `servitize/publish` 业务假设（inconclusive）可关闭：授权链完整（agent_extras.py:1243-1249）——登录门槛+API 归属经 loop 链解析且目标 project_id 须一致（不符 404）+`require_project_access(...,"deployment.create")`+同事务审计；1240 行注释即 2026-11-29 深扫修复本体，11-30 run 46340047690 六绿回归背书。扫描器只识别 middleware/guard/decorator 形态，看不到 Depends+函数体中途授权。
+③ 路径穿越 high 6 处全部已防御或误报：`api/operators.py:66`（11-03 双重防线本体被标记）、`vector_store.py:221/277`（load 侧紧随 11-03 结构白名单/写侧服务端路径）、`utility_operators.py:245`（文件导出算子，10-29 治理批次执行面可信边界内）、`python_script_runtime.py:375/377`（TemporaryDirectory 服务端自建路径无用户输入）。
+④ 反序列化 30 处（2 high：model_port.py:34、vector_store.py:255）：平台密封工件的 joblib/pickle 加载，11-03 HMAC 密封+结构白名单防线覆盖，已知设计面。
+⑤ 依赖 446 包：离线库 1 匹配（未列名，待核）+433 未知；门禁侧 trivy/npm audit/pip audit 已由六绿 CI 实证清零。
+
+**结论纪律**：不作「项目完全安全」结论。**遗留**：temp_test 排除需 Mimosa 扫描器侧配置（仓库侧不动 `.mimosa` 运行态——手改 finding-ledger 有 hook 死锁前科）；离线 advisory 那 1 条匹配待人工核对包名。
