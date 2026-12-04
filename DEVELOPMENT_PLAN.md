@@ -2522,3 +2522,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①raw 分支改单赋值 `frozen_cluster_artifact = build_weighted_clusters_streaming(...)`，payload 由 `asdict(artifact)` 现做（dataclasses.asdict 导入补齐；bash heredoc 曾致 import 块重复——已清理）；②worker 日志透出：聚类失败映射处 `logger.warning(exc_info=True)` + message 追加「原始错误：…」；③已知错误码中文映射提为模块级 `_CLUSTER_ERROR_MESSAGES`（两分支共用）。
 
 **测试**：task_state 75 过；真实栈端到端：admin API 重触发预览 → worker traceback 确认真的根因 → 修复部署后重触发验证聚类完成。
+
+## 2026-12-04 聚类来源切换不再新建任务：配置原位更新 + 同任务重生成预览（用户反馈重复任务堆积）
+
+**现象**：raw 聚类失败后切换「聚类特征来源」（raw→model→raw），「重试聚类预览」按钮变成「新建」语义，点击即在任务列表新建一个标注任务——反复切换堆出多个孤儿发现任务。
+
+**实现**：①来源卡片切换改为 `switchClusterSource`：已有发现任务时调用 `PUT /annotation-tasks/{id}/configuration`（该端点允许 draft/failed/needs_review 状态）原位更新 `configuration.cluster_source`（name/visible_columns/instructions 保持任务原值），任务返回新 config_hash；预览在该任务上重新生成，不再新建任务；无任务时仅切来源（创建语义不变）。②发现预览无预览 ID 时（来源刚切换/上次失败）：渲染「生成聚类预览」按钮走同任务 `createAnnotationPreview`（带更新后 config_hash）。③卡片与按钮补 genericSourceUpdating 禁用态。
+
+**测试**：向导 56 过；双端 tsc 零错误。

@@ -494,6 +494,40 @@ export default function DataAnnotationPage() {
   const [genericClusterMethod, setGenericClusterMethod] = useState<"weighted_kmeans" | "umap_hdbscan">("weighted_kmeans");
   // 聚类特征来源：raw=原始数据列等权（默认，不依赖模型）；model=模型特征空间按模型重要性加权
   const [genericClusterSource, setGenericClusterSource] = useState<"raw" | "model">("raw");
+  const [genericSourceUpdating, setGenericSourceUpdating] = useState(false);
+  // 切换聚类特征来源：已有发现任务时只更新该任务的配置（不新建任务），
+  // 更新后回到「生成聚类预览」，避免反复切换堆出多个孤儿任务（2026-12-04 用户反馈）
+  const switchClusterSource = async (nextSource: "raw" | "model") => {
+    setGenericClusterSource(nextSource);
+    setGenericDiscoveryError(null);
+    setGenericDiscoveryErrorCode(null);
+    setGenericDiscoveryPreviewId(null);
+    const task = genericDiscoveryTask;
+    if (!task) return;
+    const snapshot = task.task_snapshot || {};
+    const visibleColumns = Array.isArray(snapshot.visible_columns) ? snapshot.visible_columns.map(String) : [];
+    setGenericSourceUpdating(true);
+    try {
+      const updated = await updateGenericAnnotationTaskConfiguration(task.id, {
+        task_revision: task.task_revision,
+        name: task.name,
+        visible_columns: visibleColumns,
+        instructions: String(snapshot.instructions || ""),
+        configuration: {
+          clustering: true,
+          cluster_discovery: true,
+          cluster_method: genericClusterMethod,
+          cluster_source: nextSource,
+        },
+      });
+      setGenericDiscoveryTask({ ...updated, preview: null });
+      message.success("聚类特征来源已更新，点击「生成聚类预览」重新聚类");
+    } catch (error) {
+      message.error(formatApiError(error, "聚类特征来源更新失败，请重试"));
+    } finally {
+      setGenericSourceUpdating(false);
+    }
+  };
   const [genericSetupStep, setGenericSetupStep] = useState<1 | 2>(1);
   const [genericDiscoveryTask, setGenericDiscoveryTask] = useState<AnnotationTask | null>(null);
   const [genericDiscoveryPreviewId, setGenericDiscoveryPreviewId] = useState<string | null>(null);
@@ -2385,10 +2419,10 @@ export default function DataAnnotationPage() {
             ];
             const resetDiscoveryToCreate = (nextSource: "raw" | "model") => {
               setGenericClusterSource(nextSource);
-              setGenericDiscoveryTask(null);
               setGenericDiscoveryPreviewId(null);
               setGenericDiscoveryError(null);
               setGenericDiscoveryErrorCode(null);
+              void switchClusterSource(nextSource);
             };
             return <div className="data-annotation__setup-field">
               <label>聚类特征来源</label>
@@ -2582,6 +2616,27 @@ export default function DataAnnotationPage() {
                     <small>{copy.clusterPreviewReadyHint}</small>
                   </div>
                 </>;
+            }
+            if (!genericDiscoveryPreviewId) {
+              // 已有发现任务但尚未生成预览（来源刚切换/上次失败）：同一任务上
+              // 重新生成预览，不再新建任务（2026-12-04 用户反馈）
+              return <div className="data-annotation__setup-field" aria-label="聚类预览">
+                <label>{copy.clusterPreviewTitle}</label>
+                <button
+                  type="button"
+                  className="ant-btn"
+                  onClick={() => {
+                    const configHash = String(genericDiscoveryTask.task_snapshot?.config_hash || "sha256:task");
+                    void createAnnotationPreview(genericDiscoveryTask.id, genericDiscoveryTask.task_revision, configHash)
+                      .then((preview) => setGenericDiscoveryPreviewId(preview.preview_id))
+                      .catch((error) => setGenericDiscoveryError(formatApiError(error, copy.clusterPreviewFailed)));
+                  }}
+                  disabled={genericSourceUpdating || genericCreating}
+                >
+                  {genericSourceUpdating ? "来源切换中..." : copy.generateClusters}
+                </button>
+                <small>{copy.discoveryHint}</small>
+              </div>;
             }
             return null;
           })() : <div className="data-annotation__setup-field" aria-label="聚类预览">
