@@ -434,10 +434,17 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                             for sample_id, row in rows.items()
                             if sample_id not in excluded_ids
                         }
+                        # 整批全部弃用（连续坏值块）时 assign_rows 为空：空帧没有
+                        # 列，assign 会误报 CLUSTER_FEATURE_MISSING——全部样本都
+                        # 在排除名单里，直接按无簇（None）处理进入下一批
                         try:
-                            cluster_ids = assign_clusters_from_artifact(
-                                pd.DataFrame.from_dict(assign_rows, orient="index"),
-                                frozen_cluster_artifact,
+                            cluster_ids = (
+                                assign_clusters_from_artifact(
+                                    pd.DataFrame.from_dict(assign_rows, orient="index"),
+                                    frozen_cluster_artifact,
+                                )
+                                if assign_rows
+                                else ()
                             )
                         except (ValueError, TypeError, KeyError) as error:
                             code = str(error).split(":", 1)[0]

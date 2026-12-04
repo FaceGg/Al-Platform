@@ -2552,3 +2552,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①后端新增 `_validate_output_contract_label_schema`：绑定 schema 的 machine_key 集合、值类型、枚举值（分类类别表）必须与模型输出契约逐列一致，仅 display_name 可改名——不一致 AUTOMATIC_SCHEMA_CONTRACT_MISMATCH 拒绝（fail-closed，模型输出按 machine_key 写入不能失配）；create 与 PUT 换绑两路接入。②前端弱监督=否时渲染「标签列名称（可选修改）」卡片：按契约预填、机器键只读提示、改名后「保存标签名称」建 schema（契约同构、无约束字段，与原自动建 schema 形状一致）并显示「恢复默认列名」；创建任务时绑定该 schema，未保存则维持原行为；切换弱监督清空改名草稿与已存 schema；冻结契约摘要「输出列」跟随改名显示。
 
 **测试**：后端 task_state 31 过（新增四分支用例：改名绑定成功快照校验/机器键不一致 422/类型不一致 422/不绑定维持默认——注意 create 幂等键须每次新键，复用键会命中缓存返回首个任务）；前端 58 过（新增改名→保存 schema→创建携带 label_schema_id 全链用例）；双端 tsc 零错误。真实栈端到端：拧紧 v6/iforest v4 改名「异常评分」→任务快照 machine_key=anomaly/display_name=异常评分/float ✓→正常发布；测试任务取消后删除清理。
+
+## 2026-12-04 raw 聚类四层修复：整批弃用空矩阵崩溃 + NaN 缺失行误弃用 + 分配补缺失 + 分配空批守卫（用户实测 7 万样本）
+
+**现象**：v5（tighten_test2.csv，70087 行）全量 raw 聚类报「weighted clustering cannot complete…（原始错误：Found array with 0 sample(s) (shape=(0, 6)) …StandardScaler）」。分层剥开四个真问题：①**整批 ±inf 弃用后的空矩阵 (0,列数) 进入 `scaler.partial_fit` 直接崩**（收集循环无条件 append，kept_count 总量守卫挡不住单批为空）；②**`row_bad` 用 `~np.isfinite` 把 NaN 缺失行也整行弃用**——该版本「二轴实际扭矩（ACTUAL_TORQUE_TWO）」对单轴工位为 null，38,990/70,087 行被误弃用过半，「缺失按列中位数补齐」设计成死路（补齐代码在弃用之后永不触发）；③**分配阶段不补缺失**：`assign_clusters_from_artifact` 直接 `_numeric_feature_matrix`（NaN→CLUSTER_INPUT_INVALID），artifact.imputation 从未在分配侧接线；④**分配整批全弃用空帧误报**：500 行全在排除名单 → `from_dict({}, orient='index')` 空帧无列 → CLUSTER_FEATURE_MISSING（错误码截断丢了缺失列名，靠容器内探针实锤：FIRST ALL-EXCLUDED BATCH at scope offset 53000）。
+
+**实现**：①收集循环 kept_ids 空则不入 collected；②`row_bad = np.isinf(matrix).any(axis=1)`——只弃 ±inf，NaN 留给补齐（既有中位数补齐块首次真正生效，imputation 入档含 ACTUAL_TORQUE_TWO=633.0）；③`assign_clusters_from_artifact` 按 artifact.imputation 补缺失后再缩放（旧工件无 imputation 字段维持 fail-closed CLUSTER_INPUT_INVALID）；④预览任务分配循环 `assign_rows` 为空直接跳过 assign（全批样本按无簇 None 处理）。
+
+**测试**：strategies+umap+task_state 81 过（新增 3 用例：整批全弃用不崩/缺失行补齐不弃用且中位数入档/分配按冻结中位数补缺+旧工件 fail-closed）+task_state/genericization 93 过。**真实栈端到端**：重置 durable operation 重跑用户任务 自动-2-2（v5 全量 70,087 行）→ 预览 completed，K=5 五簇覆盖全部 70,087 行（36235+18947+12150+1749+1006），排除 0 行，二轴中位数 633.0 入档；重派路径曾绕过 failed→previewing 迁移致任务卡 failed（预览完成处理器只认 previewing），按 SOP 修状态 needs_review。

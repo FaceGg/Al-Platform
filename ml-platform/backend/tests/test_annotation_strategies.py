@@ -805,6 +805,89 @@ def test_streaming_excludes_nonfinite_rows_from_clustering():
     assert len(assigned) == 4
 
 
+def test_streaming_survives_fully_excluded_batch():
+    """整批全部 ±inf 弃用后的空矩阵不得进入缩放器（2026-12-04 用户实测 7 万
+    样本 tighten_test2：某批全非法 → partial_fit 收到 shape=(0, 列数) 的空数组
+    崩溃「Found array with 0 sample(s)」）；其余批次照常聚类，弃用行照常入档。"""
+    frame = pd.DataFrame({
+        "x": [np.inf, -np.inf, 0.0, 0.1, 5.0, 5.1, 0.2, 5.2],
+        "y": [np.inf, -np.inf, 0.1, 0.0, 5.1, 5.0, 0.3, 5.3],
+    })
+    ids = tuple(f"sample-{index}" for index in range(len(frame)))
+
+    def batches():
+        for start in range(0, len(frame), 2):
+            yield list(ids[start:start + 2]), frame.iloc[start:start + 2].copy()
+
+    artifact = weighted_clustering.build_weighted_clusters_streaming(
+        batches, None, InputContract(feature_columns=("x", "y")), seed=7,
+        task_revision=1, total_sample_count=len(frame), importance_method_hint="uniform",
+    )
+    assert tuple(artifact.excluded_sample_ids) == ("sample-0", "sample-1")
+    assigned = tuple(weighted_clustering.assign_clusters_from_artifact(
+        frame.drop(index=[0, 1]), artifact,
+    ))
+    assert len(assigned) == 6
+
+
+def test_streaming_imputes_missing_rows_instead_of_excluding():
+    """缺失（NaN/None）行必须按列中位数补齐后继续聚类，不得整行弃用——
+    row_bad 用 isinf 不用 isfinite（2026-12-04 用户实测 7 万样本 38,990 行
+    因「二轴实际扭矩」空值被误弃用过半）。仅 ±inf 行弃用。"""
+    frame = pd.DataFrame({
+        "x": [0.0, 5.0, None, 0.1, 5.1, 0.2],
+        "y": [0.0, 5.0, 0.1, None, 5.1, 0.3],
+    })
+    ids = tuple(f"sample-{index}" for index in range(len(frame)))
+
+    def batches():
+        for start in range(0, len(frame), 2):
+            yield list(ids[start:start + 2]), frame.iloc[start:start + 2].copy()
+
+    artifact = weighted_clustering.build_weighted_clusters_streaming(
+        batches, None, InputContract(feature_columns=("x", "y")), seed=7,
+        task_revision=1, total_sample_count=len(frame), importance_method_hint="uniform",
+    )
+    # 没有任何 ±inf：没有人被弃用，含缺失行在内全部样本都拿到簇分配
+    assert artifact.excluded_sample_ids == ()
+    assert artifact.imputation["x"] == pytest.approx(0.2)
+    assert artifact.imputation["y"] == pytest.approx(0.3)
+    assigned = tuple(weighted_clustering.assign_clusters_from_artifact(
+        frame, artifact,
+    ))
+    assert len(assigned) == len(frame)
+
+
+def test_assignment_imputes_missing_values_with_frozen_medians():
+    """分配阶段按 artifact.imputation 补缺失（与发现阶段同值）：含 NaN 的批次
+    也能拿到簇分配；无 imputation 的旧工件维持 fail-closed（CLUSTER_INPUT_INVALID）。"""
+    frame = pd.DataFrame({
+        "x": [0.0, 0.1, 5.0, 5.1, 0.15],
+        "y": [0.0, 0.1, 5.0, 5.1, 0.15],
+    })
+    ids = tuple(f"sample-{index}" for index in range(len(frame)))
+
+    def batches():
+        for start in range(0, len(frame), 2):
+            yield list(ids[start:start + 2]), frame.iloc[start:start + 2].copy()
+
+    artifact = weighted_clustering.build_weighted_clusters_streaming(
+        batches, None, InputContract(feature_columns=("x", "y")), seed=7,
+        task_revision=1, total_sample_count=len(frame), importance_method_hint="uniform",
+    )
+    # 冻结中位数（x/y 的中位数≈0.15）；含缺失的行按同值补齐后正常分配
+    assert artifact.imputation["x"] == pytest.approx(0.15)
+    missing_frame = pd.DataFrame({"x": [0.12, None], "y": [0.12, None]})
+    assigned = tuple(weighted_clustering.assign_clusters_from_artifact(missing_frame, artifact))
+    assert len(assigned) == 2
+
+    # 旧工件（无 imputation 字段）：缺失值 fail-closed
+    from dataclasses import replace
+    legacy = replace(artifact, imputation={})
+    with pytest.raises(ValueError, match="CLUSTER_INPUT_INVALID"):
+        weighted_clustering.assign_clusters_from_artifact(missing_frame, legacy)
+
+
 def test_model_without_importance_vector_stays_fail_closed():
     """模型模式选无监督模型（无重要性向量且置换不敏感）：仍明确报
     FEATURE_IMPORTANCE_UNAVAILABLE（用户指定：直接提示不能使用特征重要性聚类，

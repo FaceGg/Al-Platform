@@ -341,6 +341,18 @@ def assign_clusters_from_artifact(frame: pd.DataFrame, artifact: ClusterArtifact
     if not isinstance(feature_columns, (list, tuple)) or not feature_columns or not isinstance(standardizer, Mapping):
         raise ValueError("CLUSTER_PREPROCESSING_INVALID")
     columns = tuple(str(column) for column in feature_columns)
+    # 缺失按发现时的列中位数补齐（artifact.imputation）：raw 源数据缺失（如
+    # 单轴工位没有「二轴实际扭矩」）在缩放前必须补齐——_numeric_feature_matrix
+    # 对 NaN 判 CLUSTER_INPUT_INVALID；补齐语义与发现阶段一致（2026-12-04 v5
+    # 38,990 行二轴空值实证）。旧工件无 imputation 字段时缺失值维持 fail-closed。
+    imputation = dict(getattr(artifact, "imputation", {}) or {})
+    fillable = [column for column in columns if np.isfinite(imputation.get(column, np.nan))]
+    if fillable:
+        frame = frame.copy()
+        for column in fillable:
+            # 列缺失由 _numeric_feature_matrix 抛明确的 CLUSTER_FEATURE_MISSING
+            if column in frame.columns and pd.isna(frame[column]).any():
+                frame[column] = frame[column].fillna(float(imputation[column]))
     mean = np.asarray(standardizer.get("mean"), dtype=float)
     scale = np.asarray(standardizer.get("scale"), dtype=float)
     matrix = _numeric_feature_matrix(frame, columns)
@@ -746,12 +758,21 @@ def build_weighted_clusters_streaming(
         if missing:
             raise ValueError(f"CLUSTER_FEATURE_MISSING:{','.join(missing)}")
         matrix = frame.loc[:, list(columns)].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-        # ±inf/非法行直接弃用（不参与聚类与分配；原始数据不动）——用户裁定
-        row_bad = (~np.isfinite(matrix)).any(axis=1)
+        # ±inf 行弃用（不参与聚类与分配；原始数据不动）——用户裁定；缺失
+        # （NaN：None/空值/脏字符串强转）**保留**并按列中位数补齐——row_bad
+        # 必须用 isinf 而不是 isfinite：isfinite 会把 NaN 缺失行也整行弃用
+        # （2026-12-04 用户实测 7 万样本 38,990 行因「二轴实际扭矩」空值被
+        # 误弃用过半），违背「缺失补齐继续聚类」的设计
+        row_bad = np.isinf(matrix).any(axis=1)
         if row_bad.any():
             excluded_sample_ids.extend([sid for sid, bad in zip(sample_ids, row_bad) if bad])
             matrix = matrix[~row_bad]
-        collected.append(([str(sample_id) for sample_id, keep in zip(sample_ids, ~row_bad) if keep], matrix))
+        kept_ids = [str(sample_id) for sample_id, keep in zip(sample_ids, ~row_bad) if keep]
+        # 整批全部弃用的空矩阵（如 (0, 列数)）不能入收集：partial_fit/
+        # StandardScaler 收到 0 行数组直接崩（2026-12-04 用户实测 7 万样本
+        # tighten_test2 报 shape=(0, 6)）；其余批次仍有可用行时整体照常聚类
+        if kept_ids:
+            collected.append((kept_ids, matrix))
         # seen 校验按「所有范围行都被读到」计（弃用行也算已读）；可用行数单独校验
         seen_count += len(sample_ids)
         if on_batch is not None:
