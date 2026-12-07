@@ -884,7 +884,7 @@ describe("DataAnnotationPage", () => {
     expect(screen.queryByLabelText("已启用模型版本")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "无模型聚类任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     // raw 来源下模型块不出现
     expect(screen.queryByLabelText("已启用模型版本")).not.toBeInTheDocument();
     fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
@@ -937,7 +937,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     // 弱监督=否：模型与标签合同出现在第二步
     fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     // raw 来源下不出现
     expect(screen.queryByLabelText("已启用模型版本")).not.toBeInTheDocument();
     // 切到模型特征空间：模型块出现在第二步
@@ -1002,7 +1002,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
 
     // 运行态卡片出现：进度百分比来自 worker 真实回写（47%），并有耗时提示
@@ -1076,7 +1076,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
     fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
     fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
@@ -1176,7 +1176,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
     fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
     fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
@@ -1329,7 +1329,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
     fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
     fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
@@ -1427,7 +1427,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
     fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
     fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
@@ -1541,7 +1541,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
     fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
     fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
@@ -1666,7 +1666,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
     fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
     fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
@@ -1767,7 +1767,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "规则标注任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
     fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
     fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
@@ -1890,7 +1890,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "向导回退任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /先聚类，再按策略生成标签/ }));
     expect((await screen.findAllByRole("button", { name: "生成聚类预览" })).length).toBeGreaterThan(0);
     expect(screen.getAllByRole("button", { name: "生成聚类预览" })[0]).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "上一页" }));

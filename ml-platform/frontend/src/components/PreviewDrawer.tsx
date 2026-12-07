@@ -1,4 +1,5 @@
 import ClusterPreviewPanel, { type ClusterEvaluation } from "./ClusterPreviewPanel";
+import PreviewProgress from "./PreviewProgress";
 import type { ClusterOption } from "./AutomaticAnnotationStrategyEditor";
 
 type Props = {
@@ -61,9 +62,9 @@ export default function PreviewDrawer({ open, title = "任务预览", operationI
     <div className="annotation-preview-drawer__body">
       <div className="annotation-preview-drawer__status-row">
         <span className={`annotation-preview-drawer__status annotation-preview-drawer__status--${status || "queued"}`}><i />{statusLabel(status)}</span>
-        {typeof progress === "number" && <span className="annotation-preview-drawer__progress-label">{progress}% 完成</span>}
+        {typeof progress === "number" && !["completed", "ready", "failed", "cancelled"].includes(status || "") && <span className="annotation-preview-drawer__progress-label">生成中</span>}
       </div>
-      {typeof progress === "number" && <div aria-label="预览进度" className="annotation-preview-drawer__progress"><span style={{ width: `${progress}%` }} /></div>}
+      {typeof progress === "number" && <PreviewProgress progress={progress} running={!["completed", "ready", "failed", "cancelled"].includes(status || "")} />}
       <div className="annotation-preview-drawer__metrics">
         <div><strong>{sampleTotal ?? samples.length}</strong><span>样本总数</span></div>
         <div><strong>{samples.length}</strong><span>已加载</span></div>

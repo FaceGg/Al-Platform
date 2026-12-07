@@ -2606,3 +2606,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**：①前端：模型块从第一步剪除、在第二步弱监督选择后按 `!genericClustering || clusterSource==="model"` 条件渲染（含特征工程提示与冻结标签合同展示）；genericSetupBasicsIncomplete 去掉模型项（第一步无模型可进第二步）；startGenericDiscovery 模型守卫条件化（仅 model 来源要求）；创建载荷 model_version_id 仅在 model 来源时携带——raw 任务快照无模型键；复用守卫模型匹配条件化（无选中模型 ⇔ 快照无模型键）；来源卡片「模型特征空间」在无模型可用或任务创建时未绑模型（模型版本冻结）时禁用并给原因文案；发现卡片渲染门去掉模型前置（无模型任务也有运行态卡片/重试）。②后端 create 自动分支重构：model_version_id 缺省时仅允许 cluster_only（clustering+raw），否则 MODEL_VERSION_REQUIRED；模型输入列校验/契约推导/`_automatic_configuration` 合并全部收进有模型分支（无模型任务快照无模型键，预览 worker 走纯 raw 分支 model_package=None 天然支持）；③连带修：`apply_preview_annotation_strategy` 聚类分支的内部模型溯源在无模型任务（无 model_artifact_id 且无 package）按逐行空输出处理——此前误报 MODEL_OUTPUT_INVALID「model output is missing for a preview sample」。
 
 **测试**：后端 task_state 32 过（新增无模型创建三分支用例：raw 放行且快照无模型键/无模型+model 来源 422/无模型+不聚类 422）+strategies 44 过；前端 61 过（新增无模型 raw 全链用例：第一步无模型块→raw 下模型块隐藏→创建载荷无 model_version_id；模型块条件出现用例）+双端 tsc 零错误。**真实栈端到端**：拧紧 v6 无模型向导（第一步无模型块、下一页可用）→ raw 发现 → 预览 completed、任务自动迁移 needs_review、快照无模型键、簇分布与有模型运行一致（3393…）。探针任务「无模型验证」保留在任务列表供查看。
+
+## 2026-12-07 弱监督选择卡片化 + 统一预览进度显示（用户需求两项）
+
+**①弱监督卡片化**：「是否启用弱监督标注」下拉退役，改为与聚类特征来源同款卡片（两卡平铺：否=模型原始输出/是=先聚类+各自描述，选中态边框高亮+✓）。既有 12 处测试 select change 同步改卡片点击（aria-label 查询语义保留：radiogroup+role=radio）。
+
+**②统一预览进度显示**：新增共享组件 `components/PreviewProgress.tsx`（旋转指示+进度条+百分比，运行中附 PreviewElapsedHint 已耗时提示），四处接线：向导发现运行态卡片/向导最终预览（原纯文字「生成中（进度 X%）」）/预览抽屉（原独立样式+「X% 完成」标签，终态不再显示进度区）。**连带修一个隐性视觉缺陷**：原 `spot-weld-annotation__progress-track` 样式嵌套在 `.meta-progress` 下，向导卡片的裸 track 实际不可见（进度只有文字在动）——新增全局 `.preview-progress` 系列类（进度条+行布局+提示样式），截图实证进度条真实可见。
+
+**测试**：前端 61 过（12 处交互改卡片点击后全绿）+tsc 零错误；部署后截图目检：弱监督双卡片样式、raw 下模型块隐藏、无模型任务模型卡片禁用说明、运行态进度条+耗时提示全部到位。探针任务已归档。

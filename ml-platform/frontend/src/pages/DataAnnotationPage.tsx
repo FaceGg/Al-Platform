@@ -45,6 +45,7 @@ import {
   type AnnotationOperation,
 } from "../api/annotationTasks";
 import PreviewDrawer from "../components/PreviewDrawer";
+import PreviewProgress from "../components/PreviewProgress";
 import ReturnAcceptancePanel from "../components/ReturnAcceptancePanel";
 import AnnotationCommentModerationPanel from "../components/AnnotationCommentModerationPanel";
 import AssignmentDialog from "../components/AssignmentDialog";
@@ -163,15 +164,6 @@ function annotationProgressText(run: QualityRun): string {
 
 // 聚类/预览在样本量大时要跑分钟级（异步操作+1s 轮询）——原地静态「生成中」会被当成
 // 没反应。秒数计时做成独立小组件：每秒只重渲染自己，不拖动整棵向导页面。
-function DiscoveryElapsedHint(): JSX.Element {
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return <small role="status">已进行 {seconds} 秒，样本量大时需要几分钟，请勿关闭页面。</small>;
-}
-
 function runModeText(run: QualityRun, copy: { manual: string; automatic: string }): string {
   return run.label_mode === "manual" ? copy.manual : copy.automatic;
 }
@@ -2462,18 +2454,47 @@ export default function DataAnnotationPage() {
         {labelMode === "automatic" && genericSetupStep === 2 && <div className="data-annotation__setup-step2">
           <div className="data-annotation__setup-step2-main">
           <div className="data-annotation__setup-field">
-            <label htmlFor="generic-weak-supervision">{copy.weakSupervision}</label>
-            <select id="generic-weak-supervision" aria-label={copy.weakSupervision} value={genericClustering ? "yes" : "no"} disabled={!!genericDiscoveryTask} onChange={(event) => {
-              setGenericClustering(event.target.value === "yes");
-              // 切换弱监督清掉改名草稿与已存 schema：聚类流程在发现后重新定义
-              // 标签列，模型输出流程的改名 schema 与其机器键语义不同，不能跨用
-              setGenericAutoSchema(null);
-              setGenericLabelRenames({});
-            }}>
-              <option value="no">{copy.weakSupervisionNo}</option>
-              <option value="yes">{copy.weakSupervisionYes}</option>
-            </select>
-            <small>{genericClustering ? copy.clusteringOnHint : copy.clusteringOffHint}</small>
+            <label id="generic-weak-supervision-label">{copy.weakSupervision}</label>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }} role="radiogroup" aria-label={copy.weakSupervision}>
+              {([
+                { value: "no", title: copy.weakSupervisionNo, desc: copy.clusteringOffHint },
+                { value: "yes", title: copy.weakSupervisionYes, desc: copy.clusteringOnHint },
+              ] as Array<{ value: "yes" | "no"; title: string; desc: string }>).map((option) => {
+                const selected = genericClustering === (option.value === "yes");
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={!!genericDiscoveryTask}
+                    onClick={() => {
+                      const next = option.value === "yes";
+                      if (next === genericClustering) return;
+                      setGenericClustering(next);
+                      // 切换弱监督清掉改名草稿与已存 schema：聚类流程在发现后重新定义
+                      // 标签列，模型输出流程的改名 schema 与其机器键语义不同，不能跨用
+                      setGenericAutoSchema(null);
+                      setGenericLabelRenames({});
+                    }}
+                    style={{
+                      flex: "1 1 300px",
+                      maxWidth: 420,
+                      textAlign: "left",
+                      padding: "10px 12px",
+                      borderRadius: 8,
+                      cursor: "pointer",
+                      border: selected ? "2px solid #2563eb" : "1px solid var(--border-default)",
+                      background: selected ? "rgba(37, 99, 235, 0.10)" : "transparent",
+                      color: "inherit",
+                    }}
+                  >
+                    <div style={{ fontWeight: 650, marginBottom: 4 }}>{selected ? "✓ " : ""}{option.title}</div>
+                    <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>{option.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
           {/* 模型与标签合同移入第二步（2026-12-07 用户需求）：仅在实际用到模型时
               出现——弱监督=否（模型输出=标签）或聚类特征来源=模型特征空间；
@@ -2662,7 +2683,7 @@ export default function DataAnnotationPage() {
           {genericFinalPreviewId && genericDiscoveryTask ? (
             <div className="data-annotation__setup-field" aria-label="最终预览">
               <label>最终预览</label>
-                  {!genericFinalPreviewError && !["completed", "ready"].includes(String(genericDiscoveryTask.preview?.status)) && <><Spin size="small" /><small>最终预览生成中{typeof genericDiscoveryTask.preview?.progress === "number" ? `（进度 ${Math.round(genericDiscoveryTask.preview.progress)}%）` : ""}...</small></>}
+                  {!genericFinalPreviewError && !["completed", "ready"].includes(String(genericDiscoveryTask.preview?.status)) && <div className="data-annotation__setup-field" aria-label="最终预览生成中"><small>最终预览生成中</small><PreviewProgress progress={Number(genericDiscoveryTask.preview?.progress) || 0} /></div>}
               {genericFinalPreviewError && <><p role="alert">{genericFinalPreviewError}</p><button type="button" className="ant-btn" onClick={() => {
                 setGenericFinalPreviewError(null);
                 const configHash = String(genericDiscoveryTask.task_snapshot?.config_hash || "sha256:task");
@@ -2810,20 +2831,12 @@ export default function DataAnnotationPage() {
                 </>;
             }
             if (discoveryRunning) {
-              // 运行态卡片：进度条（worker 真实批次进度）+ 耗时提示。此分支曾在
+              // 运行态卡片：统一进度组件（进度条+百分比+耗时提示）。此分支曾在
               // 重构中丢失（previewId 存在且 running 时 IIFE 落到 return null，
               // 整个聚类预览区消失——2026-12-04 用户实测截图）
-              const progressValue = Math.min(99, Math.max(3, Math.round(Number(genericDiscoveryTask.preview?.progress) || 0)));
               return <div className="data-annotation__setup-field" aria-label="聚类预览生成中">
                 <label>{copy.clusterPreviewTitle}</label>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, maxWidth: 520 }}>
-                  <Spin size="small" />
-                  <div className="spot-weld-annotation__progress-track" style={{ flex: 1 }} aria-hidden="true">
-                    <i style={{ width: `${progressValue}%` }} />
-                  </div>
-                  <b style={{ minWidth: 44, textAlign: "right" }}>{progressValue}%</b>
-                </div>
-                <DiscoveryElapsedHint />
+                <PreviewProgress progress={Number(genericDiscoveryTask.preview?.progress) || 0} />
               </div>;
             }
             if (!genericDiscoveryPreviewId) {

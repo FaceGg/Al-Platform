@@ -426,6 +426,12 @@ td.training-operation-column .table-row-actions {
 .annotation-preview-drawer__progress-label, .annotation-preview-drawer__section-title span { color: var(--text-secondary); font-size: 12px; }
 .annotation-preview-drawer__progress { height: 5px; margin: 12px 0 20px; overflow: hidden; border-radius: 4px; background: var(--bg-elevated); }
 .annotation-preview-drawer__progress span { display: block; height: 100%; background: var(--accent-primary); }
+/* 统一预览进度显示（2026-12-07）：向导发现卡片/最终预览/预览抽屉共用 */
+.preview-progress-row { display: flex; align-items: center; gap: 10px; }
+.preview-progress { position: relative; flex: 1 1 220px; height: 6px; border-radius: 4px; background: var(--bg-hover); overflow: hidden; }
+.preview-progress i { position: absolute; inset: 0 auto 0 0; display: block; height: 100%; border-radius: 4px; background: var(--accent-primary); transition: width 0.4s ease; }
+.preview-progress-row b { min-width: 44px; text-align: right; font-size: 12px; color: var(--text-primary); }
+.preview-progress-hint { display: block; margin-top: 4px; color: var(--text-tertiary); }
 .annotation-preview-drawer__metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin-bottom: 22px; border: 1px solid var(--border-subtle); background: var(--border-subtle); }
 .annotation-preview-drawer__metrics div { padding: 14px 12px; background: var(--bg-elevated); }
 .annotation-preview-drawer__metrics strong, .annotation-preview-drawer__metrics span { display: block; }
