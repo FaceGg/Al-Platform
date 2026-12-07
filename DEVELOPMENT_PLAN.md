@@ -2614,3 +2614,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **②统一预览进度显示**：新增共享组件 `components/PreviewProgress.tsx`（旋转指示+进度条+百分比，运行中附 PreviewElapsedHint 已耗时提示），四处接线：向导发现运行态卡片/向导最终预览（原纯文字「生成中（进度 X%）」）/预览抽屉（原独立样式+「X% 完成」标签，终态不再显示进度区）。**连带修一个隐性视觉缺陷**：原 `spot-weld-annotation__progress-track` 样式嵌套在 `.meta-progress` 下，向导卡片的裸 track 实际不可见（进度只有文字在动）——新增全局 `.preview-progress` 系列类（进度条+行布局+提示样式），截图实证进度条真实可见。
 
 **测试**：前端 61 过（12 处交互改卡片点击后全绿）+tsc 零错误；部署后截图目检：弱监督双卡片样式、raw 下模型块隐藏、无模型任务模型卡片禁用说明、运行态进度条+耗时提示全部到位。探针任务已归档。
+
+## 2026-12-07 CI 修复：耗时提示定时器在 jsdom 拆除竞态下打出未处理异常（ubuntu Quality frontend 步骤失败）
+
+**现象**：run 47731663179（卡片化+统一进度推送）ubuntu Quality「Run frontend tests」失败——679 测试全过但 vitest 报 `Errors 1 error` 退出码 1：Uncaught Exception `ReferenceError: window is not defined`（react-dom getCurrentEventPriority→requestUpdateLane→dispatchSetState）。Windows 同步测试全过（时序差异掩盖）。
+
+**根因**：PreviewElapsedHint 每秒 setState 定时器在 jsdom 拆除后的竞态窗口触发（测试收尾未走卸载清理时 window 已不存在）——setState 打进已卸载的 react-dom 摸 window 抛错，vitest 记未处理异常。属已知「每秒 setState 毒化 vitest」教训的变体：抽组件防的是测试污染，防不了拆除竞态。
+
+**修复**：定时器回调首行 `if (typeof window === "undefined") return;`——停更防炸，遗留定时器随 worker 进程退出消亡无害。页面其余 setInterval 均为既有组件（长期 CI 无此问题），不扩大改动。
+
+**测试**：tsc 零错误+页面套件 61 过。推送后监视新一轮 CI 前端步骤确认收敛。

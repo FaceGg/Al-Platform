@@ -5,7 +5,14 @@ import { Spin } from "antd";
 export function PreviewElapsedHint(): JSX.Element {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
-    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+    const timer = window.setInterval(() => {
+      // jsdom 拆除后的竞态窗口（测试收尾未走卸载清理时）window 已不存在：
+      // 此时 setState 会打进已卸载的 react-dom → ReferenceError: window is
+      // not defined → vitest 记未处理异常退出码 1（CI ubuntu 实证）。停更即可，
+      // 遗留定时器随 worker 进程退出消亡，无害。
+      if (typeof window === "undefined") return;
+      setSeconds((value) => value + 1);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, []);
   return <small className="preview-progress-hint" role="status">已进行 {seconds} 秒，样本量大时需要几分钟，请勿关闭页面。</small>;
