@@ -2624,3 +2624,17 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **修复**：定时器回调首行 `if (typeof window === "undefined") return;`——停更防炸，遗留定时器随 worker 进程退出消亡无害。页面其余 setInterval 均为既有组件（长期 CI 无此问题），不扩大改动。
 
 **测试**：tsc 零错误+页面套件 61 过。推送后监视新一轮 CI 前端步骤确认收敛。
+
+## 2026-12-07 UMAP 大范围解锁：>2 万确定性抽样拟合+全量分配（用户实测 7 万样本报 CLUSTER_METHOD_SCOPE_TOO_LARGE）
+
+**现象**：v5（tighten_test2，70087 行）选 UMAP+HDBSCAN 生成聚类预览报 CLUSTER_METHOD_SCOPE_TOO_LARGE——旧设计 2 万样本硬上限一刀切拒绝，而簇分配阶段本就支持任意批量（拟合束 transform+approximate_predict）。
+
+**实现**：①流式密度分支：>MAX(2 万) 时按样本身份确定性抽样（deterministic_sample_indices，hash rank 稳定）≤2 万拟合密度结构，拟合束持久化后由分配阶段对全量行 transform+predict；抽样信息入档 fit_params（fit_scope=deterministic_sample/fit_sample_count/fit_sampling_hash）；散点/噪声计数取拟合子集（代表性统计）。②新增硬护栏 UMAP_HDBSCAN_HARD_MAX_SAMPLES=20 万（密度行驻留内存的约束），入口检查与密度分支双处把关，超限仍 CLUSTER_METHOD_SCOPE_TOO_LARGE。③前端提示更新：「超过 2 万样本时按确定性抽样 2 万拟合、全量分配（硬上限 20 万）」。④内存路径（直接聚类策略，全量在内存拟合）保持 2 万上限不变。
+
+**测试**：umap 套件 8 过（新增大范围用例：monkeypatch MAX=50 下 160 行抽样拟合成功、fit_params 记录 50、全量分配行数对齐；超硬护栏 422 仍拒；既有 oversized 用例更新为硬护栏语义）。活体验证：自动-3（v5 全量 70087 行、用户参数 50/10）复位重跑中——拟合约数分钟后全量分配。
+
+## 2026-12-07 补记：UMAP 大范围验证落地 + 连环基建三修（OpenBLAS fork 死锁/预览心跳线程/重派进度单调）
+
+**活体验证结果**：用户实际任务 自动-2（v6/tighten_test3，5431 行，UMAP 参数 min_cluster_size=200/min_samples=50——用户按建议自行调参）复位重跑 → 预览 completed、任务自动迁移 needs_review；决策表（权威）：**2 个簇、4214 已分配、1217 噪声（22%）**——与参数语义一致（121→2 簇，正是用户要的可用粒度）。**遗留待查**：该预览行 summary.clusters 仍是 168 条旧运行残留（旧默认参数 20/5 的产物），与决策表矛盾——完成路径 summary 重写语义需排查；向导簇面板读 summary 会显示旧簇列表，用户点「重新生成聚类预览」即可重建。
+
+**排查中连修三个基建问题（py-spy 栈实证）**：①预览任务拟合段无心跳——on_batch 只覆盖流式遍，UMAP 数分钟拟合期间 300s 租约过期 → 恢复节拍反复重派（attempt 涨到 5）→ 新增独立心跳线程（60s，独立 DB 会话，函数顶初始化 stop 信号防 UnboundLocalError）；②**OpenBLAS 线程池 fork 后 futex 死锁（真凶，py-spy 实证进程卡 lu_factor 零 CPU 数十分钟）**——compose worker 环境加 OPENBLAS/OMP/MKL/NUMBA_NUM_THREADS=1（NUMBA 先加是对的但不是致命点）；③worker cap_add SYS_PTRACE + py-spy 已装（/home/app/.local/bin），后续排障可用 `docker exec -u root ... py-spy dump --pid <pid>`。

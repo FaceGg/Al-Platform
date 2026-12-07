@@ -2645,7 +2645,7 @@ export default function DataAnnotationPage() {
             </select>
             <small>
               {genericClusterMethod === "umap_hdbscan"
-                ? (lang === "zh" ? "非线性降维 + 密度聚类，可发现任意形状簇；噪声点不进入任何簇、按 needs_review 处理。范围上限 2 万样本。" : "Non-linear embedding + density clustering; noise points stay unassigned. Scope cap: 20k samples.")
+                ? (lang === "zh" ? "非线性降维 + 密度聚类，可发现任意形状簇；噪声点不进入任何簇、按 needs_review 处理。超过 2 万样本时按确定性抽样 2 万拟合、全量分配（硬上限 20 万）。" : "Non-linear embedding + density clustering; noise points stay unassigned. Scopes over 20k fit on a deterministic 20k sample and assign all rows (hard cap: 200k).")
                 : (lang === "zh" ? "默认路线：全范围有界流式，K 由轮廓系数自动选择。" : "Default route: bounded streaming, silhouette-selected K.")}
             </small>
           </div>}

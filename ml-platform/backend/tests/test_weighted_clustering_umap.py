@@ -9,6 +9,7 @@ import pytest
 from app.services.weighted_clustering import (
     CLUSTER_METHOD_UMAP_HDBSCAN,
     CLUSTER_METHOD_WEIGHTED_KMEANS,
+    UMAP_HDBSCAN_HARD_MAX_SAMPLES,
     UMAP_HDBSCAN_MAX_SAMPLES,
     assign_clusters_from_artifact,
     build_weighted_clusters,
@@ -122,14 +123,18 @@ def test_umap_hdbscan_full_frame_builder_matches_streaming_semantics(tmp_path, m
 
 
 def test_umap_hdbscan_rejects_oversized_scope(tmp_path):
+    """流式路径 >2 万走确定性抽样拟合（见 large_scope 用例），超硬护栏仍拒；
+    内存路径（直接聚类策略）保持 2 万上限（全量在内存拟合）。"""
     frame = _two_blobs(count_per_blob=2)
+    import app.services.weighted_clustering as wc
+
     with pytest.raises(ValueError, match="CLUSTER_METHOD_SCOPE_TOO_LARGE"):
         build_weighted_clusters_streaming(
             lambda: iter([]),
             _ImportanceModel(),
             type("Contract", (), {"feature_columns": ("feature_a", "feature_b")})(),
             seed=7,
-            total_sample_count=UMAP_HDBSCAN_MAX_SAMPLES + 1,
+            total_sample_count=UMAP_HDBSCAN_HARD_MAX_SAMPLES + 1,
             cluster_method=CLUSTER_METHOD_UMAP_HDBSCAN,
         )
     with pytest.raises(ValueError, match="CLUSTER_METHOD_SCOPE_TOO_LARGE"):
@@ -140,6 +145,7 @@ def test_umap_hdbscan_rejects_oversized_scope(tmp_path):
             seed=7,
             cluster_method=CLUSTER_METHOD_UMAP_HDBSCAN,
         )
+    assert wc.UMAP_HDBSCAN_HARD_MAX_SAMPLES > wc.UMAP_HDBSCAN_MAX_SAMPLES
 
 
 def test_invalid_cluster_method_rejected_before_any_work():
@@ -246,3 +252,61 @@ def test_umap_hdbscan_cluster_params_override_reaches_fit(tmp_path, monkeypatch)
     assert cleaned == {"min_cluster_size": 25, "min_samples": 8}
     assert _validated_cluster_params(None) is None
     assert _validated_cluster_params({}) is None
+
+
+def test_umap_hdbscan_large_scope_fits_on_deterministic_sample(tmp_path, monkeypatch):
+    """大范围不再被 2 万上限一刀切拒绝（2026-12-07 用户实测 7 万样本报
+    CLUSTER_METHOD_SCOPE_TOO_LARGE）：>MAX 时按样本身份确定性抽样 ≤MAX 拟合，
+    拟合束持久化后分配阶段对全量行 transform+predict；抽样信息入档 fit_params；
+    超硬护栏仍拒绝。"""
+    from app.config import settings
+    import app.services.weighted_clustering as wc
+
+    monkeypatch.setattr(settings, "artifact_storage_dir", str(tmp_path))
+    monkeypatch.setattr(wc, "UMAP_HDBSCAN_MAX_SAMPLES", 50)
+    monkeypatch.setattr(wc, "UMAP_HDBSCAN_HARD_MAX_SAMPLES", 200)
+    frame = _two_blobs(count_per_blob=80)  # 160 行 > MAX(50)
+    sample_ids = [f"s-{index}" for index in range(len(frame))]
+
+    def batches():
+        for start in range(0, len(frame), 40):
+            yield tuple(sample_ids[start:start + 40]), frame.iloc[start:start + 40].copy()
+
+    artifact = build_weighted_clusters_streaming(
+        batches,
+        _ImportanceModel(),
+        type("Contract", (), {"feature_columns": ("feature_a", "feature_b")})(),
+        seed=7,
+        total_sample_count=len(frame),
+        cluster_method=CLUSTER_METHOD_UMAP_HDBSCAN,
+        model_store=_store(tmp_path),
+    )
+    fit_params = dict(artifact.preprocessing["fit_params"])
+    assert fit_params["fit_scope"] == "deterministic_sample"
+    assert fit_params["fit_sample_count"] == 50
+    assert artifact.model_ref is not None
+    assert artifact.selected_k >= 1
+
+    # 全量行经拟合束分配（分配阶段语义），行数对齐
+    assigned = assign_clusters_from_artifact(frame, artifact)
+    assert len(assigned) == len(frame)
+
+    # 超硬护栏（>200）：仍拒绝
+    monkeypatch.setattr(wc, "UMAP_HDBSCAN_HARD_MAX_SAMPLES", 100)
+    big_ids = [f"b-{index}" for index in range(120)]
+    big_frame = frame.iloc[np.tile(np.arange(len(frame)), 2)[:120]]
+
+    def big_batches():
+        for start in range(0, 120, 40):
+            yield tuple(big_ids[start:start + 40]), big_frame.iloc[start:start + 40].copy()
+
+    with pytest.raises(ValueError, match="CLUSTER_METHOD_SCOPE_TOO_LARGE"):
+        build_weighted_clusters_streaming(
+            big_batches,
+            _ImportanceModel(),
+            type("Contract", (), {"feature_columns": ("feature_a", "feature_b")})(),
+            seed=7,
+            total_sample_count=120,
+            cluster_method=CLUSTER_METHOD_UMAP_HDBSCAN,
+            model_store=_store(tmp_path),
+        )

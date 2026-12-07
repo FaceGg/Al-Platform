@@ -382,7 +382,19 @@ services:
       network: ${COMPOSE_BUILD_NETWORK:-host}
       args:
         WITH_TORCH: ${WITH_TORCH:-0}
-    environment: *production-environment
+    environment:
+      <<: *production-environment
+      # BLAS/numba 单线程：UMAP 拟合在 celery prefork 子进程里跑，OpenBLAS
+      # 线程池 fork 后 futex 死锁（2026-12-07 7 万样本 UMAP 谱初始化 lu_factor
+      # 零 CPU 卡死 py-spy 实证：进程卡在 lu_factor 数十分钟 CPU 纹丝不动）；
+      # 单线程无线程池，拟合慢些但确定可靠
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      NUMBA_NUM_THREADS: "1"
+    cap_add:
+      # py-spy 阻塞栈诊断用（2026-12-07 UMAP 拟合零 CPU 卡死排查）
+      - SYS_PTRACE
     volumes:
       - tensorboard-events:/var/lib/tensorboard/runs
       - python-script-venv:/data/python-script-venv

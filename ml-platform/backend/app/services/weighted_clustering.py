@@ -33,6 +33,8 @@ CLUSTER_METHODS = (CLUSTER_METHOD_WEIGHTED_KMEANS, CLUSTER_METHOD_UMAP_HDBSCAN)
 # UMAP must fit the full feature matrix at once (unlike the bounded streaming
 # KMeans path), so the density route carries an explicit scope ceiling.
 UMAP_HDBSCAN_MAX_SAMPLES = 20_000
+# 超过 2 万时按确定性抽样拟合（分配阶段全量 transform），此为内存护栏硬上限
+UMAP_HDBSCAN_HARD_MAX_SAMPLES = 200_000
 UMAP_HDBSCAN_N_COMPONENTS = 8
 UMAP_HDBSCAN_N_NEIGHBORS = 15
 UMAP_HDBSCAN_MIN_DIST = 0.1
@@ -769,7 +771,8 @@ def build_weighted_clusters_streaming(
     if cluster_method == CLUSTER_METHOD_UMAP_HDBSCAN:
         if not UMAP_HDBSCAN_AVAILABLE:
             raise ValueError("CLUSTER_METHOD_UNAVAILABLE")
-        if expected_count > UMAP_HDBSCAN_MAX_SAMPLES:
+        # >2 万走确定性抽样拟合（密度分支处理），硬护栏 20 万（内存约束）
+        if expected_count > UMAP_HDBSCAN_HARD_MAX_SAMPLES:
             raise ValueError("CLUSTER_METHOD_SCOPE_TOO_LARGE")
     columns = tuple(str(column) for column in feature_contract.feature_columns)
     if not columns:
@@ -882,8 +885,9 @@ def build_weighted_clusters_streaming(
             if np.any(np.any(weighted != first_weighted_row, axis=1)):
                 weighted_space_has_distinct = True
         if density_rows is not None:
-            # The density route needs the full weighted matrix (scope is
-            # capped at UMAP_HDBSCAN_MAX_SAMPLES), not the bounded subset.
+            # The density route needs the full weighted matrix (scope hard cap
+            # UMAP_HDBSCAN_HARD_MAX_SAMPLES; >20k rows fit on a deterministic
+            # sample and the bundle assigns the rest), not the bounded subset.
             density_rows.append(np.array(weighted, dtype=float, copy=True))
         for sample_id, vector in zip(sample_ids, weighted):
             collector.add(sample_id, vector)
@@ -902,8 +906,30 @@ def build_weighted_clusters_streaming(
         full_matrix = np.concatenate(density_rows, axis=0) if len(density_rows) > 1 else density_rows[0]
         if full_matrix.shape[0] != expected_count:
             raise ValueError("CLUSTER_SAMPLE_ID_COUNT_MISMATCH")
+        if expected_count > UMAP_HDBSCAN_HARD_MAX_SAMPLES:
+            raise ValueError("CLUSTER_METHOD_SCOPE_TOO_LARGE")
+        # 大范围（>2 万，2026-12-07 用户实测 7 万样本被旧上限挡住）：按样本身份
+        # 确定性抽样 ≤2 万拟合密度结构，拟合束持久化后由分配阶段对全量行
+        # transform+approximate_predict——UMAP 对大范围不再一刀切拒绝；
+        # labels/散点/噪声计数取拟合子集（代表性统计），全量分配在预览批次进行
+        all_density_ids: list[str] = [sample_id for ids, _ in sample_iter for sample_id in ids]
+        fit_matrix = full_matrix
+        fit_sampling: dict[str, object] = {}
+        if expected_count > UMAP_HDBSCAN_MAX_SAMPLES:
+            fit_indices, fit_hash = deterministic_sample_indices(
+                all_density_ids,
+                task_revision=task_revision,
+                seed=seed,
+                limit=UMAP_HDBSCAN_MAX_SAMPLES,
+            )
+            fit_matrix = full_matrix[np.asarray(fit_indices, dtype=int)]
+            fit_sampling = {
+                "fit_scope": "deterministic_sample",
+                "fit_sample_count": int(fit_matrix.shape[0]),
+                "fit_sampling_hash": fit_hash,
+            }
         labels, found_clusters, noise_count, model_ref, fit_params, embedding = _fit_umap_hdbscan(
-            full_matrix,
+            fit_matrix,
             seed=seed,
             model_store=model_store,
             cluster_params=cluster_params,
@@ -913,7 +939,7 @@ def build_weighted_clusters_streaming(
             "version": "weighted-clustering-v1",
             "fit_scope": "frozen_task_sample_scope",
             "fit_algorithm": "umap_hdbscan",
-            "fit_params": fit_params,
+            "fit_params": {**fit_params, **fit_sampling},
             "feature_columns": tuple(columns),
             "standardizer": {
                 "mean": tuple(float(value) for value in scaler.mean_),

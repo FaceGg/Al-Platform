@@ -211,6 +211,9 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
     session_factory = SessionLocal
     session_resource = session_factory()
     context_exit = None
+    # 心跳线程停止信号：函数顶部初始化（finally 引用；not_found/PREVIEW_STALE
+    # 等早退路径也在 finally 之前经过此处）
+    heartbeat_stop = threading.Event()
     if not hasattr(session_resource, "query") and hasattr(session_resource, "__enter__"):
         db = session_resource.__enter__()
         context_exit = session_resource.__exit__
@@ -233,6 +236,24 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                 raise ValueError("OPERATION_NOT_FOUND")
             if not claim_operation(db, operation_id, worker_id, 300):
                 return {"status": "not_claimed", "preview_id": preview_id, "operation_id": str(operation_id) if operation_id else None}
+            # 独立心跳线程（2026-12-07 UMAP 实证）：拟合段（UMAP/KMeans 数分钟
+            # 纯计算）没有逐批回调，on_batch 心跳断档 → 300s 租约过期 → 恢复
+            # 节拍反复重派（attempt 涨到 5 仍完不成，每次从头重拟合）。改用
+            # 后台线程每 60s 心跳（独立 DB 会话，勿跨线程共用主会话）。
+
+            def _heartbeat_loop() -> None:
+                while not heartbeat_stop.wait(60):
+                    hb_db = SessionLocal()
+                    try:
+                        heartbeat_operation(hb_db, operation_id, worker_id, 300)
+                        hb_db.commit()
+                    except Exception:
+                        logger.warning("preview heartbeat failed", exc_info=True)
+                    finally:
+                        hb_db.close()
+
+            heartbeat_thread = threading.Thread(target=_heartbeat_loop, daemon=True)
+            heartbeat_thread.start()
             snapshot = current_annotation_task_snapshot(db, task)
             record_annotation_preview_progress(
                 db,
@@ -735,6 +756,7 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                     db.commit()
             return {"status": "failed", "preview_id": preview_id, "error": current.error if current is not None else None}
     finally:
+        heartbeat_stop.set()
         if context_exit is not None:
             context_exit(None, None, None)
         elif close_db:
