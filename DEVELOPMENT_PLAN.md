@@ -2638,3 +2638,5 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **活体验证结果**：用户实际任务 自动-2（v6/tighten_test3，5431 行，UMAP 参数 min_cluster_size=200/min_samples=50——用户按建议自行调参）复位重跑 → 预览 completed、任务自动迁移 needs_review；决策表（权威）：**2 个簇、4214 已分配、1217 噪声（22%）**——与参数语义一致（121→2 簇，正是用户要的可用粒度）。**遗留待查**：该预览行 summary.clusters 仍是 168 条旧运行残留（旧默认参数 20/5 的产物），与决策表矛盾——完成路径 summary 重写语义需排查；向导簇面板读 summary 会显示旧簇列表，用户点「重新生成聚类预览」即可重建。
 
 **排查中连修三个基建问题（py-spy 栈实证）**：①预览任务拟合段无心跳——on_batch 只覆盖流式遍，UMAP 数分钟拟合期间 300s 租约过期 → 恢复节拍反复重派（attempt 涨到 5）→ 新增独立心跳线程（60s，独立 DB 会话，函数顶初始化 stop 信号防 UnboundLocalError）；②**OpenBLAS 线程池 fork 后 futex 死锁（真凶，py-spy 实证进程卡 lu_factor 零 CPU 数十分钟）**——compose worker 环境加 OPENBLAS/OMP/MKL/NUMBA_NUM_THREADS=1（NUMBA 先加是对的但不是致命点）；③worker cap_add SYS_PTRACE + py-spy 已装（/home/app/.local/bin），后续排障可用 `docker exec -u root ... py-spy dump --pid <pid>`。
+
+**活体验证补记（用户报错场景复现）**：探针任务（v5 tighten_test2 全量 70087 行 + UMAP+HDBSCAN + raw + 无模型 + 参数 200/50）经真实 HTTP API 创建（201，快照无模型键）→ 预览 38%（抽样拟合）→ 85%（全量分配）→ **completed:100，不再报 CLUSTER_METHOD_SCOPE_TOO_LARGE，产出 22 簇**（参数 200/50 的可用粒度）。探针任务已归档清理。用户可见的任务列表中：自动-2（v6、参数 200/50）已完成重跑（needs_review，2 簇 1217 噪声）。
