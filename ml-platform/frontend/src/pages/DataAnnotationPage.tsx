@@ -1505,8 +1505,10 @@ export default function DataAnnotationPage() {
       message.error(copy.nameRequired);
       return;
     }
-    if (!selectedGenericModelVersion) {
-      message.error("自动任务需要选择已启用模型版本");
+    // 模型特征空间聚类需要模型；原始数据列聚类模型完全不参与，无模型也可
+    // （2026-12-07 用户需求：模型与标签合同移入第二步按用途条件出现）
+    if (genericClusterSource === "model" && !selectedGenericModelVersion) {
+      message.error("模型特征空间聚类需要选择已启用模型版本");
       return;
     }
     if (!genericVisibleColumns.length) {
@@ -1531,7 +1533,9 @@ export default function DataAnnotationPage() {
         && item.mode === "automatic"
         && ["draft", "pending", "failed"].includes(String(item.status))
         && item.task_snapshot?.configuration?.cluster_discovery === true
-        && item.task_snapshot?.configuration?.model_version_id === selectedGenericModelVersion.id
+        && (selectedGenericModelVersion
+          ? item.task_snapshot?.configuration?.model_version_id === selectedGenericModelVersion.id
+          : !item.task_snapshot?.configuration?.model_version_id)
         && JSON.stringify(item.sample_scope || {}) === JSON.stringify(sampleScope)
       );
       let task: AnnotationTask;
@@ -1548,6 +1552,11 @@ export default function DataAnnotationPage() {
         cluster_source: genericClusterSource,
         ...(clusterParamsBuilt.params ? { cluster_params: clusterParamsBuilt.params } : {}),
       };
+      // 模型仅在实际用到时随任务冻结（弱监督=是+模型特征空间）；原始数据列
+      // 聚类不带模型——快照无 model_version_id，预览走纯原始数据分支
+      const modelVersionPayload = selectedGenericModelVersion && genericClusterSource === "model"
+        ? { model_version_id: selectedGenericModelVersion.id }
+        : {};
       if (reusable) {
         const updated = await updateGenericAnnotationTaskConfiguration(reusable.id, {
           task_revision: reusable.task_revision,
@@ -1568,7 +1577,7 @@ export default function DataAnnotationPage() {
         task = await createGenericAnnotationTask({
           project_id: projectId,
           dataset_version_id: genericVersionId,
-          model_version_id: selectedGenericModelVersion.id,
+          ...modelVersionPayload,
           name: genericTaskName.trim(),
           mode: "automatic",
           sample_scope: sampleScope,
@@ -2319,7 +2328,9 @@ export default function DataAnnotationPage() {
     if (reason === "MODEL_OUTPUT_CONTRACT_INVALID") return copy.modelIneligibleContractInvalid;
     return copy.modelIneligibleNotEnabled;
   };
-  const genericSetupBasicsIncomplete = !canCreate || !genericTaskName.trim() || !genericVisibleColumns.length || !genericVersions.some((item) => item.id === genericVersionId && item.project_id === projectId) || (labelMode !== "manual" && !selectedGenericModelVersion);
+  // 第一步门控不含模型（2026-12-07 用户需求）：模型与标签合同移到第二步且
+  // 按用途条件出现；模型要求在各自动作处校验（原始数据列聚类无需模型）
+  const genericSetupBasicsIncomplete = !canCreate || !genericTaskName.trim() || !genericVisibleColumns.length || !genericVersions.some((item) => item.id === genericVersionId && item.project_id === projectId);
 
   const genericSetupView = (
     <>
@@ -2377,30 +2388,6 @@ export default function DataAnnotationPage() {
           {genericManualSchema
             ? <small>{lang === "zh" ? `已保存标签列定义（${genericManualSchema.columns.length} 列），创建任务时将绑定这些标签列。` : `Saved label columns (${genericManualSchema.columns.length}); the task will bind these columns.`}</small>
             : <small>{lang === "zh" ? `保存标签列定义时会自动使用 schema 名称「${schemaNameForTask(genericTaskName)}」。` : `Saving the label columns uses the schema name "${schemaNameForTask(genericTaskName)}" automatically.`}</small>}
-        </section>}
-
-        {labelMode === "automatic" && <section className="data-annotation__setup-section" aria-labelledby="generic-setup-model">
-          <h3 id="generic-setup-model" className="data-annotation__setup-section-title">{lang === "zh" ? "模型与标签合同" : "Model and label contract"}</h3>
-          <div className="data-annotation__setup-field">
-            <label htmlFor="generic-model-version">已启用模型版本</label>
-            <select id="generic-model-version" aria-label="已启用模型版本" value={genericModelVersionId} onChange={(event) => setGenericModelVersionId(event.target.value)} disabled={!genericModelVersions.length || !!genericDiscoveryTask}>
-              <option value="">{genericModelVersions.length === 0 ? copy.noModelVersions : "请选择模型版本"}</option>
-              {genericModelVersions.map((modelVersion) => <option value={modelVersion.id} key={modelVersion.id} disabled={modelVersion.selectable === false}>{modelVersion.model_name} · v{modelVersion.version_number}{modelVersion.selectable === false ? ` · ${modelIneligibleReasonText(modelVersion.ineligible_reason)}` : ""}{modelVersion.feature_engineering ? " · 特征工程" : ""}</option>)}
-            </select>
-            {selectedGenericModelVersion?.feature_engineering && (
-              <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.7, color: "#1668dc" }}>
-                {lang === "zh"
-                  ? "该模型来自智能体任务，特征工程已随模型一并保存——任务执行时会自动按训练时的特征加工样本数据（缺特征列也能直接用），无需手工对齐。"
-                  : "This model comes from an agent task with its feature engineering saved — samples will be transformed automatically before inference (missing feature columns are handled)."}
-              </p>
-            )}
-          </div>
-          {selectedGenericModelVersion && <div className="data-annotation__setup-field">
-            <label>冻结标签合同</label>
-            <div className="data-annotation__output-contract" aria-label="冻结标签合同">
-              {selectedGenericOutputColumns.map((column) => <span key={column.machine_key}>{column.display_name} · {column.machine_key} · {column.value_type}</span>)}
-            </div>
-          </div>}
         </section>}
 
         <section className="data-annotation__setup-section" aria-labelledby="generic-setup-scope">
@@ -2488,6 +2475,32 @@ export default function DataAnnotationPage() {
             </select>
             <small>{genericClustering ? copy.clusteringOnHint : copy.clusteringOffHint}</small>
           </div>
+          {/* 模型与标签合同移入第二步（2026-12-07 用户需求）：仅在实际用到模型时
+              出现——弱监督=否（模型输出=标签）或聚类特征来源=模型特征空间；
+              弱监督=是+原始数据列时模型完全不参与，无模型也能建任务 */}
+          {(!genericClustering || genericClusterSource === "model") && <section className="data-annotation__setup-section" aria-labelledby="generic-setup-model">
+            <h3 id="generic-setup-model" className="data-annotation__setup-section-title">{lang === "zh" ? "模型与标签合同" : "Model and label contract"}</h3>
+            <div className="data-annotation__setup-field">
+              <label htmlFor="generic-model-version">已启用模型版本</label>
+              <select id="generic-model-version" aria-label="已启用模型版本" value={genericModelVersionId} onChange={(event) => setGenericModelVersionId(event.target.value)} disabled={!genericModelVersions.length || !!genericDiscoveryTask}>
+                <option value="">{genericModelVersions.length === 0 ? copy.noModelVersions : "请选择模型版本"}</option>
+                {genericModelVersions.map((modelVersion) => <option value={modelVersion.id} key={modelVersion.id} disabled={modelVersion.selectable === false}>{modelVersion.model_name} · v{modelVersion.version_number}{modelVersion.selectable === false ? ` · ${modelIneligibleReasonText(modelVersion.ineligible_reason)}` : ""}{modelVersion.feature_engineering ? " · 特征工程" : ""}</option>)}
+              </select>
+              {selectedGenericModelVersion?.feature_engineering && (
+                <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.7, color: "#1668dc" }}>
+                  {lang === "zh"
+                    ? "该模型来自智能体任务，特征工程已随模型一并保存——任务执行时会自动按训练时的特征加工样本数据（缺特征列也能直接用），无需手工对齐。"
+                    : "This model comes from an agent task with its feature engineering saved — samples will be transformed automatically before inference (missing feature columns are handled)."}
+                </p>
+              )}
+            </div>
+            {selectedGenericModelVersion && <div className="data-annotation__setup-field">
+              <label>冻结标签合同</label>
+              <div className="data-annotation__output-contract" aria-label="冻结标签合同">
+                {selectedGenericOutputColumns.map((column) => <span key={column.machine_key}>{column.display_name} · {column.machine_key} · {column.value_type}</span>)}
+              </div>
+            </div>}
+          </section>}
           {!genericClustering && selectedGenericModelVersion && (() => {
             const contractColumns = defaultLabelColumns(selectedGenericOutputColumns);
             return (
@@ -2528,6 +2541,11 @@ export default function DataAnnotationPage() {
           {genericClustering && (() => {
             const discoveryStatus = String(genericDiscoveryTask?.preview?.status ?? "");
             const discoveryBusy = Boolean(genericDiscoveryPreviewId) && !["completed", "ready", "failed", "cancelled"].includes(discoveryStatus);
+            // 无模型任务（创建时未带模型）不能后补模型切到模型特征空间：
+            // 模型版本在配置更新端点是冻结键（MODEL_VERSION_IMMUTABLE）
+            const taskModelFrozen = Boolean(genericDiscoveryTask?.task_snapshot?.configuration?.model_version_id);
+            const modelSourceDisabled = genericModelVersions.length === 0
+              || (Boolean(genericDiscoveryTask) && !taskModelFrozen);
             const sourceOptions: Array<{ value: "raw" | "model"; title: string; desc: string }> = [
               {
                 value: "raw",
@@ -2537,7 +2555,13 @@ export default function DataAnnotationPage() {
               {
                 value: "model",
                 title: lang === "zh" ? "模型特征空间" : "Model feature space",
-                desc: lang === "zh" ? "按模型特征重要性加权；无监督模型没有特征重要性，不可用" : "Weighted by model importance; unsupervised models have none",
+                desc: lang === "zh"
+                  ? (modelSourceDisabled
+                    ? (genericModelVersions.length === 0
+                      ? "暂无可用模型版本：请在模型库注册并审批启用后使用"
+                      : "当前任务创建时未绑定模型，模型版本已冻结，不能后补切到模型特征空间")
+                    : "按模型特征重要性加权；无监督模型没有特征重要性，不可用")
+                  : "Weighted by model importance; unsupervised models have none",
               },
             ];
             const resetDiscoveryToCreate = (nextSource: "raw" | "model") => {
@@ -2552,13 +2576,14 @@ export default function DataAnnotationPage() {
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }} role="radiogroup" aria-label="聚类特征来源">
                 {sourceOptions.map((option) => {
                   const selected = genericClusterSource === option.value;
+                  const optionDisabled = discoveryBusy || (option.value === "model" && modelSourceDisabled);
                   return (
                     <button
                       key={option.value}
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      disabled={discoveryBusy}
+                      disabled={optionDisabled}
                       onClick={() => resetDiscoveryToCreate(option.value)}
                       style={{
                         flex: "1 1 280px",
@@ -2663,7 +2688,7 @@ export default function DataAnnotationPage() {
                 </div>
               )}
             </div>
-          ) : genericClustering && selectedGenericModelVersion && (genericDiscoveryTask ? (() => {
+          ) : genericClustering && (genericDiscoveryTask ? (() => {
             // 发现预览分状态渲染：只有 queued/running 才显示「生成中」——
             // 失败/取消的预览（含失败处理器保底的 progress≥10）绝不能渲染成
             // 运行中（2026-12-03 用户实测：失败后仍显示假进度+无停止入口）。

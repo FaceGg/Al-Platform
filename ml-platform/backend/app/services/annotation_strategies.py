@@ -1131,6 +1131,10 @@ def apply_preview_annotation_strategy(
     if config.clustering:
         # Weak supervision keeps model outputs as internal provenance; the
         # frozen label schema may be user-specified and diverge from them.
+        # 无模型任务（2026-12-07）：raw 簇发现完全不依赖模型——内部溯源按
+        # 逐行空输出处理，不得误报 MODEL_OUTPUT_INVALID（有模型任务仍严格校验）
+        if not model_outputs and model_artifact_id is None and package is None:
+            model_outputs = {sample_id: {} for sample_id in rows}
         model_outputs = _internal_model_outputs(model_outputs, rows)
     else:
         model_outputs = _validated_model_outputs(model_outputs, rows, schema)

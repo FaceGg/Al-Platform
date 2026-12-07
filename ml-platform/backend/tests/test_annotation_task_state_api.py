@@ -1067,6 +1067,59 @@ def test_model_output_task_accepts_renamed_label_schema_and_rejects_contract_mis
         app.dependency_overrides.clear(); db.close(); engine.dispose()
 
 
+def test_model_less_automatic_clustering_task_creation():
+    """2026-12-07 用户需求：原始数据列聚类完全不依赖模型——无模型也能创建
+    自动簇发现任务（快照无模型键）；无模型+非 raw 来源仍拒绝。"""
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine, expire_on_commit=False)()
+    user = User(username=f"model-less-{uuid.uuid4().hex}", password_hash="hash")
+    db.add(user); db.flush()
+    project = Project(name="Model less project", owner_id=user.id)
+    db.add(project); db.flush()
+    version = DatasetVersion(project_id=project.id, operator_id=user.id, version=1, row_count=1, column_count=2, content_hash="sha256:model-less-data", schema_hash="sha256:model-less-schema")
+    db.add(version); db.flush()
+    db.add_all([
+        DatasetSchemaColumn(dataset_version_id=version.id, name="torque", position=0, dtype="float", nullable=False),
+        DatasetSchemaColumn(dataset_version_id=version.id, name="angle", position=1, dtype="float", nullable=False),
+        DatasetSample(dataset_version_id=version.id, sample_id="sample-1", row_index=0, values={"torque": 45.0, "angle": 1.2}),
+    ])
+    db.commit()
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: user
+    client = TestClient(app)
+
+    def _create(configuration: dict):
+        payload = {
+            "project_id": str(project.id), "dataset_version_id": str(version.id),
+            "mode": "automatic", "sample_scope": {"kind": "all"},
+            "configuration": configuration,
+        }
+        create_headers = {"X-Request-ID": str(uuid.uuid4()), "Idempotency-Key": str(uuid.uuid4())}
+        return client.post("/api/annotation-tasks", headers=create_headers, json=payload)
+
+    try:
+        # 无模型 + raw 簇发现：放行，快照不含任何模型键
+        created = _create({"clustering": True, "cluster_discovery": True, "cluster_method": "weighted_kmeans", "cluster_source": "raw"})
+        assert created.status_code == 201, created.text
+        snapshot_configuration = created.json()["task_snapshot"]["configuration"]
+        assert snapshot_configuration.get("cluster_source") == "raw"
+        assert "model_version_id" not in snapshot_configuration
+        assert "model_output_contract" not in snapshot_configuration
+
+        # 无模型 + 模型特征空间：拒绝（模型必选）
+        blocked = _create({"clustering": True, "cluster_discovery": True, "cluster_method": "weighted_kmeans", "cluster_source": "model"})
+        assert blocked.status_code == 422, blocked.text
+        assert blocked.json()["detail"]["code"] == "MODEL_VERSION_REQUIRED"
+
+        # 无模型 + 不聚类（模型原始输出路径）：拒绝
+        blocked_direct = _create({"clustering": False, "strategy": "model"})
+        assert blocked_direct.status_code == 422, blocked_direct.text
+        assert blocked_direct.json()["detail"]["code"] == "MODEL_VERSION_REQUIRED"
+    finally:
+        app.dependency_overrides.clear(); db.close(); engine.dispose()
+
+
 def test_preview_detail_is_owner_scoped():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)

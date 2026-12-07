@@ -472,7 +472,8 @@ describe("DataAnnotationPage", () => {
     });
     expect(await screen.findByRole("heading", { name: "新建自动标注任务" })).toBeInTheDocument();
     expect(screen.getByLabelText("数据版本")).toBeInTheDocument();
-    expect(screen.getByLabelText("已启用模型版本")).toBeInTheDocument();
+    // 模型与标签合同已移入第二步（2026-12-07）：第一步不再出现
+    expect(screen.queryByLabelText("已启用模型版本")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("模型制品标识")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("搜索强度")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "下一页" })).toBeInTheDocument();
@@ -749,11 +750,12 @@ describe("DataAnnotationPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     await screen.findByRole("heading", { name: "新建自动标注任务" });
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "自动预标任务" } });
     expect(screen.queryByLabelText("搜索强度")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     expect(await screen.findByLabelText("是否启用弱监督标注")).toBeInTheDocument();
+    // 弱监督=否：模型与标签合同出现在第二步，模型仍必选
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.click(screen.getByRole("button", { name: "创建通用任务" }));
 
     await waitFor(() => expect(post).toHaveBeenCalledWith(
@@ -813,9 +815,10 @@ describe("DataAnnotationPage", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "改名任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    // 弱监督=否：模型与标签合同出现在第二步，模型仍必选
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     // 改名卡片按契约预填
     const nameInput = await screen.findByLabelText("标签列名称 1");
     expect(nameInput).toHaveValue("label");
@@ -836,6 +839,110 @@ describe("DataAnnotationPage", () => {
       }),
       expect.anything(),
     ));
+  });
+
+  it("supports raw cluster discovery without any model version", async () => {
+    // 2026-12-07 用户需求：原始数据列聚类完全不依赖模型——「模型与标签合同」
+    // 移入第二步且仅在弱监督=否或模型特征空间时出现；无模型也能建任务
+    datasetVersions.mockResolvedValue([{
+      id: "version-1",
+      project_id: "project-1",
+      version: 1,
+      status: "ready",
+      row_count: 2,
+      column_count: 2,
+      columns: [{ name: "feature", dtype: "float", nullable: false, position: 0 }],
+    }]);
+    modelVersions.mockResolvedValue([]);
+    const discoveryTask = {
+      id: "discovery-task-1",
+      mode: "automatic",
+      status: "draft",
+      task_revision: 0,
+      name: "无模型聚类任务",
+      task_snapshot: { config_hash: "sha256:discovery", sample_ids: [], visible_columns: ["feature"], label_schema: { columns: [] } },
+      sample_scope: { kind: "all" },
+      preview: null,
+    };
+    post.mockImplementation((url: string) => {
+      if (url === "/annotation-tasks") return Promise.resolve({ data: discoveryTask });
+      if (url === "/annotation-tasks/discovery-task-1/preview") return Promise.resolve({ data: { preview_id: "preview-1", task_revision: 0, status: "queued", dispatch_id: null, operation_id: null } });
+      return Promise.resolve({ data: {} });
+    });
+    const defaultGet = get.getMockImplementation();
+    get.mockImplementation((url: string, ...rest: unknown[]) => {
+      if (url === "/annotation-tasks/discovery-task-1/previews/preview-1") {
+        return Promise.resolve({ data: { id: "preview-1", status: "completed", task_revision: 0, progress: 100, summary: { clusters: [{ cluster_id: 0, sample_count: 2 }] } } });
+      }
+      return defaultGet ? defaultGet(url, ...rest) : Promise.resolve({ data: { items: [] } });
+    });
+
+    render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
+    fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
+    // 第一步没有模型与标签合同栏目
+    expect(screen.queryByLabelText("已启用模型版本")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "无模型聚类任务" } });
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    // raw 来源下模型块不出现
+    expect(screen.queryByLabelText("已启用模型版本")).not.toBeInTheDocument();
+    fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
+    // 创建载荷不带 model_version_id
+    await waitFor(() => expect(post).toHaveBeenCalledWith(
+      "/annotation-tasks",
+      expect.objectContaining({
+        configuration: { clustering: true, cluster_discovery: true, cluster_method: "weighted_kmeans", cluster_source: "raw" },
+      }),
+      expect.anything(),
+    ), { timeout: 3000 });
+    const createPayload = post.mock.calls.find(([url]) => url === "/annotation-tasks")?.[1] as Record<string, unknown>;
+    expect(createPayload).not.toHaveProperty("model_version_id");
+  });
+
+  it("shows the model contract block in step 2 only when the model is actually used", async () => {
+    // 弱监督=是+模型特征空间：模型块出现在第二步
+    datasetVersions.mockResolvedValue([{
+      id: "version-1",
+      project_id: "project-1",
+      version: 1,
+      status: "ready",
+      row_count: 2,
+      column_count: 2,
+      columns: [{ name: "feature", dtype: "float", nullable: false, position: 0 }],
+    }]);
+    modelVersions.mockResolvedValue([{
+      id: "model-version-1",
+      registered_model_id: "registered-1",
+      model_name: "模型一",
+      version_number: 1,
+      algorithm: "RandomForestClassifier",
+      feature_schema: [{ name: "feature", dtype: "float64" }],
+      output_contract: {
+        model_version_id: "model-version-1",
+        registered_model_id: "registered-1",
+        model_name: "模型一",
+        version_number: 1,
+        columns: [{ machine_key: "label", display_name: "label", value_type: "string", required: true }],
+        contract_hash: "contract-hash-1",
+      },
+    }]);
+
+    render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
+    fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
+    // 第一步已无模型与标签合同
+    expect(screen.queryByLabelText("已启用模型版本")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "模型来源任务" } });
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    // 弱监督=否：模型与标签合同出现在第二步
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    // raw 来源下不出现
+    expect(screen.queryByLabelText("已启用模型版本")).not.toBeInTheDocument();
+    // 切到模型特征空间：模型块出现在第二步
+    fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
+    expect(await screen.findByLabelText("已启用模型版本")).toBeInTheDocument();
   });
 
   it("renders the discovery running card with real progress while the preview runs", async () => {
@@ -893,7 +1000,6 @@ describe("DataAnnotationPage", () => {
     render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
@@ -968,10 +1074,13 @@ describe("DataAnnotationPage", () => {
     render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
+    fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /原始数据列/ }));
     fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
 
     // 首轮返回 running 不能停轮，否则向导永远卡在「生成中」，标签列定义也不会出现
@@ -1065,10 +1174,13 @@ describe("DataAnnotationPage", () => {
     render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
+    fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /原始数据列/ }));
     // 密度聚类方式：切换后创建任务 payload 携带 cluster_method=umap_hdbscan
     fireEvent.change(await screen.findByLabelText("聚类方式"), { target: { value: "umap_hdbscan" } });
     expect(await screen.findByText(/范围上限 2 万样本/)).toBeInTheDocument();
@@ -1118,7 +1230,7 @@ describe("DataAnnotationPage", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith(
       "/annotation-tasks",
       expect.objectContaining({
-        model_version_id: "model-version-1",
+        // 原始数据列聚类不绑定模型（2026-12-07）：载荷不含 model_version_id
         configuration: {
           clustering: true,
           cluster_discovery: true,
@@ -1215,10 +1327,13 @@ describe("DataAnnotationPage", () => {
     render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
+    fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /原始数据列/ }));
     fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
 
     // 原位复用：配置更新与预览都落在既有失败任务上，没有新建 POST
@@ -1310,10 +1425,13 @@ describe("DataAnnotationPage", () => {
     render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
+    fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /原始数据列/ }));
     fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
     await waitFor(() => expect(post).toHaveBeenCalledWith("/annotation-tasks/discovery-task-1/preview", expect.anything()), { timeout: 3000 });
     expect(await screen.findByLabelText("自动标注策略未解锁")).toBeInTheDocument();
@@ -1421,10 +1539,13 @@ describe("DataAnnotationPage", () => {
     render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
+    fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /原始数据列/ }));
     fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
     await waitFor(() => expect(post).toHaveBeenCalledWith("/annotation-tasks/discovery-task-1/preview", expect.anything()), { timeout: 3000 });
     await screen.findByLabelText("聚类预览效果");
@@ -1543,10 +1664,13 @@ describe("DataAnnotationPage", () => {
     render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "聚类发现任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
+    fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /原始数据列/ }));
     fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
     await waitFor(() => expect(post).toHaveBeenCalledWith("/annotation-tasks/discovery-task-1/preview", expect.anything()), { timeout: 3000 });
     // 保存标签 schema 前策略编辑器锁定；填写枚举值并保存后解锁
@@ -1641,10 +1765,13 @@ describe("DataAnnotationPage", () => {
     render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "规则标注任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
+    // 标签合同预填来自模型输出契约：经模型特征空间卡片选择模型后切回原始数据列
+    fireEvent.click(await screen.findByRole("radio", { name: /模型特征空间/ }));
+    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /原始数据列/ }));
     fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
     // 标签在聚类完成后添加：先填写枚举值并保存标签 schema，解锁策略编辑器
     await waitFor(() => expect(post).toHaveBeenCalledWith("/annotation-tasks/discovery-task-1/preview", expect.anything()), { timeout: 3000 });
@@ -1718,6 +1845,10 @@ describe("DataAnnotationPage", () => {
 
     render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
+    // 模型与标签合同在第二步（弱监督=否默认出现）：先补全第一步必填再进入
+    fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
+    fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "模型选择任务" } });
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     const ineligibleOption = await screen.findByRole("option", { name: /模型二 · v2/ });
     expect(ineligibleOption).toBeDisabled();
     expect(ineligibleOption).toHaveTextContent("仅支持平台训练产物（joblib）");
@@ -1757,7 +1888,6 @@ describe("DataAnnotationPage", () => {
     render(<MemoryRouter><AntApp><DataAnnotationPage /></AntApp></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "新建自动标注任务" }));
     fireEvent.change(await screen.findByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(await screen.findByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "向导回退任务" } });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     fireEvent.change(await screen.findByLabelText("是否启用弱监督标注"), { target: { value: "yes" } });
@@ -1865,16 +1995,20 @@ describe("DataAnnotationPage", () => {
     render(<MemoryRouter initialEntries={["/data-annotation?view=setup&mode=automatic&projectId=project-1"]}>
       <AntApp><DataAnnotationPage /></AntApp>
     </MemoryRouter>);
-    await screen.findByRole("option", { name: "Model A · v1" });
+    await screen.findByLabelText("任务名称");
+    // 数据版本选项异步装载：select 启用后才 change（空 select 的 change 不生效）
+    await waitFor(() => expect(screen.getByLabelText("数据版本")).toBeEnabled());
     fireEvent.change(screen.getByLabelText("数据版本"), { target: { value: "version-1" } });
-    fireEvent.change(screen.getByLabelText("已启用模型版本"), { target: { value: "model-version-1" } });
     fireEvent.change(screen.getByLabelText("任务名称"), { target: { value: "项目内任务" } });
-    expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled();
+    // 可见字段默认填充是 effect 异步落地，轮询等它就绪
+    await waitFor(() => expect(screen.getByLabelText(/feature/)).toBeChecked());
+    await waitFor(() => expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled());
+    // 切换项目清空全部项目内资源（版本/模型选择一并重置，模型与标签合同
+    // 已随 2026-12-07 改版移入第二步，其清空与版本同属一个 resources-clear effect）
     fireEvent.change(screen.getByLabelText("项目"), { target: { value: "project-2" } });
     await waitFor(() => expect(modelVersions).toHaveBeenCalledWith("project-2"));
 
     expect(await screen.findByLabelText("数据版本")).toHaveValue("");
-    expect(screen.getByLabelText("已启用模型版本")).toHaveValue("");
     expect(screen.queryByRole("option", { name: "Model A · v1" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
     await act(async () => {

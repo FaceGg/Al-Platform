@@ -2598,3 +2598,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **测试**：umap 套件新增参数生效用例（覆盖值入档 fit_params 25/8/10 实证+越界服务层抛错+API 层未知键/越界/清洗/None 四断言）106 过；task_state_api+strategies 75 过；前端 59 过+双端 tsc 零错误。注意：未知键拒绝在 API 层（服务层只读已知键）；pytest.raises(match=) 匹配消息文本非错误码。
 
 **部署**：WSL Docker 停容器通道卡死（docker stop/rm -f 挂起）→ wsl --shutdown 打破后 WSL 进入崩溃循环（uptime 归零反复重启，16 容器齐启挤内存触发已知循环）——两轮 shutdown+静默等待后 docker 可用但引擎仍不稳；参数生效的活体端到端验证待栈稳定后补做（单测已覆盖逻辑）。frontend 强制重建后 bundle 标记（密度聚类参数/簇数过多提示）已验；backend/worker 镜像含 CLUSTER_PARAM_SPECS/cluster_params 透传已验（grep 容器内源文件）。
+
+## 2026-12-07 模型与标签合同移入第二步按需出现 + 无模型自动簇发现任务（用户需求：raw 聚类不该被模型卡住）
+
+**需求**：第一步「基本信息」的「模型与标签合同」在弱监督=是+原始数据列时完全无用，却因第一步必选模型挡住整个流程——没有模型的用户连纯原始数据聚类都用不了。改为：模型块移入第二步「标注规则」，仅弱监督=**否**（模型输出=标签）或弱监督=**是**+聚类特征来源=**模型特征空间**时出现；raw 聚类彻底无模型依赖。
+
+**实现**：①前端：模型块从第一步剪除、在第二步弱监督选择后按 `!genericClustering || clusterSource==="model"` 条件渲染（含特征工程提示与冻结标签合同展示）；genericSetupBasicsIncomplete 去掉模型项（第一步无模型可进第二步）；startGenericDiscovery 模型守卫条件化（仅 model 来源要求）；创建载荷 model_version_id 仅在 model 来源时携带——raw 任务快照无模型键；复用守卫模型匹配条件化（无选中模型 ⇔ 快照无模型键）；来源卡片「模型特征空间」在无模型可用或任务创建时未绑模型（模型版本冻结）时禁用并给原因文案；发现卡片渲染门去掉模型前置（无模型任务也有运行态卡片/重试）。②后端 create 自动分支重构：model_version_id 缺省时仅允许 cluster_only（clustering+raw），否则 MODEL_VERSION_REQUIRED；模型输入列校验/契约推导/`_automatic_configuration` 合并全部收进有模型分支（无模型任务快照无模型键，预览 worker 走纯 raw 分支 model_package=None 天然支持）；③连带修：`apply_preview_annotation_strategy` 聚类分支的内部模型溯源在无模型任务（无 model_artifact_id 且无 package）按逐行空输出处理——此前误报 MODEL_OUTPUT_INVALID「model output is missing for a preview sample」。
+
+**测试**：后端 task_state 32 过（新增无模型创建三分支用例：raw 放行且快照无模型键/无模型+model 来源 422/无模型+不聚类 422）+strategies 44 过；前端 61 过（新增无模型 raw 全链用例：第一步无模型块→raw 下模型块隐藏→创建载荷无 model_version_id；模型块条件出现用例）+双端 tsc 零错误。**真实栈端到端**：拧紧 v6 无模型向导（第一步无模型块、下一页可用）→ raw 发现 → 预览 completed、任务自动迁移 needs_review、快照无模型键、簇分布与有模型运行一致（3393…）。探针任务「无模型验证」保留在任务列表供查看。

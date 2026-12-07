@@ -943,37 +943,51 @@ def create_generic_annotation_task(
     configuration = deepcopy(data.configuration)
     if data.mode == "automatic":
         try:
+            # 无模型自动任务（2026-12-07 用户需求）：仅「聚类簇发现+原始数据列」
+            # 可不带模型——模型完全不参与，标签由用户在簇发现后定义；其余路径
+            # （模型原始输出/模型特征空间聚类）模型必选。
+            cluster_only = bool(configuration.get("clustering")) and str(
+                configuration.get("cluster_source") or "raw"
+            ) == "raw"
+            model_version: ModelVersion | None = None
+            contract_columns: list[dict[str, object]] = []
+            output_contract: dict[str, object] = {}
             if data.model_version_id is None:
-                raise StrategyConfigError("automatic tasks require an enabled model version", "MODEL_VERSION_REQUIRED")
-            model_version = _annotation_model_version(db, project_id, data.model_version_id)
-            # Automatic annotation runs the model on the selected dataset, so
-            # the dataset schema must cover the frozen model input contract
-            # (fail fast here instead of an opaque preview failure).
-            source_column_names = {column.name for column in source_columns}
-            missing_inputs = [
-                name for name in _model_input_columns(model_version)
-                if name not in source_column_names
-            ]
-            if missing_inputs:
-                # S2 特征工程重放（2026-12-01 流程实测缺口）：智能体冠军的输入
-                # 是特征工程后的表，标注数据集往往是原始数据（缺 S2 生成列）。
-                # 模型随身携带定稿特征脚本（conversion_metadata.feature_script，
-                # 注册时随冠军工件透传）时可对原始数据同沙箱重放补齐——执行期
-                # annotation_feature_frame 已按「行数一致+特征列齐全」验收，此处
-                # 不再硬拦（否则智能体冠军只能标注特征表自身，原始数据不可标注）。
-                # 无脚本仍快速失败，行为不变。
-                conversion_meta = getattr(model_version, "conversion_metadata", None)
-                replayable = isinstance(conversion_meta, dict) and bool(
-                    str(conversion_meta.get("feature_script") or "").strip()
-                )
-                if not replayable:
-                    listed = ", ".join(missing_inputs[:10]) + (" ..." if len(missing_inputs) > 10 else "")
+                if not cluster_only:
                     raise StrategyConfigError(
-                        f"the dataset version is missing {len(missing_inputs)} model input columns: {listed}",
-                        "MODEL_INPUT_MISSING",
+                        "automatic tasks without a model require cluster discovery with raw source columns",
+                        "MODEL_VERSION_REQUIRED",
                     )
-            contract_columns = _output_contract_columns(model_version)
-            output_contract = _model_output_contract(model_version, contract_columns)
+            else:
+                model_version = _annotation_model_version(db, project_id, data.model_version_id)
+                # Automatic annotation runs the model on the selected dataset, so
+                # the dataset schema must cover the frozen model input contract
+                # (fail fast here instead of an opaque preview failure).
+                source_column_names = {column.name for column in source_columns}
+                missing_inputs = [
+                    name for name in _model_input_columns(model_version)
+                    if name not in source_column_names
+                ]
+                if missing_inputs:
+                    # S2 特征工程重放（2026-12-01 流程实测缺口）：智能体冠军的输入
+                    # 是特征工程后的表，标注数据集往往是原始数据（缺 S2 生成列）。
+                    # 模型随身携带定稿特征脚本（conversion_metadata.feature_script，
+                    # 注册时随冠军工件透传）时可对原始数据同沙箱重放补齐——执行期
+                    # annotation_feature_frame 已按「行数一致+特征列齐全」验收，此处
+                    # 不再硬拦（否则智能体冠军只能标注特征表自身，原始数据不可标注）。
+                    # 无脚本仍快速失败，行为不变。
+                    conversion_meta = getattr(model_version, "conversion_metadata", None)
+                    replayable = isinstance(conversion_meta, dict) and bool(
+                        str(conversion_meta.get("feature_script") or "").strip()
+                    )
+                    if not replayable:
+                        listed = ", ".join(missing_inputs[:10]) + (" ..." if len(missing_inputs) > 10 else "")
+                        raise StrategyConfigError(
+                            f"the dataset version is missing {len(missing_inputs)} model input columns: {listed}",
+                            "MODEL_INPUT_MISSING",
+                        )
+                contract_columns = _output_contract_columns(model_version)
+                output_contract = _model_output_contract(model_version, contract_columns)
             if data.label_schema_id is not None:
                 # Spec 7.1 step 5: weak-supervision (clustering) tasks may pin
                 # user-specified label columns. Non-clustering (model raw output)
@@ -1013,7 +1027,10 @@ def create_generic_annotation_task(
                     columns=contract_columns,
                     commit=False,
                 )
-            configuration = _automatic_configuration(configuration, model_version, output_contract)
+            # 无模型任务不合并模型键：快照无 model_version_id/model_output_contract，
+            # 预览 worker 按纯原始数据列聚类（model_package=None → raw 分支）
+            if model_version is not None:
+                configuration = _automatic_configuration(configuration, model_version, output_contract)
             # 密度聚类可选参数覆盖：清洗校验后回写（快照携带归一化值，配置哈希
             # 随参数变化——改参数=新 revision 语义自然成立）
             cluster_params_clean = _validated_cluster_params(configuration.get("cluster_params"))
