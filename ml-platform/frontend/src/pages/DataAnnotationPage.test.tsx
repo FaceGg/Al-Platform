@@ -1183,7 +1183,7 @@ describe("DataAnnotationPage", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /原始数据列/ }));
     // 密度聚类方式：切换后创建任务 payload 携带 cluster_method=umap_hdbscan
     fireEvent.change(await screen.findByLabelText("聚类方式"), { target: { value: "umap_hdbscan" } });
-    expect(await screen.findByText(/范围上限 2 万样本/)).toBeInTheDocument();
+    expect(await screen.findByText(/超过 2 万样本时按确定性抽样/)).toBeInTheDocument();
     fireEvent.click((await screen.findAllByRole("button", { name: "生成聚类预览" }))[0]);
     await waitFor(() => expect(post).toHaveBeenCalledWith(
       "/annotation-tasks",
