@@ -328,8 +328,9 @@ export default function DataManagePage() {
       <V2PageFrame section="algo" navKey="data" testId="v2-data-manage">
       <div className="page-shell fade-in">
         <div className="page-header">
-          <div className="page-header-copy" />
-          <Space className="page-actions" wrap>
+          <div className="page-header-copy">
+            {/* 栏目切换固定在页头左侧（用户要求 2026-12-08）：视图级控制不与
+                右侧操作组（项目选择/上传/导出）混排 */}
             <Segmented
               value={dataView}
               onChange={(value) => { const next = value as "regular" | "agent"; setDataView(next); loadDatasets(selectedProject, next); }}
@@ -338,6 +339,8 @@ export default function DataManagePage() {
                 { value: "agent", label: "智能体特征表" },
               ]}
             />
+          </div>
+          <Space className="page-actions" wrap>
             <Select
               placeholder={t.automl.select_project}
               style={{ width: 200 }}
