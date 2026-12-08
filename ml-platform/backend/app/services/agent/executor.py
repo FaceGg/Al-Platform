@@ -27,6 +27,13 @@ logger = logging.getLogger(__name__)
 # 也持续保活。测试注入短周期验证线程行为。
 AGENT_HEARTBEAT_INTERVAL_SECONDS = 60.0
 
+# one-hot 展开守卫（任务 738e3ff5 实测：28 万行拧紧数据集的波形编码字符串
+# 列近乎逐行唯一，get_dummies 展开出 27.5 万列，试图分配 71.8 GiB 直接
+# OOM）：唯一值超过绝对上限或≈全行数的字符串列是波形编码/主键/VIN 类
+# 标识符，整列剔除；剩余列展开总数超预算时按列 top-200 归并 __other__。
+AGENT_TRAINER_MAX_ONEHOT_UNIQUES = 1000
+AGENT_TRAINER_MAX_DUMMY_COLUMNS = 1000
+
 
 class AgentRunNotExecutable(RuntimeError):
     """The run row lacks what the executor needs (dataset/target/profile)."""
@@ -118,11 +125,14 @@ def lightweight_trainer(feature_frame, y, hints: dict) -> dict:
     返回 Runner/S4 需要的形状：metrics / topk_metrics / importance /
     data_fidelity（训练数据保真度事实——全量或显式降采样，绝不静默）。
 
-    full_data（默认 True，向导第一步可关）：全量模式用全部行、类别编码
-    不截断——验收指标百分百对应该数据集本身。关闭时才启用保护上限
-    （>2 万行分层抽样 + 类别 top-200 截断，防 8381156a 式慢算：全量高
-    基数展开数千列随机森林单核数十分钟），且 sampled/truncated 事实
-    写入返回值随档案与验收报告呈现。
+    full_data（默认 True，向导第一步可关）：全量模式用全部行——验收指标
+    百分百对应该数据集本身。类别编码两层守卫（全量/抽样两路同守卫）：
+    唯一值≈全行数或超 1000 的字符串列是标识/波形编码列，整列剔除；
+    剩余列展开总数超 1000 时按列 top-200 截断归并 __other__（防 8381156a
+    式宽矩阵爆炸，任务 738e3ff5 的 71.8 GiB OOM 实证）。剔除/截断事实
+    写入 data_fidelity（dropped_high_cardinality_columns /
+    category_truncated + note）随档案与验收报告呈现。关闭全量时才启用
+    >2 万行分层抽样保护，sampled 事实同样写入返回值。
     """
     import pandas as pd
     from sklearn.ensemble import (
@@ -156,19 +166,59 @@ def lightweight_trainer(feature_frame, y, hints: dict) -> dict:
         )
     numeric = frame.select_dtypes(include=["number"]).fillna(0.0)
     categorical = frame.select_dtypes(exclude=["number"]).astype(str)
+    notes: list[str] = []
+    if fidelity.get("note"):
+        notes.append(str(fidelity.pop("note")))
+    # 第一层守卫（全量/抽样两路同语义，与 anomaly_trainer 标识符剔除对齐）：
+    # 近唯一字符串列是波形编码/主键/VIN 类标识符——one-hot 无泛化信号且
+    # rows×uniques 布尔矩阵内存爆炸；整列剔除并留痕，绝不静默。
+    dropped_high_cardinality: list[str] = []
+    for column in categorical.columns:
+        uniques = int(categorical[column].nunique())
+        if (
+            uniques > AGENT_TRAINER_MAX_ONEHOT_UNIQUES
+            or uniques / max(1, len(categorical)) > 0.98
+        ):
+            dropped_high_cardinality.append(str(column))
+    if dropped_high_cardinality:
+        categorical = categorical.drop(columns=dropped_high_cardinality)
+        fidelity["dropped_high_cardinality_columns"] = dropped_high_cardinality
+        preview = "、".join(dropped_high_cardinality[:5])
+        if len(dropped_high_cardinality) > 5:
+            preview += "…"
+        notes.append(
+            "剔除高基数标识列 %d 个（%s）——唯一值≈全行数或超 %d，"
+            "one-hot 展开无泛化信号且会内存爆炸"
+            % (
+                len(dropped_high_cardinality),
+                preview,
+                AGENT_TRAINER_MAX_ONEHOT_UNIQUES,
+            )
+        )
     if not categorical.empty and categorical.shape[1]:
-        if full_data:
-            X = pd.get_dummies(categorical, dummy_na=True).join(numeric)
-        else:
-            # 每列只保留 top 200 类别，其余归并 __other__，防宽矩阵爆炸。
+        # 第二层守卫：展开列总数预算。超预算时每列只保留 top 200 类别，
+        # 其余归并 __other__（防 8381156a 式宽矩阵慢算/爆炸），全量模式
+        # 也不例外并留痕。
+        estimated_columns = sum(
+            int(categorical[column].nunique()) for column in categorical.columns
+        )
+        if estimated_columns > AGENT_TRAINER_MAX_DUMMY_COLUMNS:
             for column in categorical.columns:
                 top = categorical[column].value_counts().head(200).index
                 categorical[column] = categorical[column].where(
                     categorical[column].isin(top), "__other__"
                 )
-            X = pd.get_dummies(categorical, dummy_na=True).join(numeric)
+            fidelity["category_truncated"] = True
+            notes.append(
+                "类别列展开总数 %d 超预算 %d，已按列 top-200 截断"
+                "（其余归并 __other__）"
+                % (estimated_columns, AGENT_TRAINER_MAX_DUMMY_COLUMNS)
+            )
+        X = pd.get_dummies(categorical, dummy_na=True).join(numeric)
     else:
         X = numeric
+    if notes:
+        fidelity["note"] = "；".join(notes)
     stratify = labels if min((labels == c).sum() for c in set(labels)) >= 2 else None
     X_train, X_test, y_train, y_test = train_test_split(
         X, labels, test_size=0.25, random_state=7, stratify=stratify

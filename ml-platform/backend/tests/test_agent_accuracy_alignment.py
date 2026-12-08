@@ -217,5 +217,78 @@ class TestDataFidelityContract(unittest.TestCase):
         )
 
 
+class TestTrainerHighCardinalityGuard(unittest.TestCase):
+    """类别编码两层守卫（任务 738e3ff5 实证回归）。
+
+    28 万行拧紧数据集的波形编码字符串列近乎逐行唯一，full_data 路径
+    get_dummies 无守卫展开 27.5 万列，试图分配 71.8 GiB 直接 OOM（任务
+    落「待人工解决」）。合同：唯一值≈全行数（>98%）或超绝对上限（1000）
+    的字符串列整列剔除并留痕 dropped_high_cardinality_columns；剩余列
+    展开总数超 1000 时按列 top-200 截断并留痕 category_truncated；
+    全量/抽样两路同守卫，事实一律进 data_fidelity 不静默。
+    """
+
+    def _frame_with_waveform(self) -> pd.DataFrame:
+        rng = np.random.RandomState(7)
+        rows = 600
+        return pd.DataFrame({
+            # 波形编码列：几乎逐行唯一（590/600=98.3% > 0.98 阈值）
+            "cvei": [f"WAVE{i:08d}" if i % 10 else f"WAVE{i % 590:08d}" for i in range(rows)],
+            "part_no": ["P-A", "P-B", "P-C"] * (rows // 3),
+            "feat_a": rng.normal(10, 1, rows),
+            "target": [1] * (rows // 4) + [0] * (rows - rows // 4),
+        }).sample(frac=1.0, random_state=7).reset_index(drop=True)
+
+    def test_waveform_identifier_column_dropped_in_full_data_mode(self):
+        frame = self._frame_with_waveform()
+        result = lightweight_trainer(frame, frame["target"], hints={
+            "algorithm_whitelist": ["random_forest"],
+        })
+        fidelity = result["data_fidelity"]
+        self.assertEqual(fidelity["dropped_high_cardinality_columns"], ["cvei"])
+        self.assertIn("高基数标识列", fidelity.get("note") or "")
+        # 剔除标识列后训练照常产出冠军指标
+        self.assertTrue(result["metrics"])
+
+    def test_absolute_uniques_cap_drops_below_ratio_threshold(self):
+        # 1500 个唯一值占比仅 30%（不触发 0.98 比例阈值），但超绝对上限——
+        # 同样必须整列剔除
+        rng = np.random.RandomState(7)
+        rows = 5000
+        frame = pd.DataFrame({
+            "batch_tag": [f"BATCH{i % 1500:05d}" for i in range(rows)],
+            "station": [f"S{j % 3}" for j in range(rows)],
+            "feat_a": rng.normal(10, 1, rows),
+            "target": [1] * (rows // 5) + [0] * (rows - rows // 5),
+        }).sample(frac=1.0, random_state=7).reset_index(drop=True)
+        result = lightweight_trainer(frame, frame["target"], hints={
+            "algorithm_whitelist": ["random_forest"],
+        })
+        self.assertEqual(
+            result["data_fidelity"]["dropped_high_cardinality_columns"],
+            ["batch_tag"],
+        )
+
+    def test_dummy_budget_truncates_and_records(self):
+        # 全部列低于单列上限且不近唯一，但展开总数超预算 → top-200 截断留痕
+        rng = np.random.RandomState(7)
+        rows = 800
+        data = {
+            f"cat_{i}": [f"V{i}_{j % 400:04d}" for j in range(rows)]
+            for i in range(8)
+        }
+        data["feat_a"] = rng.normal(10, 1, rows)
+        data["target"] = [1] * (rows // 4) + [0] * (rows - rows // 4)
+        frame = pd.DataFrame(data).sample(frac=1.0, random_state=7).reset_index(drop=True)
+        result = lightweight_trainer(frame, frame["target"], hints={
+            "algorithm_whitelist": ["random_forest"],
+        })
+        fidelity = result["data_fidelity"]
+        self.assertTrue(fidelity["category_truncated"])
+        self.assertIn("top-200", fidelity.get("note") or "")
+        self.assertFalse(fidelity.get("dropped_high_cardinality_columns"))
+        self.assertTrue(result["metrics"])
+
+
 if __name__ == "__main__":
     unittest.main()

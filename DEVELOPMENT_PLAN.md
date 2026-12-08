@@ -2640,3 +2640,17 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **排查中连修三个基建问题（py-spy 栈实证）**：①预览任务拟合段无心跳——on_batch 只覆盖流式遍，UMAP 数分钟拟合期间 300s 租约过期 → 恢复节拍反复重派（attempt 涨到 5）→ 新增独立心跳线程（60s，独立 DB 会话，函数顶初始化 stop 信号防 UnboundLocalError）；②**OpenBLAS 线程池 fork 后 futex 死锁（真凶，py-spy 实证进程卡 lu_factor 零 CPU 数十分钟）**——compose worker 环境加 OPENBLAS/OMP/MKL/NUMBA_NUM_THREADS=1（NUMBA 先加是对的但不是致命点）；③worker cap_add SYS_PTRACE + py-spy 已装（/home/app/.local/bin），后续排障可用 `docker exec -u root ... py-spy dump --pid <pid>`。
 
 **活体验证补记（用户报错场景复现）**：探针任务（v5 tighten_test2 全量 70087 行 + UMAP+HDBSCAN + raw + 无模型 + 参数 200/50）经真实 HTTP API 创建（201，快照无模型键）→ 预览 38%（抽样拟合）→ 85%（全量分配）→ **completed:100，不再报 CLUSTER_METHOD_SCOPE_TOO_LARGE，产出 22 簇**（参数 200/50 的可用粒度）。探针任务已归档清理。用户可见的任务列表中：自动-2（v6、参数 200/50）已完成重跑（needs_review，2 簇 1217 噪声）。
+
+## 2026-12-08 智能体 S3 验收训练器类别编码守卫（任务 738e3ff5 实测 71.8 GiB OOM 根修）
+
+**现象**：智能体任务 738e3ff5（拧紧 DECIDE 目标，280373 行）在 S3 落「待人工解决」，`AGENT_EXECUTOR_CRASHED`：`lightweight_trainer` 的 full_data 路径对非数值列不设防直接 `pd.get_dummies`，波形编码字符串列近乎逐行唯一，展开 274881 列布尔矩阵，numpy 试图分配 71.8 GiB 直接 `_ArrayMemoryError`。
+
+**根因**：full_data 合同原为「类别编码不截断」，前提是类别基数低；28 万行真实拧紧数据集含波形编码曲线列（拧紧曲线长编码串），该前提不成立。抽样路有 top-200 截断防护，全量路零守卫。
+
+**实现**（executor.py）：两层守卫，全量/抽样两路同守卫——①唯一值≈全行数（>98%，与 anomaly_trainer 标识符剔除同阈值）或超 1000 的非数值列整列剔除（波形编码/主键/VIN 类标识符无泛化信号），留痕 `data_fidelity.dropped_high_cardinality_columns`；②剩余类别列展开总数超 1000 时按列 top-200 归并 `__other__`（既有 8381156a 防炸机制升级为两路通用），留痕 `data_fidelity.category_truncated`；剔除/截断事实进 `data_fidelity.note` 随档案与验收报告呈现，绝不静默。抽样路行为变化：不再无条件 top-200 截断，只在高基数列剔除后超总预算才截断（更少信息损失，内存同样有界）。
+
+**测试**：test_agent_accuracy_alignment 新增 TestTrainerHighCardinalityGuard 三用例（近唯一波形列全量模式剔除留痕/绝对上限列占比仅 30% 也剔除/展开总数超预算截断留痕）17 过；executor+loop_retrain 70 过；**28 万行同形态活体复现验证 3.1 秒完成、守卫剔除 cvei 并留痕、训练产出指标**。
+
+**部署与复位**：backend/worker/scheduler/migrate 四镜像重建（compose build），up -d 全栈重建（migrate no-op 正常退出，容器内源文件 grep 验证含新常量）；查无 running 任务后 DB CAS 复位 run 738e3ff5（waiting_escalate→pending、heartbeat 置空、error_code 置空），beat 60 秒恢复清扫自动重新派发——重跑语义为全新 S1 起（旧 escalation 尸检档案被新跑覆盖，traceback 已留档本条目与技术方案文档）。
+
+**文档**：技术方案-大模型驱动自动建模流水线.md 新增「S3 验收训练器的类别编码守卫（2026-12-08 补充）」节。
