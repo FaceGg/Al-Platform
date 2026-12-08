@@ -8,7 +8,6 @@ function DetailProbe() {
   return <div>DETAIL:{runId}</div>;
 }
 
-const apiGet = vi.hoisted(() => vi.fn());
 const agentCenterMocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(),
   listPipelineRecipes: vi.fn(),
@@ -31,7 +30,6 @@ const datasetMocks = vi.hoisted(() => ({
   getDatasetPreview: vi.fn(),
 }));
 
-vi.mock("../api/client", () => ({ default: { get: apiGet } }));
 vi.mock("../api/agentCenter", () => agentCenterMocks);
 vi.mock("../api/datasets", () => datasetMocks);
 vi.mock("../api/knowledgeCenter", () => ({
@@ -46,11 +44,6 @@ vi.mock("../components/AppLayout", () => ({ default: ({ children }: any) => <>{c
 describe("AgentCenterPage (design four-tab agent center)", () => {
   beforeEach(() => {
     localStorage.clear();
-    apiGet.mockReset();
-    apiGet.mockResolvedValue({ data: { items: [
-      { id: 11, name: "拧紧-自动建模", status: "running", progress: 42, updated_at: "2026-10-23T00:00:00Z" },
-      { id: 12, name: "电焊-验收", status: "completed", progress: 100, updated_at: "2026-10-22T00:00:00Z" },
-    ] } });
     agentCenterMocks.listAgentRuns.mockReset().mockResolvedValue([
       {
         id: "aaaabbbb-cccc-dddd-eeee-ffff00001111", project_name: "拧紧产线", target_column: "DECIDE",
@@ -92,10 +85,9 @@ describe("AgentCenterPage (design four-tab agent center)", () => {
     expect(screen.queryAllByRole("switch", { name: /逐步确认模式/ }).length).toBe(0);
   });
 
-  it("switches to the tasks page with the agent-runs source and live metadata", async () => {
+  it("shows the tasks page with agent runs and live metadata", async () => {
     render(<MemoryRouter initialEntries={["/agent?tab=tasks"]}><AgentCenterPage /></MemoryRouter>);
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Agent( 运行| runs)?$/ }));
     expect(await screen.findByText(/AGENT_REVIEW_ESCALATE/)).toBeInTheDocument();
     expect(screen.getByText("拧紧产线")).toBeInTheDocument();
     expect(agentCenterMocks.listAgentRuns).toHaveBeenCalled();
@@ -110,22 +102,21 @@ describe("AgentCenterPage (design four-tab agent center)", () => {
         </Routes>
       </MemoryRouter>
     );
-    fireEvent.click(await screen.findByRole("button", { name: /^Agent( 运行| runs)?$/ }));
-    const detailButton = await screen.findByRole("button", { name: /详情/ });
-    fireEvent.click(detailButton);
+    fireEvent.click(await screen.findByRole("button", { name: /详情/ }));
     expect(await screen.findByText(/DETAIL:aaaabbbb-cccc-dddd-eeee-ffff00001111/)).toBeInTheDocument();
     // 行内展开已移除：任务列表页不再触发档案加载
     expect(agentCenterMocks.getAgentRun).not.toHaveBeenCalled();
   });
 
-  it("shows the AutoML jobs source with live rows", async () => {
+  it("no longer offers the AutoML jobs source (engine jobs live in AutoMLPage only)", async () => {
+    // 用户裁定 2026-12-08：任务列表只展示 Agent 运行记录——智能体 S3 验收
+    // 训练不落 TrainingJob 表（结果在运行详情档案），平台引擎作业（算法
+    // 平台 AutoML 任务/闭环重训铸造/服务化铸造）混排在此只会误导。
     render(<MemoryRouter initialEntries={["/agent?tab=tasks"]}><AgentCenterPage /></MemoryRouter>);
 
-    fireEvent.click(await screen.findByRole("button", { name: /AutoML/ }));
-    expect(await screen.findByText("拧紧-自动建模")).toBeInTheDocument();
-    expect(screen.getByText("电焊-验收")).toBeInTheDocument();
-    expect(screen.getByText("42%")).toBeInTheDocument();
-    expect(apiGet).toHaveBeenCalledWith("/training/automl/jobs");
+    expect(await screen.findByText(/AGENT_REVIEW_ESCALATE/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /AutoML/ })).not.toBeInTheDocument();
+    expect(agentCenterMocks.listAgentRuns).toHaveBeenCalled();
   });
 
   it("switches to the recipes tab with real rows", async () => {

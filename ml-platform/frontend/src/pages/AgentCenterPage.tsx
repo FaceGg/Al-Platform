@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button, Popconfirm, Tooltip, message } from "antd";
 import { DeleteOutlined, EyeOutlined, ReloadOutlined } from "@ant-design/icons";
@@ -6,7 +6,6 @@ import AppLayout from "../components/AppLayout";
 import PageHeading from "../components/PageHeading";
 import RecipeRow from "../components/RecipeRow";
 import KnowledgeCenterContent from "../components/KnowledgeCenterContent";
-import apiClient from "../api/client";
 import { useI18n } from "../i18n";
 import {
   deleteAgentRun,
@@ -19,19 +18,6 @@ import AgentModelingWizard from "../components/AgentModelingWizard";
 import { parseBackendTime } from "../utils/time";
 import { agentStatusLabel } from "../utils/agentStatus";
 
-interface AgentJob {
-  id: number | string;
-  name?: string;
-  task_name?: string;
-  status?: string;
-  state?: string;
-  progress?: number;
-  created_at?: string;
-  updated_at?: string;
-  project_id?: number | string;
-  project_name?: string;
-}
-
 type TabId = "wizard" | "tasks" | "recipes" | "knowledge";
 
 /** 各 tab 对应的侧栏菜单键：页面名与侧栏同源（t.nav）。 */
@@ -41,8 +27,6 @@ const TAB_NAV_KEYS: Record<TabId, string> = {
   recipes: "agent_recipes",
   knowledge: "knowledge_center",
 };
-
-const activeChipStyle: React.CSSProperties = { color: "#fff", background: "rgba(47,155,245,.22)", borderColor: "rgba(92,178,255,.45)" };
 
 const statusBadge = (status: string): string => {
   const s = status.toLowerCase();
@@ -74,52 +58,35 @@ export default function AgentCenterPage() {
   // tab 直接从 URL 派生（不用独立 state）——侧栏点击 ?tab=xxx 时自动响应
   const tab: TabId = (["wizard", "tasks", "recipes", "knowledge"] as const).includes(searchParams.get("tab") as TabId)
     ? (searchParams.get("tab") as TabId) : "wizard";
-  const [jobs, setJobs] = useState<AgentJob[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [jobSource, setJobSource] = useState<"automl" | "agent">("agent");
   const [agentRuns, setAgentRuns] = useState<AgentRunItem[]>([]);
   const [agentRunsError, setAgentRunsError] = useState("");
   const [recipes, setRecipes] = useState<PipelineRecipeItem[]>([]);
   const [recipesError, setRecipesError] = useState("");
-  // 「AutoML」视图只列引擎建模作业（TrainingJob：算法平台 AutoML 任务/闭环
-  // 重训铸造/服务化铸造）。智能体 S3 验收训练不落 TrainingJob 表、不是
-  // AutoML 任务——曾经在此视图合成行混排，但智能体作业的详情就是 Agent
-  // 档案页，两个分类详情撞车（用户质疑分类意义），回归纯引擎视图。
-  // 固定按创建时间排序：updated_at 随状态更新跳动，位置不稳定（用户实测）。
-  const modelingRows = useMemo(() => {
-    return [...jobs].sort((left, right) =>
-      String(right.created_at || "").localeCompare(String(left.created_at || "")));
-  }, [jobs]);
-
-  const loadJobs = () => {
-    setLoading(true);
-    setError("");
-    apiClient.get("/training/automl/jobs").then((res) => {
-      const items = Array.isArray(res.data?.items) ? res.data.items : Array.isArray(res.data) ? res.data : [];
-      setJobs(items);
-    }).catch(() => {
-      setJobs([]);
-      setError(zh ? "任务列表加载失败" : "Failed to load jobs");
-    }).finally(() => setLoading(false));
-  };
+  // 任务列表只展示 Agent 运行记录（agent_runs）——智能体 S3 验收训练不落
+  // TrainingJob 表，结果在每条运行的详情档案里；平台引擎作业（算法平台
+  // AutoML 任务/闭环重训铸造/服务化铸造）有 AutoMLPage 自己的列表，混排在
+  // 这里只会误导（用户裁定 2026-12-08：两分类详情撞车，去掉引擎视图）。
 
   const loadAgentData = () => {
-    listAgentRuns().then(setAgentRuns).catch(() => {
+    setLoading(true);
+    const runs = listAgentRuns().then(setAgentRuns).catch(() => {
       setAgentRuns([]);
       setAgentRunsError(zh ? "Agent 运行列表加载失败" : "Failed to load agent runs");
     });
-    listPipelineRecipes().then(setRecipes).catch(() => {
+    const recipes = listPipelineRecipes().then(setRecipes).catch(() => {
       setRecipes([]);
       setRecipesError(zh ? "配方列表加载失败" : "Failed to load recipes");
     });
+    // 两个请求都结束后再收 loading（刷新图标覆盖全程）
+    Promise.all([runs, recipes]).finally(() => setLoading(false));
   };
 
-  useEffect(() => { loadJobs(); loadAgentData(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  useEffect(() => { loadAgentData(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   // 任务页自动刷新（10 秒）：状态变化无需手动点「刷新」；「刷新」按钮保留手动强刷
   useEffect(() => {
     if (tab !== "tasks") return;
-    const timer = setInterval(() => { loadJobs(); loadAgentData(); }, 10000);
+    const timer = setInterval(() => { loadAgentData(); }, 10000);
     return () => clearInterval(timer);
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [tab]);
@@ -136,60 +103,12 @@ export default function AgentCenterPage() {
         <div className="v2-panel">
           <h4>
             <span className="bar" />{zh ? "Agent 运行记录" : "Agent runs"}
-            <span style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: 10 }}>
-              <button
-                type="button"
-                className={`v2-lang${jobSource === "agent" ? " on" : ""}`}
-                style={jobSource === "agent" ? activeChipStyle : undefined}
-                onClick={() => setJobSource("agent")}
-              >Agent</button>
-              <button
-                type="button"
-                className={`v2-lang${jobSource === "automl" ? " on" : ""}`}
-                style={jobSource === "automl" ? activeChipStyle : undefined}
-                onClick={() => setJobSource("automl")}
-              >AutoML</button>
-            </span>
-            <span className="more" style={{ display: "flex", alignItems: "center", gap: 6 }} onClick={() => (jobSource === "automl" ? loadJobs() : loadAgentData())} role="button" tabIndex={0}
-              onKeyDown={(e) => { if (e.key === "Enter") jobSource === "automl" ? loadJobs() : loadAgentData(); }}>
+            <span className="more" style={{ display: "flex", alignItems: "center", gap: 6 }} onClick={loadAgentData} role="button" tabIndex={0}
+              onKeyDown={(e) => { if (e.key === "Enter") loadAgentData(); }}>
               <ReloadOutlined spin={loading} />{zh ? "刷新" : "Refresh"}
             </span>
           </h4>
-          {jobSource === "automl" ? (
-            <table className="v2-table">
-              <thead><tr>
-                <th>{zh ? "任务" : "Job"}</th><th>{zh ? "状态" : "Status"}</th>
-                <th>{zh ? "进度" : "Progress"}</th><th>{zh ? "更新时间" : "Updated"}</th>
-                <th>{zh ? "操作" : "Actions"}</th>
-              </tr></thead>
-              <tbody>
-                {error ? <tr><td colSpan={5} className="v2-empty">{error}</td></tr> : null}
-                {!error && modelingRows.length === 0 ? (
-                  <tr><td colSpan={5} className="v2-empty">{zh
-                    ? "暂无引擎建模作业 —— 引擎作业来自算法平台 AutoML 任务、闭环重训铸造与服务化铸造；智能体任务请切到「Agent」视图"
-                    : "No jobs yet — start the wizard to launch a fully automated run"}</td></tr>
-                ) : null}
-                {modelingRows.map((job) => {
-                  const status = String(job.status ?? job.state ?? "-");
-                  const progress = typeof job.progress === "number" ? Math.round(job.progress) : null;
-                  return (
-                    <tr key={String(job.id)}>
-                      <td className="tt">{String(job.name ?? job.task_name ?? job.id)}</td>
-                      <td><span className={`v2-badge ${statusBadge(status)}`}>{status}</span></td>
-                      <td>{progress != null ? `${progress}%` : "-"}</td>
-                      <td>{relativeTime((job.updated_at ?? job.created_at) as string | null | undefined, zh)}</td>
-                      <td>
-                        <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => navigate(`/automl/task/${String(job.id)}`)}>
-                          {zh ? "详情" : "Details"}
-                        </Button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          ) : (
-            <table className="v2-table">
+          <table className="v2-table">
               <thead><tr>
                 <th>{zh ? "运行" : "Run"}</th><th>{zh ? "项目" : "Project"}</th><th>{zh ? "目标列" : "Target"}</th>
                 <th>{zh ? "状态" : "Status"}</th><th>{zh ? "阶段/轮次" : "Stage/Rounds"}</th>
@@ -200,8 +119,8 @@ export default function AgentCenterPage() {
                 {agentRunsError ? <tr><td colSpan={8} className="v2-empty">{agentRunsError}</td></tr> : null}
                 {!agentRunsError && agentRuns.length === 0 ? (
                   <tr><td colSpan={8} className="v2-empty">{zh
-                    ? "暂无 Agent 运行记录 —— Agent 任务由智能体建模主线创建（AutoML 绑定全链接入中），P2 真实收敛验证已在拧紧/电焊两域跑通全链"
-                    : "No agent runs yet — agent jobs are created by the modeling agent mainline (AutoML binding in progress); P2 convergence was verified on both real domains"}</td></tr>
+                    ? "暂无 Agent 运行记录 —— Agent 任务由智能体中心「新建建模」向导创建，运行档案含 S1→S4 全过程与第三步自动建模结果"
+                    : "No agent runs yet — create one from the modeling wizard; each run archive covers S1-S4 including the modeling stage"}</td></tr>
                 ) : null}
                 {[...agentRuns]
                   .sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")))
@@ -255,7 +174,6 @@ export default function AgentCenterPage() {
                 ))}
               </tbody>
             </table>
-          )}
         </div>
       )}
 

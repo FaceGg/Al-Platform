@@ -2666,4 +2666,12 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 
 **根因**：12-07 的 89d82e22（UMAP 大范围批）给 compose worker 补 BLAS 单线程四键时漏了 scheduler（scheduler 仍是裸 `*production-environment` 锚，worker 是合并锚+四键）——`test_ci_workflow` 钉子合同「scheduler env = worker env（防两容器漂移）」自此破损；但该批推送晚于上一轮绿 CI（d69d07b3 的 run 47743926872），钉子破损首次由 12-08 守卫修复批的 run 47961430208 双平台同时暴露。属「改 compose 契约必全仓搜硬编码钉子」纪律的既有违反，非本批引入。
 
-**修复**：scheduler environment 改为与 worker 同款合并锚 + BLAS 四键（beat 派发器无实际作用但无害，恢复钉子合同）。验证：test_ci_workflow 全套 66 过（165 subtests）；compose config 语法通过；packaging/docker-compose.windows.yml 只覆盖 build.network 无 env 冲突。
+**修复**：scheduler environment 改为与 worker 同款合并锚 + BLAS 四键（beat 派发器无实际作用但无害，恢复钉子合同）。验证：test_ci_workflow 全套 66 过（165 subtests）；compose config 语法通过；packaging/docker-compose.windows.yml 只覆盖 build.network 无 env 冲突。**推送后监视：run 47970286554 success 收敛**（推送时取消并行会话起步 2 分钟的 run，新 run 验证提交集为其超集，信息无损）。
+
+## 2026-12-08 智能体中心任务列表退役「AutoML」视图（用户裁定：只展示 Agent 运行记录）
+
+**背景**：用户问「任务列表 automl 视图是否显示智能体任务第三步自动建模结果」——排查确认不是：automl 视图数据源为 `TrainingJob(operator_id='automl')`（算法平台 AutoML 任务/闭环重训铸造/服务化铸造），智能体 S3 验收训练在执行进程内直跑、结果写 `agent_runs.memory_json`（rounds.s3），不落 TrainingJob 表。用户裁定两选一（改成显示 S3 结果 or 去掉），选去掉：S3 结果已在 Agent 运行详情档案完整呈现，重复建设；引擎作业有 AutoMLPage 自己的列表，混排只会误导（正是本次困惑来源）。
+
+**实现**（AgentCenterPage.tsx）：删除 AutoML/Agent 切换 chip 与 automl 表格分支、`jobSource`/`jobs`/`error` state、`loadJobs`（不再调 `/training/automl/jobs`）、`modelingRows`、`AgentJob` 接口、`activeChipStyle` 及未用 import（apiClient/useMemo）；`loadAgentData` 接管 loading（Promise.all 双请求全程覆盖刷新图标）；刷新按钮统一 `loadAgentData`；空态文案更新（去掉过时「AutoML 绑定全链接入中」口径）。后端 `/api/training/automl/jobs` 端点保留（AutoMLPage/PortalPage 仍消费）。
+
+**测试**：AgentCenterPage.test.tsx 删 apiClient mock，切换点击改为挂载直验，automl 用例替换为负断言（无 AutoML chip）；6 用例全过 + tsc 零错误。
