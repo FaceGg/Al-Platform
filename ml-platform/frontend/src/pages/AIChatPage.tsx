@@ -16,10 +16,10 @@ import { effectiveModelConfig, fmtContextTokens, INPUT_TYPE_LABELS } from "../ut
 const { Text } = Typography;
 
 interface ChatSource { index: number; chunk_id: string; doc_id: string; filename: string; score: number; }
-interface ChatMsg { role: "user" | "assistant" | "system"; content: string; time: string; sources?: ChatSource[]; }
+interface ChatMsg { role: "user" | "assistant" | "system"; content: string; time: string; sources?: ChatSource[]; attachments?: { name: string; kind: "image" | "text" | "pdf"; thumb?: string }[]; }
 interface ChatSession { id: string; title: string; messages: ChatMsg[]; created_at?: string; updated_at?: string; pinned?: boolean; }
 /** 本轮附件：图片/PDF 走多模态 content，文本以引述拼进问题（发送后清空） */
-interface ChatAttachment { uid: string; name: string; kind: "image" | "text" | "pdf"; data: string; }
+interface ChatAttachment { uid: string; name: string; kind: "image" | "text" | "pdf"; data: string; thumb?: string; }
 
 export default function AIChatPage() {
   const { t, lang } = useI18n();
@@ -75,7 +75,11 @@ export default function AIChatPage() {
       return null;
     }
   });
-  const [systemPrompt, setSystemPrompt] = useState(() => localStorage.getItem("chat.systemPrompt") || "你是汽车焊接制造领域的智能助手。");
+  const [systemPrompt, setSystemPrompt] = useState(() => {
+    const saved = localStorage.getItem("chat.systemPrompt");
+    // 旧版缺省文案视为未自定义（2026-12-08 去领域词迁移）：一并清空
+    return saved === "你是汽车焊接制造领域的智能助手。" ? "" : (saved ?? "");
+  });
   const [temperature] = useState(() => Number(localStorage.getItem("chat.temperature") || "0.7"));
   const [kbId, setKbId] = useState(() => localStorage.getItem("chat.kbId") || "");
   const [kbs, setKbs] = useState<any[]>([]);
@@ -223,6 +227,26 @@ export default function AIChatPage() {
     ...(imageAllowed ? ["image/png,image/jpeg,image/gif,image/webp,image/bmp"] : []),
     ...(pdfAllowed ? ["application/pdf,.pdf"] : []),
   ].join(",");
+  // 图片缩略图（气泡可视化用；完整 data 只进 LLM payload，会话存档带
+  // 缩略图避免 chat-sessions JSON 被 5MB base64 撑爆）
+  const makeThumb = (dataUrl: string): Promise<string> => new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxSide = 320;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) { resolve(dataUrl); return; }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.75));
+      } catch { resolve(dataUrl); }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
   const addAttachment = (file: File) => {
     if (attachments.length >= 6) { antdMessage.error(text.attachFull); return; }
     const uid = `${file.name}-${file.size}-${Date.now()}`;
@@ -230,8 +254,10 @@ export default function AIChatPage() {
       if (!imageAllowed) { antdMessage.error(`${file.name}：${zh ? "当前模型的输入类型未勾选「图片」" : "model input types do not include image"}`); return; }
       if (file.size > 5 * 1024 * 1024) { antdMessage.error(`${file.name}：${text.attachImageTooLarge}`); return; }
       const reader = new FileReader();
-      reader.onload = () => {
-        setAttachments(prev => [...prev, { uid, name: file.name, kind: "image", data: String(reader.result || "") }]);
+      reader.onload = async () => {
+        const data = String(reader.result || "");
+        const thumb = await makeThumb(data);
+        setAttachments(prev => [...prev, { uid, name: file.name, kind: "image", data, thumb }]);
       };
       reader.readAsDataURL(file);
       return;
@@ -270,7 +296,14 @@ export default function AIChatPage() {
     const display = attachments.length
       ? `${trimmed}\n〔附件：${attachments.map(a => a.name).join("、")}〕`
       : trimmed;
-    const userMsg: ChatMsg = { role: "user", content: display, time: new Date().toLocaleTimeString() };
+    const userMsg: ChatMsg = {
+      role: "user", content: display, time: new Date().toLocaleTimeString(),
+      // 附件随消息留档（图片缩略图，文本/pdf 只留名字）——气泡可视化，
+      // 会话存档不被完整 base64 撑爆
+      attachments: attachments.length
+        ? attachments.map(a => ({ name: a.name, kind: a.kind, ...(a.kind === "image" ? { thumb: a.thumb } : {}) }))
+        : undefined,
+    };
     const history = [
       // 压缩摘要注入历史头部（LLM 由此知晓更早的对话内容）
       ...(compressedSummary ? [{ role: "assistant", content: "【此前对话摘要】" + compressedSummary }] : []),
@@ -514,6 +547,28 @@ export default function AIChatPage() {
                   color: msg.role === "user" ? "#fff" : "#000",
                   whiteSpace: "pre-wrap", wordBreak: "break-word",
                 }}>
+                  {/* 附件随消息可视化（2026-12-08 用户反馈：附件要出现在对话里）：
+                      图片渲染缩略图，文本/PDF 渲染文件 chip */}
+                  {msg.attachments && msg.attachments.length > 0 && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: msg.content ? 8 : 0 }}>
+                      {msg.attachments.map(a => (
+                        a.kind === "image" && a.thumb ? (
+                          <img key={a.name} src={a.thumb} alt={a.name} title={a.name}
+                            style={{ maxWidth: 180, maxHeight: 130, borderRadius: 8, display: "block", border: "1px solid rgba(255,255,255,.45)" }} />
+                        ) : (
+                          <span key={a.name} title={a.name}
+                            style={{
+                              display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12,
+                              padding: "4px 10px", borderRadius: 8,
+                              background: msg.role === "user" ? "rgba(255,255,255,.22)" : "rgba(0,0,0,.06)",
+                            }}>
+                            <FileTextOutlined />
+                            <span style={{ maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.name}</span>
+                          </span>
+                        )
+                      ))}
+                    </div>
+                  )}
                   {msg.content}
                 </div>
                 {msg.role === "assistant" && msg.sources && (
@@ -840,8 +895,10 @@ export default function AIChatPage() {
                                 onChange={(v) => setThinkingLevel(levels[v]?.value ?? "off")}
                                 tooltip={{ open: false }}
                                 trackStyle={{ background: "linear-gradient(90deg, #1f9d55, #2f9bf5)", height: 10, borderRadius: 5 }}
-                                handleStyle={{ width: 20, height: 20, background: "#fff", border: "none", boxShadow: "none" }}
-                                styles={{ handle: { width: 20, height: 20, border: "none", boxShadow: "none" }, tracks: { background: "linear-gradient(90deg, #1f9d55, #2f9bf5)" } }}
+                                // handle 不涂底色：antd v5 的 handle 容器是 20x20 矩形
+                                // （圆点在其 ::after 上），涂白会露白块（2026-12-08 用户反馈）
+                                handleStyle={{ width: 20, height: 20, boxShadow: "none" }}
+                                styles={{ handle: { boxShadow: "none" }, tracks: { background: "linear-gradient(90deg, #1f9d55, #2f9bf5)" } }}
                               />
                             </div>
                           </div>

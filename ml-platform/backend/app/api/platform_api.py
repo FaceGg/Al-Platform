@@ -1020,9 +1020,14 @@ def invoke_chat_api(
         results = []
     context, sources = build_rag_context(results)
 
-    system_prompt = data.system_prompt or "You are a helpful AI assistant for welding manufacturing."
-    system_content = f"{system_prompt}\n\n{RAG_SYSTEM_APPENDIX}" if context else system_prompt
+    system_prompt = data.system_prompt or "You are a helpful assistant."
+    # 空 system（调用方未传提示词且无 RAG 上下文）不发 system 轮——部分
+    # 供应商拒绝空 content 的 system 消息（与 chat._assemble_messages 同口径）
+    system_content = f"{system_prompt}\n\n{RAG_SYSTEM_APPENDIX}".strip() if context else system_prompt.strip()
     user_content = f"参考资料：\n\n{context}\n\n问题：{message}" if context else message
+    outbound_messages = (
+        [{"role": "system", "content": system_content}] if system_content else []
+    ) + [{"role": "user", "content": user_content}]
 
     # A-15：出站调用走网关共享客户端（连接复用）；外呼前归还 DB 连接
     db.rollback()
@@ -1034,10 +1039,7 @@ def invoke_chat_api(
             headers={"Authorization": f"Bearer {settings.llm_api_key}", "Content-Type": "application/json"},
             json={
                 "model": settings.llm_model,
-                "messages": [
-                    {"role": "system", "content": system_content},
-                    {"role": "user", "content": user_content},
-                ],
+                "messages": outbound_messages,
                 "temperature": data.temperature if data.temperature is not None else 0.7,
                 "max_tokens": 2000,
             },

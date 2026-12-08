@@ -2697,3 +2697,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **存量回填**：tools/backfill_agent_s3_registration_names.py（DRY-RUN 缺省，--apply 写库；溯源链 = 最新版本 → source_model_library → 工件 metadata.algorithm/run_id → AgentRun.task_type/target_column → 配方版本 cast_deployment.s3_run_id 反查配方名，JSON 关系 Python 侧遍历规避双库方言差异，同名冲突跳过留痕）。本地栈 3 行回填完成（e5c0d43a→tighten-anomaly-recipe·IsolationForest 隔离森林 / 738e3ff5→拧紧-有监督-1·CatBoost·DECIDE 目标列 / e454d523→拧紧-无监督-3-4·One-Class SVM 单类支持向量机）。
 
 **测试**：test_agent_cast_engine_reachable 新增 TestRegisteredModelNaming 四用例（名含配方+算法/无配方无目标列形态/长配方截断且 run 锚稳定/算法映射覆盖全族）6 过。**活体验证**：模型库页面（拧紧项目）三条智能体模型名称与副文本完整呈现，与 automl-job/服务化铸造风格一致（截图目检）。backend 镜像已重建部署；脚本随 repo 走，其它环境存量按需执行。
+
+## 2026-12-08 AI 对话三项修复（用户反馈：附件不入对话/滑块白矩形/去焊接提示词）
+
+**①附件随消息可视化**：根因=气泡只渲染纯文本（msg.content），附件只剩〔附件：name〕文字标记（后端 stream2 链路 attachments 一直通——payload/验证/组装齐全，纯展示层缺口）。修复：ChatMsg 加 attachments（name/kind/thumb）；图片附件上传时 canvas 生成缩略图（max 边 320、JPEG 0.75，完整 base64 只进 LLM payload，会话存档带缩略图防 chat-sessions JSON 被 5MB 图撑爆）；气泡内渲染图片缩略图 + 文本/PDF 文件 chip。**端到端活体验证**：100×100 红色探针图经「+」→附件弹窗上传发送，用户气泡渲染缩略图+〔附件〕标记，DeepSeek 视觉模型真实回复「红色」（图片确认到达并识别）；探针图 10×10 会被上游 400 拒（低于模型最小尺寸，非代码缺陷）。
+
+**②思考强度滑块白矩形**：根因=antd v5 Slider 的 handle DOM 是 20×20 矩形容器（圆点在其 ::after 上），`handleStyle background:"#fff"` 把矩形容器涂白。修复：去掉 background/border 覆盖，保留 boxShadow:none——白矩形消失，antd 默认白圆点呈现。
+
+**③去掉自带焊接系统提示词**：前端缺省「你是汽车焊接制造领域的智能助手。」→ 空串（localStorage 存有旧缺省文案的视为未自定义一并清空）；后端三处 welding 缺省词（chat.py/chat_stream.py/platform_api.py API 市场）统一 "You are a helpful assistant."；`_assemble_messages` 空 system_prompt 不发空 system 消息（部分供应商拒绝空 content system 轮；RAG 附录保留）。
+
+**测试**：前端 tsc 零错误 + AIChatPage 5 过；后端 test_api_chat/chat_stream2/chat_api_publication 37 过。backend/frontend 已重建部署。

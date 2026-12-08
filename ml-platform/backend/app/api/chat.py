@@ -118,12 +118,16 @@ def _assemble_messages(
     的 data URL 组成 OpenAI 多模态 content 数组——网关再按 provider 格式
     映射成 anthropic/responses 的图像块）。"""
     if context:
-        system_content = f"{system_prompt}\n\n{RAG_SYSTEM_APPENDIX}"
+        # 空系统提示词只留 RAG 附录（2026-12-08 用户反馈：去掉自带领域
+        # 提示词——前端缺省为空，此处不注入任何领域词）
+        system_content = f"{system_prompt}\n\n{RAG_SYSTEM_APPENDIX}".strip()
         user_content = f"参考资料：\n\n{context}\n\n问题：{message}"
     else:
-        system_content = system_prompt
+        system_content = system_prompt.strip()
         user_content = message
-    messages = [{"role": "system", "content": system_content}]
+    # 空 system（用户清空提示词且无 RAG 上下文）不发 system 消息——
+    # 部分供应商拒绝空 content 的 system 轮
+    messages = [{"role": "system", "content": system_content}] if system_content else []
     for item in (history or []):
         role = item.get("role")
         content = str(item.get("content") or "")
@@ -159,7 +163,7 @@ def _assemble_messages(
 @router.post("")
 def chat(
     message: str = Body(...),
-    system_prompt: str = Body(default="You are a helpful AI assistant for welding manufacturing."),
+    system_prompt: str = Body(default="You are a helpful assistant."),
     temperature: float = Body(default=0.7, ge=0, le=1),
     # 多轮上下文：[{role: user|assistant, content}]，拼在本次问题前
     history: list[dict] = Body(default_factory=list, max_length=50),

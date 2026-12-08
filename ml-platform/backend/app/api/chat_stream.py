@@ -86,7 +86,7 @@ def _extract_cache(raw_usage: dict) -> dict | None:
 @router.post("/stream2")
 def chat_stream2(
     message: str = Body(...),
-    system_prompt: str = Body(default="You are a helpful AI assistant for welding manufacturing."),
+    system_prompt: str = Body(default="You are a helpful assistant."),
     temperature: float = Body(default=0.7, ge=0, le=1),
     history: list[dict] = Body(default_factory=list, max_length=50),
     thinking_level: str | None = Body(default=None, pattern="^(off|[a-z0-9_-]{1,32})$"),
