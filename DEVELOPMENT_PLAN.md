@@ -2661,3 +2661,9 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **部署与复位**：backend/worker/scheduler/migrate 四镜像重建（compose build），up -d 全栈重建（migrate no-op 正常退出，容器内源文件 grep 验证含新常量）；查无 running 任务后 DB CAS 复位 run 738e3ff5（waiting_escalate→pending、heartbeat 置空、error_code 置空），beat 60 秒恢复清扫自动重新派发——重跑语义为全新 S1 起（旧 escalation 尸检档案被新跑覆盖，traceback 已留档本条目与技术方案文档）。
 
 **文档**：技术方案-大模型驱动自动建模流水线.md 新增「S3 验收训练器的类别编码守卫（2026-12-08 补充）」节。
+
+## 2026-12-08 CI 修复：scheduler 环境钉子破损（run 47961430208 双平台 Quality 失败，唯一失败用例 test_compose_has_dedicated_celery_beat_scheduler）
+
+**根因**：12-07 的 89d82e22（UMAP 大范围批）给 compose worker 补 BLAS 单线程四键时漏了 scheduler（scheduler 仍是裸 `*production-environment` 锚，worker 是合并锚+四键）——`test_ci_workflow` 钉子合同「scheduler env = worker env（防两容器漂移）」自此破损；但该批推送晚于上一轮绿 CI（d69d07b3 的 run 47743926872），钉子破损首次由 12-08 守卫修复批的 run 47961430208 双平台同时暴露。属「改 compose 契约必全仓搜硬编码钉子」纪律的既有违反，非本批引入。
+
+**修复**：scheduler environment 改为与 worker 同款合并锚 + BLAS 四键（beat 派发器无实际作用但无害，恢复钉子合同）。验证：test_ci_workflow 全套 66 过（165 subtests）；compose config 语法通过；packaging/docker-compose.windows.yml 只覆盖 build.network 无 env 冲突。

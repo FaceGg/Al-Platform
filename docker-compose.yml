@@ -430,7 +430,15 @@ services:
       - beat
       - --loglevel=INFO
       - --schedule=/tmp/celerybeat-schedule
-    environment: *production-environment
+    environment:
+      <<: *production-environment
+      # 与 worker 同环境（test_ci_workflow 钉子合同：scheduler env = worker
+      # env 防两容器漂移）；BLAS 单线程对 beat 派发器无实际作用但无害——
+      # 2026-12-07 worker 补 BLAS 四键时漏了 scheduler，CI 双平台首暴
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      NUMBA_NUM_THREADS: "1"
     volumes:
       - artifact-store:/app/artifact_store
     depends_on:
