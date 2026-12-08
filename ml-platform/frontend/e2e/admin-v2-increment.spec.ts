@@ -139,7 +139,8 @@ test("agent task list navigates to the run detail page", async ({ page }) => {
   });
 
   await page.goto("/agent?tab=tasks");
-  await page.getByRole("button", { name: /^Agent( 运行| runs)?$/ }).click();
+  // be385c99 退役「Agent 运行/AutoML」视图切换：任务列表现直接渲染 Agent
+  // 运行记录，无需再点切换按钮。
 
   // 侧栏与行内均不再有计数徽标；详情按钮跳转专属详情页。
   // 按钮可访问名含图标 aria（"eye 详情"），用子串匹配（6ee9431e 去掉了 › 后缀）

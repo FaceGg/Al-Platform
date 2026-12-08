@@ -26,7 +26,19 @@ test("submits a multi-output AutoML contract from the browser", async ({ page })
     if (route.request().method() !== "GET") return route.fallback();
     await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
   });
-  await page.route("**/api/datasets?project_id=project-1", async (route) => {
+  // 数据管理分栏批次（32c6c9c5）起 AutoMLPage 并发拉两次列表（普通 +
+  // agent_features=true），路由必须容忍全部查询串变体，否则第二次穿透
+  // 真后端 500、合并失败下拉空（CI run 47987411875 实证）；两请求语义
+  // 互斥——dataset-1 是常规数据集，特征表栏目返回空，合并后不重复。
+  await page.route("**/api/datasets?*", async (route) => {
+    if (route.request().url().includes("agent_features=true")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [] }),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
