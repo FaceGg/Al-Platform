@@ -22,6 +22,47 @@ class S3DeployError(Exception):
         self.message = message or code
 
 
+# 算法族中文名（智能体 S3 训练器 families 键 → 展示名；监督族对齐 trainer
+# families，无监督族对齐 automl_catalog 目录官方名——与引擎注册链
+# 「AutoML 模型结果：{算法名}」的副文本风格一致）
+_ALGORITHM_LABELS = {
+    "random_forest": "随机森林",
+    "hist_gb": "直方图梯度提升",
+    "gbdt": "梯度提升决策树",
+    "extra_trees": "极端随机树",
+    "mlp": "多层感知机",
+    "lightgbm": "LightGBM",
+    "xgboost": "XGBoost",
+    "catboost": "CatBoost",
+    "logistic": "逻辑回归",
+    "ensemble": "集成学习",
+    # 无监督（anomaly 白名单族，目录名见 automl_catalog）
+    "iforest": "IsolationForest 隔离森林",
+    "ocsvm": "One-Class SVM 单类支持向量机",
+}
+
+
+def _registered_name_and_description(run_id, recipe_name: str, algorithm_label: str,
+                                     task_label: str, target_column: str) -> tuple[str, str]:
+    """注册模型名与描述（对齐引擎链三段命名风格）。
+
+    名 = agent-s3-{run8} - {固化配方名} - {算法中文名}（同一 run 重部署
+    配方与冠军算法不变 → 名字稳定，同项目同名复用逻辑不受影响）；
+    描述 = 智能体 S3 验收冠军 · 任务类型 · 固化配方 · 目标列。
+    """
+    segments = [f"agent-s3-{str(run_id)[:8]}"]
+    if recipe_name:
+        segments.append(str(recipe_name)[:48])
+    segments.append(algorithm_label)
+    name = " - ".join(segments)[:128]
+    parts = [f"智能体 S3 验收冠军 · {task_label}建模"]
+    if recipe_name:
+        parts.append(f"固化配方：{str(recipe_name)[:80]}")
+    if target_column:
+        parts.append(f"目标列：{str(target_column)[:60]}")
+    return name, "；".join(parts)
+
+
 def deploy_s3_champion(db, *, project_uuid, champion_artifact_id: str,
                        actor_id, recipe_row, run_row) -> str:
     """S3 冠军工件 → 库 → 注册（ONNX 端口）→ 批准 → 新建部署 → 启动。幂等：
@@ -46,8 +87,21 @@ def deploy_s3_champion(db, *, project_uuid, champion_artifact_id: str,
     artifact = artifact_service.resolve(
         uuid_module.UUID(champion_artifact_id), project_uuid, expected_type="model")
     artifact_meta = dict(artifact.metadata_ or {})
+    # 算法/任务/配方展示标签（注册名与描述、模型库名共用——2026-12-08
+    # 用户反馈：agent-s3-{run[:8]} 信息量不足）
+    algorithm_label = _ALGORITHM_LABELS.get(
+        str(artifact_meta.get("algorithm") or ""),
+        str(artifact_meta.get("algorithm") or "S3 冠军"),
+    )
+    task_label = (
+        "无监督"
+        if str(((run_row.guidance_json or {}).get("task_type")) or "supervised") == "anomaly"
+        else "有监督"
+    )
+    recipe_name = str(getattr(recipe_row, "name", "") or "").strip()
+    target_column = str(run_row.target_column or "").strip()
     library = ModelLibrary(
-        name=f"智能体S3-{str(run_row.id)[:8]}",
+        name=f"智能体S3冠军-{str(run_row.id)[:8]} - {algorithm_label}",
         project_id=project_uuid,
         owner_id=actor_id,
         status="completed",
@@ -62,9 +116,12 @@ def deploy_s3_champion(db, *, project_uuid, champion_artifact_id: str,
     library.model_artifact_id = artifact.id
     db.commit()
 
-    # 同项目同名注册模型复用（重部署/重试场景）：agent-s3-{run[:8]} 唯一约束
+    # 注册名带语义说明（2026-12-08 用户反馈：agent-s3-{run[:8]} 信息量不足）
+    model_name, registered_description = _registered_name_and_description(
+        run_row.id, recipe_name, algorithm_label, task_label, target_column,
+    )
+    # 同项目同名注册模型复用（重部署/重试场景）：同 run 同名唯一约束
     # （uq_registered_models_project_name）曾使重试恒 UniqueViolation。
-    model_name = f"agent-s3-{str(run_row.id)[:8]}"
     registered = db.query(RegisteredModel).filter(
         RegisteredModel.project_id == project_uuid,
         RegisteredModel.name == model_name,
@@ -72,6 +129,7 @@ def deploy_s3_champion(db, *, project_uuid, champion_artifact_id: str,
     if registered is None:
         registered = RegisteredModel(
             project_id=project_uuid, name=model_name,
+            description=registered_description,
             created_by_id=actor_id)
         db.add(registered)
         db.flush()

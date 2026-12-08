@@ -2687,3 +2687,13 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **推送与 CI 登记**：be385c99/32c6c9c5 随并行会话 ba0810a1 一并落 origin/main。run 47987396994 首跑 windows Quality 失败——唯一失败模块 test_async_operation_contract（`test_fail_operation_cannot_downgrade_completed_operation`：SQLAlchemy 过期对象重载时 UUID 列值 `hex=inf` 异常）。判定为 CI Windows 既有 flake：该模块长期未动（最后改动为知识中心批次），与今天三笔提交零语义交集，本地 Windows 20 过 + ubuntu 同提交全绿；已 `gh run rerun --failed` 单独重跑失败 job 验证。
 
 **分栏位置调整**（用户要求 2026-12-08）：「常规数据/智能体特征表」Segmented 从右侧操作组（page-actions，原在项目选择器左）移到页头左侧（page-header-copy），固定左置——视图级控制不与操作按钮混排。tsc 零错误 + DataManagePage 7 过；frontend 重建部署，截图目检左置到位。
+
+## 2026-12-08 智能体 S3 注册模型命名语义化（用户反馈：agent-s3-{run8} 信息量不足）
+
+**需求**：模型库注册模型列表里智能体来源只有 `agent-s3-{run8}` 裸名，对比 automl-job/服务化铸造（名称三段+副文本描述）信息量不足——名称要带模型算法名称、固化的配方名称等说明。
+
+**实现**（s3_deploy.py）：①新增 `_ALGORITHM_LABELS`（监督族 10 键对齐 trainer families + 无监督 iforest/ocsvm 对齐 automl_catalog 目录官方名「IsolationForest 隔离森林」「One-Class SVM 单类支持向量机」）；②新增纯函数 `_registered_name_and_description`：名 = `agent-s3-{run8} - {固化配方名[:48]} - {算法中文名}`（≤128，同 run 重部署配方/冠军算法不变 → 名字稳定，同项目同名复用逻辑不受影响），描述 = `智能体 S3 验收冠军 · {有监督|无监督}建模；固化配方：…；目标列：…`；③模型库名同步补算法标签（`智能体S3冠军-{run8} - {算法名}`）。引用走 UUID 外键，改名不影响部署/服务化绑定。
+
+**存量回填**：tools/backfill_agent_s3_registration_names.py（DRY-RUN 缺省，--apply 写库；溯源链 = 最新版本 → source_model_library → 工件 metadata.algorithm/run_id → AgentRun.task_type/target_column → 配方版本 cast_deployment.s3_run_id 反查配方名，JSON 关系 Python 侧遍历规避双库方言差异，同名冲突跳过留痕）。本地栈 3 行回填完成（e5c0d43a→tighten-anomaly-recipe·IsolationForest 隔离森林 / 738e3ff5→拧紧-有监督-1·CatBoost·DECIDE 目标列 / e454d523→拧紧-无监督-3-4·One-Class SVM 单类支持向量机）。
+
+**测试**：test_agent_cast_engine_reachable 新增 TestRegisteredModelNaming 四用例（名含配方+算法/无配方无目标列形态/长配方截断且 run 锚稳定/算法映射覆盖全族）6 过。**活体验证**：模型库页面（拧紧项目）三条智能体模型名称与副文本完整呈现，与 automl-job/服务化铸造风格一致（截图目检）。backend 镜像已重建部署；脚本随 repo 走，其它环境存量按需执行。

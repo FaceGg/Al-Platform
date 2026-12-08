@@ -104,5 +104,53 @@ class TestCastDeploymentEngineReachable(unittest.TestCase):
         )
 
 
+class TestRegisteredModelNaming(unittest.TestCase):
+    """智能体 S3 注册模型命名语义（2026-12-08 用户反馈：agent-s3-{run8}
+    信息量不足——名称要带算法中文名与固化配方名，描述带任务类型/配方/目标列）。"""
+
+    def test_name_carries_recipe_and_algorithm(self):
+        from app.services.agent.s3_deploy import _registered_name_and_description
+
+        name, description = _registered_name_and_description(
+            "738e3ff5-5856-4a7b-b47d-249178c9efce",
+            "tightening-v1", "随机森林", "有监督",
+            "DECIDE(判定（最终判定）（0-不合格，1-合格）)",
+        )
+        self.assertEqual(name, "agent-s3-738e3ff5 - tightening-v1 - 随机森林")
+        self.assertIn("智能体 S3 验收冠军 · 有监督建模", description)
+        self.assertIn("固化配方：tightening-v1", description)
+        self.assertIn("目标列：DECIDE(判定（最终判定）（0-不合格，1-合格）)", description)
+
+    def test_name_without_recipe_and_target(self):
+        from app.services.agent.s3_deploy import _registered_name_and_description
+
+        name, description = _registered_name_and_description(
+            "e454d523-0000-0000-0000-000000000000", "", "One-Class SVM", "无监督", "",
+        )
+        self.assertEqual(name, "agent-s3-e454d523 - One-Class SVM")
+        self.assertNotIn("固化配方", description)
+        self.assertNotIn("目标列", description)
+        self.assertIn("无监督建模", description)
+
+    def test_long_recipe_name_truncated_but_run_anchor_stable(self):
+        from app.services.agent.s3_deploy import _registered_name_and_description
+
+        name, _ = _registered_name_and_description(
+            "abc12345-0000-0000-0000-000000000000",
+            "很长的配方名称" * 20, "随机森林", "有监督", "DECIDE",
+        )
+        self.assertTrue(name.startswith("agent-s3-abc12345 - "))
+        self.assertLessEqual(len(name), 128)
+
+    def test_algorithm_label_mapping_covers_trainer_families(self):
+        from app.services.agent.s3_deploy import _ALGORITHM_LABELS
+
+        for family in (
+            "random_forest", "hist_gb", "gbdt", "extra_trees", "mlp",
+            "lightgbm", "xgboost", "catboost", "logistic", "ensemble",
+        ):
+            self.assertIn(family, _ALGORITHM_LABELS)
+
+
 if __name__ == "__main__":
     unittest.main()
