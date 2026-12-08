@@ -346,7 +346,12 @@ export default function AutoMLPage() {
       setQualityScenes([]); setQualitySceneId(null);
       return;
     }
-    listDatasets(selectedProject).then(setDatasets).catch(() => setDatasets([]));
+    // 常规数据 + 智能体特征表两组合并（特征表直接可选是登记特性：新建建模
+    // 免重跑特征工程；数据管理页分栏展示不影响此处复用）
+    Promise.all([
+      listDatasets(selectedProject),
+      listDatasets(selectedProject, { agentFeatures: true }),
+    ]).then(([regular, agentTables]) => setDatasets([...regular, ...agentTables])).catch(() => setDatasets([]));
     // 质量场景绑定（补齐路线第一批 P1）：field_roles → excluded_columns
     listQualityScenes(selectedProject).then(setQualityScenes).catch(() => setQualityScenes([]));
     // 实验自动创建（用户建议 1）：提交时按需创建专属实验，不再预取/预选

@@ -11,8 +11,13 @@ export type DatasetVersionOption = {
   columns: Array<{ name: string; dtype: string; nullable: boolean; position: number }>;
 };
 
-export async function listDatasets(projectId?: string) {
-  const suffix = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+export async function listDatasets(projectId?: string, options?: { agentFeatures?: boolean }) {
+  const params = new URLSearchParams();
+  if (projectId) params.set("project_id", projectId);
+  // agentFeatures=true：只取智能体任务落盘的特征表（数据管理「智能体特征表」
+  // 栏目）；缺省排除——两者默认互斥（AutoMLPage 复用下拉两次请求合并）
+  if (options?.agentFeatures) params.set("agent_features", "true");
+  const suffix = params.toString() ? `?${params.toString()}` : "";
   const response = await apiClient.get(`/datasets${suffix}`);
   return response.data.items || [];
 }

@@ -548,6 +548,14 @@ def _serialize_dataset(
     column_count = dataset_version.column_count if dataset_version else metadata.get("column_count")
     if column_count is None:
         column_count = len(metadata.get("schema") or [])
+    if not column_count:
+        # 智能体特征表工件 metadata 无 schema 键——列数在 feature_columns
+        # （列名列表）或 columns（int）里
+        feature_columns = metadata.get("feature_columns")
+        if isinstance(feature_columns, list):
+            column_count = len(feature_columns)
+        else:
+            column_count = int(metadata.get("columns") or 0)
     created_at = dataset_version.created_at if dataset_version else artifact.created_at
     if created_at is not None:
         if created_at.tzinfo is None:
@@ -570,6 +578,19 @@ def _serialize_dataset(
         "column_count": column_count,
         "schema": metadata.get("schema", []),
         "created_at": created_at,
+        # 工件来源（agent_features=智能体任务特征表落盘）——数据管理页按此
+        # 分栏（常规数据/智能体特征表），AutoML 复用下拉不受影响
+        "source": metadata.get("source"),
+        # 智能体特征表的溯源信息（产生它的运行/轮次/任务类型/目标列）
+        "agent_meta": (
+            {
+                "run_id": metadata.get("run_id"),
+                "round": metadata.get("round"),
+                "task_type": metadata.get("task_type"),
+                "target_column": metadata.get("target_column"),
+            }
+            if metadata.get("source") == "agent_features" else None
+        ),
         # 元数据卡（业务侧描述：来源/用途/适用条件/备注）——治理字段，
         # 技术画像在 schema/row_count，两不混淆
         "meta_card": metadata.get("meta_card") or None,
@@ -620,6 +641,7 @@ def patch_dataset_meta_card(
 @router.get("/datasets")
 def list_owned_datasets(
     project_id: Optional[str] = Query(default=None),
+    agent_features: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -636,7 +658,14 @@ def list_owned_datasets(
     if project_id:
         query = query.filter(Artifact.project_id == UUID(project_id))
     artifacts = query.order_by(Artifact.created_at.desc()).all()
-    artifacts = [artifact for artifact in artifacts if (artifact.metadata_ or {}).get("source") != "normalized"]
+    # agent_features=false（缺省）：常规数据视图——归一化产物与智能体特征表
+    # 不混入（智能体特征表在数据管理「智能体特征表」栏目专列展示，用户裁定
+    # 2026-12-08）；true：只返回智能体特征表。
+    artifacts = [
+        artifact for artifact in artifacts
+        if ((artifact.metadata_ or {}).get("source") == "agent_features") == agent_features
+        and (artifact.metadata_ or {}).get("source") != "normalized"
+    ]
     versions = {
         version.original_artifact_id: version
         for version in db.query(DatasetVersion)
@@ -650,6 +679,7 @@ def list_owned_datasets(
 @router.get("/projects/{project_id}/datasets")
 def list_project_datasets(
     project_id: str,
+    agent_features: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -662,7 +692,12 @@ def list_project_datasets(
         Artifact.type == "dataset",
         Artifact.archived_at.is_(None),
     ).order_by(Artifact.created_at.desc()).all()
-    artifacts = [artifact for artifact in artifacts if (artifact.metadata_ or {}).get("source") != "normalized"]
+    # 分栏口径与 list_owned_datasets 一致（agent_features 缺省排除，true 只列）
+    artifacts = [
+        artifact for artifact in artifacts
+        if ((artifact.metadata_ or {}).get("source") == "agent_features") == agent_features
+        and (artifact.metadata_ or {}).get("source") != "normalized"
+    ]
     versions = {
         version.original_artifact_id: version
         for version in db.query(DatasetVersion)

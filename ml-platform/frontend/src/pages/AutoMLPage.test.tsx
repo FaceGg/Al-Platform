@@ -38,6 +38,13 @@ const ANOMALY_PREVIEW_ROWS = Array.from({ length: 300 }, (_, index) => ({
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }));
 const datasets = vi.hoisted(() => ({ listDatasets: vi.fn(), getDatasetPreview: vi.fn() }));
+
+// AutoMLPage 合并常规数据+智能体特征表两组请求（特征表直接可选特性）——
+// mock 按第二参数分流：特征表请求返回空，常规请求返回夹具数据
+function mockListDatasets(items: any[]) {
+  datasets.listDatasets.mockImplementation((_projectId?: string, options?: { agentFeatures?: boolean }) =>
+    Promise.resolve(options?.agentFeatures ? [] : items));
+}
 const quality = vi.hoisted(() => ({
   createQualityRun: vi.fn(),
   downloadQualityArtifact: vi.fn(),
@@ -107,7 +114,7 @@ describe("AutoMLPage", () => {
       }
       return Promise.resolve({ data: { items: [{ id: "project-1", name: "Weld line", project_role: "owner" }] } });
     });
-    datasets.listDatasets.mockResolvedValue([{ id: "dataset-1", name: "weld.csv", format: "csv" }]);
+    mockListDatasets([{ id: "dataset-1", name: "weld.csv", format: "csv" }]);
     datasets.getDatasetPreview.mockResolvedValue({
       columns: ["feature", "force", "quality"],
       dtypes: { feature: "float64", force: "float64", quality: "int64" },
@@ -510,7 +517,7 @@ describe("AutoMLPage", () => {
   });
 
   it.skip("disables quality runs while the newly selected dataset preview is pending", async () => {
-    datasets.listDatasets.mockResolvedValue([
+    mockListDatasets([
       { id: "dataset-1", name: "weld.csv", format: "csv" },
       { id: "dataset-2", name: "other.csv", format: "csv" },
     ]);
@@ -1144,7 +1151,7 @@ describe("AutoMLPage", () => {
   });
 
   it("clears a condition column that is no longer allowed after switching datasets", async () => {
-    datasets.listDatasets.mockResolvedValue([
+    mockListDatasets([
       { id: "dataset-1", name: "weld.csv", format: "csv" },
       { id: "dataset-2", name: "other.csv", format: "csv" },
     ]);

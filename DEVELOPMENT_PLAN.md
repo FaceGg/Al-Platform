@@ -2675,3 +2675,11 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **实现**（AgentCenterPage.tsx）：删除 AutoML/Agent 切换 chip 与 automl 表格分支、`jobSource`/`jobs`/`error` state、`loadJobs`（不再调 `/training/automl/jobs`）、`modelingRows`、`AgentJob` 接口、`activeChipStyle` 及未用 import（apiClient/useMemo）；`loadAgentData` 接管 loading（Promise.all 双请求全程覆盖刷新图标）；刷新按钮统一 `loadAgentData`；空态文案更新（去掉过时「AutoML 绑定全链接入中」口径）。后端 `/api/training/automl/jobs` 端点保留（AutoMLPage/PortalPage 仍消费）。
 
 **测试**：AgentCenterPage.test.tsx 删 apiClient mock，切换点击改为挂载直验，automl 用例替换为负断言（无 AutoML chip）；6 用例全过 + tsc 零错误。
+
+## 2026-12-08 数据管理分栏：智能体特征表专列展示（用户需求：不删但不混在常规列表）
+
+**需求**：数据管理里大量「智能体特征表-」（智能体任务 S3 每轮全量训练成功落盘的 S2 特征产物工件，`source=agent_features`，带 run_id/round/task_type/target_column 溯源）不删，但不要混在常规数据列表——新建专属栏目专放。
+
+**实现**：①后端 datasets.py：两个列表端点（/datasets、/projects/{id}/datasets）加 `agent_features: bool` 查询参数——缺省排除 agent_features（与既有 normalized 排除同款行内过滤），true 只列 agent_features；`_serialize_dataset` 新增 `source` 与 `agent_meta`（run_id/round/task_type/target_column），列数兜底读 `feature_columns`/`columns`（特征表工件无 schema 键，此前显示 0）。②前端 DataManagePage：工具栏 Segmented 分栏「常规数据/智能体特征表」，切换加载对应数据；agent 栏目专属列（文件名/项目/轮次/任务类型[有监督|无监督 Tag]/目标列/行数/列数/创建时间 + 预览/下载/删除操作，自动标注与数据档案对特征表无意义故不列）；agent 栏目隐藏上传/批量导入/导出与回传批次区块。③AutoMLPage 新建建模数据集下拉保持「特征表直接可选」登记特性：两次请求（常规+agent_features）合并——分栏不影响复用入口；其余 listDatasets 消费方（标注/模型库/向导/配方行）缺省排除特征表（语义更正确：特征表不该被标注/当智能体源数据）。
+
+**测试**：AutoMLPage.test 13 过（listDatasets mock 改按 agentFeatures 参数分流，防两组合并后 id 重复）+DataManagePage.test 13 过 + tsc 零错误；后端 test_api_datasets/projects/project_access 64 过。**活体验证**（浏览器登录+API 直验）：常规视图 16 条含 0 特征表；专属栏目 6 条、溯源完整（run_id/round/有监督/DECIDE 目标列）、列数修复正确（22/28/27/19/24/18）；截图目检分栏 UI 与专属表头到位。backend/frontend 镜像已重建部署。

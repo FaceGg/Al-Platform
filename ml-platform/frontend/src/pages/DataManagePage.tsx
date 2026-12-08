@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  App as AntApp, Card, Table, Button, Upload, Select, Space, Modal, Tag, Form, Input
+  App as AntApp, Card, Table, Button, Upload, Select, Space, Modal, Tag, Form, Input, Segmented
 } from "antd";
 import {
   UploadOutlined, DownloadOutlined, EyeOutlined, ImportOutlined, ExportOutlined, TagsOutlined, ProfileOutlined
@@ -39,6 +39,10 @@ export default function DataManagePage() {
   const [selectedProject, setSelectedProject] = useState<string | null>(searchParams.get("projectId"));
   const [datasets, setDatasets] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  // 数据栏目：regular=常规数据（上传/导入/回传的源数据）；agent=智能体特征表
+  // （智能体任务 S3 每轮落盘的 S2 特征产物，专列展示不与常规数据混排——
+  // 用户裁定 2026-12-08）。复用选数据（AutoMLPage 下拉）不受分栏影响。
+  const [dataView, setDataView] = useState<"regular" | "agent">("regular");
   const [previewData, setPreviewData] = useState<{ columns: string[]; rows: any[][]; totalColumns?: number } | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [metaTarget, setMetaTarget] = useState<any | null>(null);
@@ -61,9 +65,9 @@ export default function DataManagePage() {
     }).catch(() => {});
   }, [searchParams]);
 
-  const loadDatasets = (projectId: string | null) => {
+  const loadDatasets = (projectId: string | null, view: "regular" | "agent" = dataView) => {
     setLoading(true);
-    listDatasets(projectId || undefined)
+    listDatasets(projectId || undefined, { agentFeatures: view === "agent" })
       .then(setDatasets)
       .catch(() => message.error(t.common.error))
       .finally(() => setLoading(false));
@@ -286,6 +290,39 @@ export default function DataManagePage() {
     },
   ];
 
+  // 智能体特征表栏目专属列：溯源（产生它的轮次/任务类型/目标列）替代
+  // 常规列的格式/大小；操作只留预览/下载/删除（自动标注/数据档案对
+  // 特征表无意义）
+  const agentColumns = [
+    { title: t.data.filename, dataIndex: "name", key: "name", ellipsis: true },
+    { title: t.data.project, dataIndex: "project_name", key: "project_name", ellipsis: true,
+      render: (value: string | null) => value || "-" },
+    { title: "轮次", key: "round", width: 70,
+      render: (_: any, record: any) => record.agent_meta?.round ?? "-" },
+    { title: "任务类型", key: "task_type", width: 100,
+      render: (_: any, record: any) => (
+        <Tag>{record.agent_meta?.task_type === "anomaly" ? "无监督" : "有监督"}</Tag>
+      ) },
+    { title: "目标列", key: "target_column", ellipsis: true,
+      render: (_: any, record: any) => record.agent_meta?.target_column || "-" },
+    { title: t.data.rows, dataIndex: "row_count", key: "rows", width: 80,
+      render: (v: number | null) => v == null ? "-" : v.toLocaleString() },
+    { title: "列数", dataIndex: "column_count", key: "column_count", width: 80,
+      render: (v: number | null) => v == null ? "-" : v.toLocaleString() },
+    { title: t.model.created, dataIndex: "created_at", key: "created_at", width: 160,
+      render: (v: string | null) => formatLocalTime(v, true) },
+    {
+      title: t.model.actions, key: "actions", width: 140, fixed: "right" as const, align: "right" as const,
+      render: (_: any, record: any) => (
+        <div className="table-row-actions">
+          <TableRowAction label={`${t.data.preview} ${record.name}`} icon={<EyeOutlined />} onClick={() => handlePreview(record.id, record.column_count)} />
+          <TableRowAction label={`${t.data.download} ${record.name}`} icon={<DownloadOutlined />} onClick={() => handleDownload(record.id)} />
+          <DeleteConfirmation label={`${t.common.delete} ${record.name}`} targetName={record.name} onConfirm={() => void handleDelete(record.id)} />
+        </div>
+      ),
+    },
+  ];
+
   return (
     <AppLayout>
       <V2PageFrame section="algo" navKey="data" testId="v2-data-manage">
@@ -293,6 +330,14 @@ export default function DataManagePage() {
         <div className="page-header">
           <div className="page-header-copy" />
           <Space className="page-actions" wrap>
+            <Segmented
+              value={dataView}
+              onChange={(value) => { const next = value as "regular" | "agent"; setDataView(next); loadDatasets(selectedProject, next); }}
+              options={[
+                { value: "regular", label: "常规数据" },
+                { value: "agent", label: "智能体特征表" },
+              ]}
+            />
             <Select
               placeholder={t.automl.select_project}
               style={{ width: 200 }}
@@ -301,35 +346,39 @@ export default function DataManagePage() {
               options={projects.map((p: any) => ({ value: p.id, label: p.name }))}
               allowClear
             />
-            <Upload beforeUpload={(file) => { handleUpload(file); return false; }} accept=".csv,.xls,.xlsx,.json,.parquet" maxCount={1} showUploadList={false}>
-              <Button type="primary" icon={<UploadOutlined />} loading={uploading}>
-                {uploading
-                  ? (uploadPercent < 100 ? `上传中 ${uploadPercent}%` : "解析中…")
-                  : t.data.upload_file}
-              </Button>
-            </Upload>
-            <Upload beforeUpload={(file) => { handleUpload(file); return false; }} accept=".csv,.xls,.xlsx" maxCount={99} showUploadList={false} multiple>
-              <Button icon={<ImportOutlined />} loading={uploading}>
-                {uploading
-                  ? (uploadPercent < 100 ? `上传中 ${uploadPercent}%` : "解析中…")
-                  : t.data.batch}
-              </Button>
-            </Upload>
-            <Button icon={<ExportOutlined />} onClick={handleExport}>{t.data.export}</Button>
+            {dataView === "regular" && (
+              <>
+                <Upload beforeUpload={(file) => { handleUpload(file); return false; }} accept=".csv,.xls,.xlsx,.json,.parquet" maxCount={1} showUploadList={false}>
+                  <Button type="primary" icon={<UploadOutlined />} loading={uploading}>
+                    {uploading
+                      ? (uploadPercent < 100 ? `上传中 ${uploadPercent}%` : "解析中…")
+                      : t.data.upload_file}
+                  </Button>
+                </Upload>
+                <Upload beforeUpload={(file) => { handleUpload(file); return false; }} accept=".csv,.xls,.xlsx" maxCount={99} showUploadList={false} multiple>
+                  <Button icon={<ImportOutlined />} loading={uploading}>
+                    {uploading
+                      ? (uploadPercent < 100 ? `上传中 ${uploadPercent}%` : "解析中…")
+                      : t.data.batch}
+                  </Button>
+                </Upload>
+                <Button icon={<ExportOutlined />} onClick={handleExport}>{t.data.export}</Button>
+              </>
+            )}
           </Space>
         </div>
         <Card className="table-surface" variant="borderless">
           <Table
             rowKey="id"
             dataSource={datasets}
-            columns={columns}
+            columns={dataView === "agent" ? agentColumns : columns}
             loading={loading}
             pagination={{ pageSize: 15 }}
             locale={{ emptyText: selectedProject ? t.common.no_data : t.common.no_data }}
             scroll={{ x: "max-content" }}
           />
         </Card>
-        {selectedProject && <ReturnBatchList
+        {selectedProject && dataView === "regular" && <ReturnBatchList
           items={returnBatches}
           loading={returnBatchesLoading}
           onDiff={(batchId) => { void handleReturnDiff(batchId); }}
