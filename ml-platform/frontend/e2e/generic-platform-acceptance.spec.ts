@@ -383,14 +383,15 @@ test("creates, configures, previews, and assigns a clustered automatic task", as
   await page.goto("/data-annotation?view=tasks&projectId=project-1");
   await page.getByRole("button", { name: "新建自动标注任务" }).click();
 
-  // 第 1 步：基本信息
+  // 第 1 步：基本信息（模型合同已按需移入第二步——d8a8499a 卡片化批次）
   await page.getByLabel("任务名称").fill(taskName);
   await page.getByLabel("数据版本").selectOption("version-1");
-  await page.getByLabel("已启用模型版本").selectOption("model-1");
   await page.getByRole("button", { name: "下一页" }).click();
 
-  // 第 2 步：标注规则——弱监督 + 聚类发现
-  await page.getByLabel("是否启用弱监督标注").selectOption("yes");
+  // 第 2 步：标注规则——先聚类（弱监督）+ 模型特征空间（模型合同在此步出现）
+  await page.getByRole("radio", { name: /先聚类，再按策略生成标签/ }).click();
+  await page.getByRole("radio", { name: /模型特征空间/ }).click();
+  await page.getByLabel("已启用模型版本").selectOption("model-1");
   await page.getByRole("button", { name: "生成聚类预览" }).first().click();
 
   await expect.poll(() => creationPayloads).toHaveLength(1);
