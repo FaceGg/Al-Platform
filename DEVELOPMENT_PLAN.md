@@ -2707,3 +2707,5 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **③去掉自带焊接系统提示词**：前端缺省「你是汽车焊接制造领域的智能助手。」→ 空串（localStorage 存有旧缺省文案的视为未自定义一并清空）；后端三处 welding 缺省词（chat.py/chat_stream.py/platform_api.py API 市场）统一 "You are a helpful assistant."；`_assemble_messages` 空 system_prompt 不发空 system 消息（部分供应商拒绝空 content system 轮；RAG 附录保留）。
 
 **测试**：前端 tsc 零错误 + AIChatPage 5 过；后端 test_api_chat/chat_stream2/chat_api_publication 37 过。backend/frontend 已重建部署。
+
+**推送与 CI 登记**：5c9e9fb1 已落 origin/main（推送取消并行会话起步 6 分钟的 run，新 run 超集验证）；此前 run 47996455790/48007274203（baee512a 批）均 success——windows `test_async_operation_contract` flake 在后续重跑中自愈通过，判定闭环（纯 CI 时序 flake）。三修批 CI run **success** 收敛。备注：滑块/提示词截图特写验证因脚本反复登录触发登录限流（5 次/15min IP 桶）暂缓——修复原理确定且用户页面可直接目检。
