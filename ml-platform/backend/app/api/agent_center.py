@@ -18,6 +18,7 @@ from app.api.auth import get_current_user
 from app.api.project_security import require_project_access
 from app.database import get_db
 from app.models.agent_run import AgentRun
+from app.models.artifact import Artifact
 from app.models.project import Project
 from app.models.recipe import PipelineRecipe, PipelineRecipeVersion
 from app.models.user import User
@@ -517,6 +518,24 @@ def decide_agent_run(
         result.setdefault("token_used", run.token_used)
         if last_metrics:
             result["metrics"] = last_metrics
+        # 转人工时刻已物化的 S3 冠军工件随采纳落 result_json——部署快路径
+        # （cast-deployment s3 模式）读 result_json.s3_champion_artifact_id；
+        # 升级/转人工物化只把 id 写进决策原因文本、漏落此处，曾致「已随升级
+        # 物化」与「验收时未物化」自相矛盾（2026-12-09 r20 现场实证）。
+        # 产物按确定性命名找回（name 前缀=run id 前 8 位，见 runner._persist_s3_champion）。
+        if not result.get("s3_champion_artifact_id"):
+            champion_artifact = (
+                db.query(Artifact)
+                .filter(
+                    Artifact.project_id == run.project_id,
+                    Artifact.type == "model",
+                    Artifact.name.like(f"智能体S3冠军-{str(run.id)[:8]}%"),
+                )
+                .order_by(Artifact.created_at.desc())
+                .first()
+            )
+            if champion_artifact is not None:
+                result["s3_champion_artifact_id"] = str(champion_artifact.id)
         run.result_json = result
     else:
         run.status = "cancelled"
