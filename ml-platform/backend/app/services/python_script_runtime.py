@@ -223,10 +223,12 @@ class PythonScriptRuntime:
                 if os.path.ismount(self.venv_dir):
                     # A mountpoint (e.g. a named Docker volume) cannot be
                     # replaced by rename; bootstrap in place under a
-                    # cross-process lock instead.
-                    lock = _InstallLock(os.path.join(
-                        parent, f".{os.path.basename(self.venv_dir)}.bootstrap.lock",
-                    ))
+                    # cross-process lock instead. 锁必须放**卷内**（venv_dir
+                    # 本身，镜像播种为服务用户属主）：其父目录（如 /data）是
+                    # Docker 为挂载点生成的容器内部目录、恒为 root 属主——
+                    # 锁放父目录会让非 root 服务全程 [Errno 13]
+                    # （2026-12-09 r20 现场实证：服务化冒烟特征工程全挂）。
+                    lock = _InstallLock(os.path.join(self.venv_dir, ".bootstrap.lock"))
                     with lock:
                         existing = self._venv_python()
                         if existing:
