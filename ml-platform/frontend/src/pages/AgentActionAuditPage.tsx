@@ -4,10 +4,12 @@
  * 两张审计表的哈希链完整性校验卡（E10）。
  */
 import { SafetyCertificateOutlined, DownloadOutlined } from "@ant-design/icons";
-import { App as AntApp, Button, Card, Select, Table, Tag, Tooltip, message } from "antd";
+import { App as AntApp, Button, Card, Select, Table, Tag, Tooltip } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import apiClient from "../api/client";
 import { apiErrorText } from "../api/qualityAlerts";
+import AppLayout from "../components/AppLayout";
+import PageHeading from "../components/PageHeading";
 import { useI18n } from "../i18n";
 
 interface ActionRow {
@@ -147,8 +149,19 @@ export default function AgentActionAuditPage() {
   );
 
   return (
-    <div className="v2-legacy" data-testid="v2-agent-audit" style={{ padding: 16 }}>
-      <h2 style={{ marginTop: 0 }}>{zh ? "动作审计" : "Agent action audit"}</h2>
+    <AppLayout>
+      <PageHeading
+        section="admin"
+        navKey="agent_audit"
+        actions={(
+          <>
+            <Button icon={<DownloadOutlined />} onClick={exportCsv} data-testid="export-csv">
+              {zh ? "导出 CSV" : "Export CSV"}
+            </Button>
+            <Button onClick={load}>{zh ? "刷新" : "Refresh"}</Button>
+          </>
+        )}
+      />
       <Card size="small" style={{ marginBottom: 12 }} title={zh ? "审计链完整性校验（E10）" : "Audit chain verification"}>
         <Button
           icon={<SafetyCertificateOutlined />}
@@ -197,10 +210,6 @@ export default function AgentActionAuditPage() {
           placeholder={zh ? "成败" : "Status"}
           options={["success", "error", "timeout"].map((value) => ({ value, label: value }))}
         />
-        <Button icon={<DownloadOutlined />} onClick={exportCsv}>
-          {zh ? "导出 CSV" : "Export CSV"}
-        </Button>
-        <Button onClick={load}>{zh ? "刷新" : "Refresh"}</Button>
       </div>
       <Table
         rowKey="id"
@@ -210,6 +219,6 @@ export default function AgentActionAuditPage() {
         dataSource={rows}
         pagination={{ current: page, total, pageSize: 20, onChange: setPage }}
       />
-    </div>
+    </AppLayout>
   );
 }
