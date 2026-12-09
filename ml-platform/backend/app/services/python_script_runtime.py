@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import os
 import re
 import shutil
@@ -172,6 +173,28 @@ class PythonScriptRuntime:
         self._bootstrap_lock = threading.Lock()
 
     # -- interpreter resolution ------------------------------------------------
+
+    def prewarm_async(self) -> None:
+        """后台预热 venv，消灭「首次特征工程现建环境 1–3 分钟」的冷启动。
+
+        服务化部署/冒烟的同步段会跑特征工程：全新部署第一次触发时要在卷里
+        现建 venv（pip 装 pandas 等），前端 30s 请求超时先响、操作看似失败
+        （2026-12-09 r20 现场实证）。启动期 fire-and-forget 预热后，首次
+        触发即命中已就绪环境。venv_dir 未配置（CI/本地裸跑）时空操作。
+        """
+        if not self.venv_dir:
+            return
+
+        def _prewarm() -> None:
+            try:
+                self._ensure_venv()
+                logging.getLogger(__name__).info("PythonScript: venv prewarmed")
+            except Exception:  # noqa: BLE001 - 预热失败不阻塞启动，首次使用按原路径重试
+                logging.getLogger(__name__).warning(
+                    "PythonScript: venv prewarm failed", exc_info=True,
+                )
+
+        threading.Thread(target=_prewarm, name="python-script-venv-prewarm", daemon=True).start()
 
     def _venv_python(self) -> str | None:
         if not self.venv_dir:

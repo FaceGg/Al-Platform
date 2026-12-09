@@ -371,7 +371,11 @@ export async function castDeploymentStart(payload: {
   max_trials?: number;
   mode?: "s3" | "engine";
 }): Promise<CastDeploymentStartResult> {
-  const response = await apiClient.post("/agent/servitize/cast-deployment", payload);
+  // start 段含真实冒烟（特征工程+推理），全新部署冷 venv 现建需 1–3 分钟——
+  // 全局 30s 超时会先把响应掐死而后端仍在执行（2026-12-09 r20 现场实证）。
+  const response = await apiClient.post("/agent/servitize/cast-deployment", payload, {
+    timeout: 300000,
+  });
   return response.data;
 }
 
