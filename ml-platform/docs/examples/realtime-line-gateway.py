@@ -42,8 +42,9 @@ import os
 BASE_URL = os.environ.get("GATEWAY_BASE_URL", "http://127.0.0.1:5173")
 DEPLOYMENT_ID = os.environ.get("GATEWAY_DEPLOYMENT_ID", "9039d2aa-a709-457f-8415-bbfc6d4ee96e")   # 合成点焊部署（模型库 · 部署信息抽屉可复制）
 API_KEY = os.environ.get("INFERENCE_API_KEY", "")   # 部署访问令牌：环境变量注入，勿硬编码入库
-INTERVAL_SECONDS = 5      # 产线节拍：每 5 秒一条
-BATCH_SIZE = 1            # 1=单条实时；可改 ≤100 走凑批
+INTERVAL_SECONDS = 5      # （保留兼容）旧单条模式的节拍；凑批模式下不使用
+BATCH_SIZE = 100          # 攒批上限=服务端单请求行数硬顶（超限 413）
+FLUSH_SECONDS = 0.5       # 攒批窗口：满 100 条立即发，不足则每 0.5 秒清一次批
 MAX_RETRIES = 3
 ALLOWED_SCHEMES = ("http", "https")
 
@@ -74,8 +75,17 @@ def read_next_record() -> dict | None:
     """
     # 演示：生成一条模拟数据（现场删除本段，换真实读取）
     return {
-        "plc_torque": 23.6,
-        "plc_angle": 181.2,
+        "plc_weld_time_ms": 305,
+        "plc_actual_torque": 57.8,
+        "plc_torque_peak": 66.1,
+        "plc_torque_std": 0.28,
+        "plc_electrode_force": 2.5,
+        "plc_current_mean": 7.9,
+        "plc_current_peak": 10.1,
+        "plc_voltage_mean": 4.05,
+        "plc_resistance_mean": 118.0,
+        "plc_spatter_count": 2,
+        "plc_tip_dress_count": 0,
         "_meta": {
             "sample_key": "VIN-DEMO-000001",   # 必须在数据集样本键空间内
             "station": "ST-01",                # 工位编码（与场景工位一致）
@@ -87,16 +97,21 @@ def read_next_record() -> dict | None:
 
 # ---------------- 推送实现（一般无需修改） ----------------
 
-def build_payload(raw: dict) -> dict:
-    """原始产线数据 → 平台 predict 请求体。"""
+def build_row(raw: dict) -> tuple[dict, dict | None]:
+    """原始产线数据 → (一行特征 record, 一行 context)。"""
     meta = raw.pop("_meta", {})
     record = {model_col: raw[raw_col] for raw_col, model_col in FEATURE_MAP.items()}
     context = {key: meta[key] for key in
                ("sample_key", "station", "device", "batch_no", "shift",
                 "product", "collected_at") if key in meta}
-    payload = {"records": [record]}
-    if context:
-        payload["context"] = [context]
+    return record, (context or None)
+
+
+def build_payload(rows: list[dict], contexts: list[dict | None]) -> dict:
+    """凑批 → 平台 predict 请求体。服务端契约：单请求 ≤100 行（超限 413）。"""
+    payload: dict = {"records": rows}
+    if any(contexts):
+        payload["context"] = [c or {} for c in contexts]
     return payload
 
 
@@ -145,17 +160,43 @@ def post_predict(payload: dict) -> dict:
 
 
 def main() -> None:
+    """高频产线节拍模式：**凑批推送**（2026-12-09 用户指出真实产线每秒数百帧）。
+
+    服务端三个硬约束（已核实 app/api/inference_production.py）：
+      - 单请求 ≤100 行（超限 413）——本脚本 BATCH_SIZE 默认 100；
+      - 限流按「请求」计数（默认 10 请求/秒，环境变量
+        INFERENCE_RATE_LIMIT_CAPACITY / _REFILL_PER_SECOND 可放大）——
+        凑批 100 行/请求 × 10 请求/秒 ≈ 1000 行/秒，默认配置即够每秒几百帧；
+      - 落库异步（响应不被写库阻塞）+ 明细快照按采样率 + 小时桶聚合。
+
+    策略：读满 BATCH_SIZE 条立即发；不足则每 FLUSH_SECONDS 定时清一次批。
+    """
     _connection()   # 启动即校验配置，坏配置不让进程空转
-    print(f"gateway start → {BASE_URL} deployment={DEPLOYMENT_ID}")
+    print(f"gateway start → {BASE_URL} deployment={DEPLOYMENT_ID} batch={BATCH_SIZE}")
+    rows: list[dict] = []
+    contexts: list[dict | None] = []
+    window_start = time.monotonic()
+    sent_batches = 0
     while True:
         raw = read_next_record()
         if raw is not None:
+            record, context = build_row(raw)
+            rows.append(record)
+            contexts.append(context)
+        due = len(rows) >= BATCH_SIZE or (rows and time.monotonic() - window_start >= FLUSH_SECONDS)
+        if due:
             try:
-                result = post_predict(build_payload(raw))
-                print("sent:", json.dumps(result, ensure_ascii=False)[:200])
+                result = post_predict(build_payload(rows, contexts))
+                sent_batches += 1
+                print(f"batch #{sent_batches}: {len(rows)} rows →",
+                      json.dumps(result, ensure_ascii=False)[:160])
+                rows, contexts = [], []
             except RuntimeError as error:
                 print("rejected/dropped:", error)
-        time.sleep(INTERVAL_SECONDS)
+                rows, contexts = [], []
+            window_start = time.monotonic()
+        elif raw is None:
+            time.sleep(0.005)   # 无新数据时短暂让出 CPU；攒批窗口照常计时
 
 
 if __name__ == "__main__":
