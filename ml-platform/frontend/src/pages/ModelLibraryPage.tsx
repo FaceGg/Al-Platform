@@ -676,6 +676,10 @@ export default function ModelLibraryPage() {
         return <Space direction="vertical" size={12} style={{ width: "100%" }}>
           <Descriptions column={1} size="small" bordered>
             <Descriptions.Item label={copy.name}>{detailDeployment.name}</Descriptions.Item>
+            {/* 部署 ID：外部集成（predict API / 采集网关）的必填参数，此前 UI 不可见（2026-12-09 用户实测找不到） */}
+            <Descriptions.Item label={copy.deploymentId}>
+              <Typography.Text copyable={{ text: detailDeployment.id }} style={{ wordBreak: "break-all" }}>{detailDeployment.id}</Typography.Text>
+            </Descriptions.Item>
             <Descriptions.Item label={copy.assocModelVersion}>{model && version ? `${model.name} · v${version.version_number}（${statusLabel(version.approval_status)}）` : "-"}</Descriptions.Item>
             <Descriptions.Item label={copy.desiredState}><Tag>{statusLabel(detailDeployment.desired_state)}</Tag></Descriptions.Item>
             <Descriptions.Item label={copy.observedState}><Tag color={statusColor(detailDeployment.observed_state)}>{statusLabel(detailDeployment.observed_state)}</Tag></Descriptions.Item>
