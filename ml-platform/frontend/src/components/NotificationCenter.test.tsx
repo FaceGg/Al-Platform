@@ -7,6 +7,7 @@ const notificationMocks = vi.hoisted(() => ({
   getUnreadCount: vi.fn(),
   listInAppNotifications: vi.fn(),
   markRead: vi.fn(),
+  markAllRead: vi.fn(),
   archive: vi.fn(),
 }));
 
@@ -40,6 +41,7 @@ describe("NotificationCenter", () => {
       id: "notice-1",
       read_at: "2026-07-28T10:01:00Z",
     });
+    notificationMocks.markAllRead.mockReset().mockResolvedValue({ updated: 1 });
     notificationMocks.archive.mockReset().mockResolvedValue({
       id: "notice-1",
       archived_at: "2026-07-28T10:01:00Z",
@@ -89,6 +91,21 @@ describe("NotificationCenter", () => {
     fireEvent.click(markReadButton!);
 
     await waitFor(() => expect(notificationMocks.markRead).toHaveBeenCalledWith("notice-1"));
+    await waitFor(() => expect(notificationMocks.getUnreadCount).toHaveBeenCalledTimes(2));
+  });
+
+  it("marks every notification read with one call and clears the unread tag", async () => {
+    render(<LangProvider><NotificationCenter /></LangProvider>);
+
+    const trigger = await screen.findByLabelText("Notifications (2 unread)");
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.getByText("Deployment failed")).toBeVisible());
+    expect(screen.getByText("Unread")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("mark-all-read"));
+
+    await waitFor(() => expect(notificationMocks.markAllRead).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText("Unread")).not.toBeInTheDocument());
     await waitFor(() => expect(notificationMocks.getUnreadCount).toHaveBeenCalledTimes(2));
   });
 

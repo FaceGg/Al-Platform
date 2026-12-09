@@ -124,6 +124,25 @@ export default function NotificationCenter() {
     }
   };
 
+  const markAllRead = async () => {
+    if (listRequest.current || mutationRequest.current) return;
+    mutationRequest.current = true;
+    const request = generation.current;
+    try {
+      await notificationsApi.markAllRead();
+      if (request !== generation.current) return;
+      const now = new Date().toISOString();
+      setItems((current) => current.map((item) => (
+        item.read_at ? item : { ...item, read_at: now }
+      )));
+      await refreshUnreadCount();
+    } catch {
+      if (request === generation.current) setError(copy.loadFailed);
+    } finally {
+      mutationRequest.current = false;
+    }
+  };
+
   const triggerLabel = useMemo(
     () => copy.notificationAriaLabel.replace("{count}", String(unreadCount)),
     [copy.notificationAriaLabel, unreadCount],
@@ -131,7 +150,18 @@ export default function NotificationCenter() {
 
   const content = (
     <div style={{ width: 360, maxWidth: "calc(100vw - 32px)" }}>
-      <Typography.Text strong>{copy.notifications}</Typography.Text>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <Typography.Text strong>{copy.notifications}</Typography.Text>
+        <Button
+          size="small"
+          type="link"
+          disabled={unreadCount === 0 || loading || workingId !== null}
+          onClick={() => void markAllRead()}
+          data-testid="mark-all-read"
+        >
+          {copy.markAllRead}
+        </Button>
+      </div>
       {/* 通知多时一屏放不下：列表区限高滚动，不整屏展开 */}
       <div style={{ marginTop: 12, maxHeight: "55vh", overflowY: "auto" }}>
         {loading ? <div style={{ textAlign: "center", padding: 20 }}><Spin aria-label={copy.loading} /></div> : null}

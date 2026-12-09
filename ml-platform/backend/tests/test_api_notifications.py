@@ -641,6 +641,56 @@ class TestNotificationAPI(unittest.TestCase):
         archived = self.client.patch(f"/api/notifications/{own_notification.id}/archive")
         self.assertEqual(archived.status_code, 200, archived.text)
 
+    def test_mark_all_read_only_touches_own_unarchived_unread(self):
+        own_unread = InAppNotification(
+            recipient_user_id=self.users["owner"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.readall.own",
+            severity="warning",
+            title="Own unread",
+            body="Owner unread",
+            payload={"safe": True},
+        )
+        own_archived = InAppNotification(
+            recipient_user_id=self.users["owner"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.readall.archived",
+            severity="warning",
+            title="Own archived",
+            body="Owner archived",
+            payload={"safe": True},
+            archived_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        )
+        other_unread = InAppNotification(
+            recipient_user_id=self.users["editor"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.readall.other",
+            severity="warning",
+            title="Other unread",
+            body="Editor unread",
+            payload={"safe": True},
+        )
+        self.db.add_all((own_unread, own_archived, other_unread))
+        self.db.commit()
+
+        response = self.client.post("/api/notifications/read-all")
+        self.assertEqual(response.status_code, 200, response.text)
+        # 套件内其他用例可能给 owner 留下额外未读行——只断言「至少覆盖本用例这条」
+        self.assertGreaterEqual(response.json()["updated"], 1)
+
+        self.db.expire_all()
+        self.assertIsNotNone(self.db.query(InAppNotification).get(own_unread.id).read_at)
+        # 归档行与他人的行不被触碰
+        self.assertIsNone(self.db.query(InAppNotification).get(own_archived.id).read_at)
+        self.assertIsNone(self.db.query(InAppNotification).get(other_unread.id).read_at)
+
+        unread = self.client.get("/api/notifications/unread-count")
+        self.assertEqual(unread.status_code, 200, unread.text)
+        self.assertEqual(unread.json()["count"], 0)
+
     def test_endpoint_test_uses_safe_response_and_admin_retry_is_audited(self):
         endpoint = self._create_endpoint("testable-endpoint")
         tested = self.client.post(

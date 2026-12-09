@@ -834,6 +834,28 @@ def unread_notification_count(
     return {"count": count}
 
 
+@router.post("/api/notifications/read-all")
+def mark_all_notifications_read(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """一键已读：把当前用户全部未归档的未读通知置为已读（2026-12-09 用户
+    需求——历史实验遗留通知数百条逐条点不可行）。归档行不受影响；只动
+    收件人自己的行。"""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    updated = (
+        db.query(InAppNotification)
+        .filter(
+            InAppNotification.recipient_user_id == current_user.id,
+            InAppNotification.read_at.is_(None),
+            InAppNotification.archived_at.is_(None),
+        )
+        .update({InAppNotification.read_at: now}, synchronize_session=False)
+    )
+    db.commit()
+    return {"updated": updated}
+
+
 def _recipient_notification(
     db: Session,
     notification_id: UUID,

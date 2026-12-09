@@ -325,6 +325,12 @@ export const notificationsApi = {
     return { id: stringValue(value.id), read_at: optionalString(value.read_at) };
   },
 
+  async markAllRead(): Promise<{ updated: number }> {
+    const response = await apiClient.post("/notifications/read-all");
+    const value = objectValue(response.data);
+    return { updated: typeof value.updated === "number" ? value.updated : 0 };
+  },
+
   async archive(notificationId: string): Promise<{ id: string; archived_at: string | null }> {
     const response = await apiClient.patch(`/notifications/${notificationId}/archive`);
     const value = objectValue(response.data);
