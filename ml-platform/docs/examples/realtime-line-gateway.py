@@ -44,7 +44,7 @@ DEPLOYMENT_ID = os.environ.get("GATEWAY_DEPLOYMENT_ID", "9039d2aa-a709-457f-8415
 API_KEY = os.environ.get("INFERENCE_API_KEY", "")   # 部署访问令牌：环境变量注入，勿硬编码入库
 INTERVAL_SECONDS = 5      # （保留兼容）旧单条模式的节拍；凑批模式下不使用
 BATCH_SIZE = 100          # 攒批上限=服务端单请求行数硬顶（超限 413）
-FLUSH_SECONDS = 0.5       # 攒批窗口：满 100 条立即发，不足则每 0.5 秒清一次批
+FLUSH_SECONDS = 0.1       # 攒批窗口：满 100 条立即发，不足则每 0.1 秒清一次批（100ms 端到端延迟）
 MAX_RETRIES = 3
 ALLOWED_SCHEMES = ("http", "https")
 
