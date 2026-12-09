@@ -33,7 +33,7 @@ const VIEW_ROUTES: Record<ViewId, string[]> = {
   agent: ["/agent", "/knowledge-center", "/prompt-templates", "/knowledge", "/knowledge-graph", "/chat", "/agent/audit-qa"],
   quality: ["/quality"],
   infra: ["/infra", "/kubernetes", "/notebooks", "/images", "/cluster-governance", "/monitor", "/compute"],
-  admin: ["/llm-gateway", "/admin/llm-usage", "/admin/users", "/admin/announcements", "/admin/audit", "/admin/settings"],
+  admin: ["/llm-gateway", "/admin/llm-usage", "/admin/users", "/admin/announcements", "/admin/audit", "/admin/agent-audit", "/admin/settings"],
 };
 
 /** Landing route for each top-level view tab (admin: first sidebar entry).
