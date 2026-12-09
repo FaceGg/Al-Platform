@@ -37,19 +37,30 @@ import uuid
 from urllib.parse import urlsplit
 
 # ---------------- CONFIG（现场按实际修改） ----------------
-BASE_URL = "http://127.0.0.1:5173"
-DEPLOYMENT_ID = "粘贴部署ID"
-API_KEY = "粘贴访问令牌"
+import os
+
+BASE_URL = os.environ.get("GATEWAY_BASE_URL", "http://127.0.0.1:5173")
+DEPLOYMENT_ID = os.environ.get("GATEWAY_DEPLOYMENT_ID", "9039d2aa-a709-457f-8415-bbfc6d4ee96e")   # 合成点焊部署（模型库 · 部署信息抽屉可复制）
+API_KEY = os.environ.get("INFERENCE_API_KEY", "")   # 部署访问令牌：环境变量注入，勿硬编码入库
 INTERVAL_SECONDS = 5      # 产线节拍：每 5 秒一条
 BATCH_SIZE = 1            # 1=单条实时；可改 ≤100 走凑批
 MAX_RETRIES = 3
 ALLOWED_SCHEMES = ("http", "https")
 
-# 产线字段名 → 模型特征列名。示例为拧紧场景，现场按部署的特征清单替换。
-# 特征清单不符会 422（fail-closed），不会静默丢数据。
+# 产线字段名 → 模型特征列名。本部署（合成点焊 Random Forest）的 11 个特征列；
+# 现场换成自己部署的特征清单（不符会 422 fail-closed，不会静默丢数据）。
 FEATURE_MAP = {
-    "plc_torque": "torque",           # PLC 扭矩实测 → 模型特征 torque
-    "plc_angle": "angle",             # PLC 角度   → 模型特征 angle
+    "plc_weld_time_ms": "weld_time_ms",
+    "plc_actual_torque": "actual_torque",
+    "plc_torque_peak": "torque_peak",
+    "plc_torque_std": "torque_std",
+    "plc_electrode_force": "electrode_force",
+    "plc_current_mean": "current_mean",
+    "plc_current_peak": "current_peak",
+    "plc_voltage_mean": "voltage_mean",
+    "plc_resistance_mean": "resistance_mean",
+    "plc_spatter_count": "spatter_count",
+    "plc_tip_dress_count": "tip_dress_count",
 }
 
 def read_next_record() -> dict | None:
