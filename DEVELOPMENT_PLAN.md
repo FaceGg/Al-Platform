@@ -2727,3 +2727,7 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **测试**：test_quality_alerts 窗口过期用例改写为跨窗口持续合并用例 + 新增次数升级用例（10 次→high、50 次→critical）；连带修复 resolve_alert_settings 漏网引用（删字段后 AttributeError 被套件当场抓到——「删字段必全仓搜引用」再验证）。quality_alerts/spc_api/quality_alert_sources/model_trust_wave4 四套件 53 过。
 
 **手册**：§3.1 处置闭环口径补合并升级说明。关联：预警中心列重构 e8b78e07（同日）。
+
+## 2026-12-11 合成测试项目删除（用户指令「测试数据、结果都删了」）
+
+经页面登录态 API 执行：停部署 → `DELETE /api/projects/{合成项目ID}`（204，全表级联）→ psql 十一表验证清零（预警/推理明细/特征直方图/小时桶/漂移报告/场景/部署/数据集版本/注册模型/训练任务/项目壳全 0，工位与漂移基线经关联查询亦 0）。模型库中 LightGBM/Random Forest 两版与部署/令牌随之删除。**可一键重建**：`temp_test/seed_synthetic_line_data.js`（播种）+ `temp_test/seed_train_deploy.js`（训练→注册→审批→部署→令牌全链）。附带产出：实测网关凑批 ~950 行/秒（限流放大 500/100）；预警同因合并语义升级（未修复跨窗口持续合并+次数阈值升级）；手册 §11 实时接入示例。相关 UI 改进：监控页工位卡分层重设计（dab03089）、预警中心列重构+行级色带（e8b78e07+8f293b5a）、部署 ID 抽屉可复制（f0bb81ab）、通知全部已读（22c7de19）。
