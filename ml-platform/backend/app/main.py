@@ -296,7 +296,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # PythonScript venv 后台预热：服务化部署/冒烟的同步段会跑特征工程，全新
     # 部署首次现建 venv 需 1–3 分钟，曾拖垮前端 30s 请求超时（2026-12-09
     # r20 现场实证）。预热失败不阻塞启动，首次使用按原路径自建重试。
-    if app_settings.python_script_venv_dir:
+    if getattr(app_settings, "python_script_venv_dir", ""):
         try:
             from app.services.python_script_runtime import PythonScriptRuntime
 
