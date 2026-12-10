@@ -180,7 +180,10 @@ class Settings(BaseSettings):
     quality_alert_high_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
     quality_alert_critical_threshold: float = Field(default=0.95, ge=0.0, le=1.0)
     quality_alert_sla_hours: int = Field(default=24, ge=1, le=24 * 30)
-    quality_alert_merge_window_minutes: int = Field(default=30, ge=1, le=1440)
+    # 同因合并升级（2026-12-10 用户设想落地：触发次数本身就是严重度信号）：
+    # 未关闭的同因预警跨窗口持续合并计数；次数达阈值时严重级别只升不降。
+    quality_alert_escalate_high_count: int = Field(default=10, ge=2)
+    quality_alert_escalate_critical_count: int = Field(default=50, ge=3)
     # 漂移监控（B1-09，技术方案 §9C D38–D40）：扫描周期、窗口、最小样本、分级阈值与
     # 数据质量阈值都可配。漂移是触发器不是自动开关——严重级只通知，不自动处置。
     drift_scan_interval_seconds: int = Field(default=300, ge=30, le=86400)

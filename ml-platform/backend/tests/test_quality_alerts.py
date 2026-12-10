@@ -264,13 +264,31 @@ class TestAlertMerge(QualityAlertApiCase):
         ).count()
         self.assertEqual(occurred, 3)
 
-    def test_merge_window_expiry_creates_new_alert(self):
+    def test_unresolved_alert_keeps_merging_across_windows(self):
+        """2026-12-10 用户设想落地：问题没修复就一直合并，跨窗口不再分裂成多行。"""
         key = self._key()
         self._create(key, minutes_ago=45)
-        _, created = self._create(key)
-        self.assertTrue(created, "合并窗口（默认 30 分钟）之外的重复事件是新预警")
+        merged, created = self._create(key)
+        self.assertFalse(created, "未关闭的同因预警跨窗口继续合并计数")
         self.db.commit()
-        self.assertEqual(len(self._alerts_with_key(key)), 2)
+        alerts = self._alerts_with_key(key)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0].occurrence_count, 2)
+
+    def test_occurrence_count_escalates_severity(self):
+        """触发次数本身就是严重度信号：≥10 次升 high、≥50 次升 critical（只升不降）。"""
+        key = self._key()
+        alert = None
+        for _ in range(10):
+            alert, _ = self._create(key)
+        self.db.commit()
+        self.assertEqual(alert.occurrence_count, 10)
+        self.assertEqual(alert.severity, "high")
+        for _ in range(40):
+            alert, _ = self._create(key)
+        self.db.commit()
+        self.assertEqual(alert.occurrence_count, 50)
+        self.assertEqual(alert.severity, "critical")
 
     def test_different_fields_are_not_merged(self):
         force, _ = self._create(f"param_exceed:field=force", source_type="param_exceed")

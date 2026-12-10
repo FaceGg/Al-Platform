@@ -23,7 +23,6 @@ class AlertSettingsUpdate(BaseModel):
     high_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     critical_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     sla_hours: int | None = Field(default=None, ge=1, le=720)
-    merge_window_minutes: int | None = Field(default=None, ge=1, le=1440)
 
     @model_validator(mode="after")
     def _threshold_order(self):

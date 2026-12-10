@@ -65,13 +65,13 @@ BASELINE_MAX_SAMPLES = 500
 
 _SEVERITY_RANK = {"warning": 0, "high": 1, "critical": 2}
 
-# 预警规则键（D14）
+# 预警规则键（D14；merge_window_minutes 已退役——2026-12-10 同因合并改为
+# 「未关闭持续合并」，无窗口概念）
 ALERT_SETTING_KEYS = (
     "trigger_threshold",
     "high_threshold",
     "critical_threshold",
     "sla_hours",
-    "merge_window_minutes",
 )
 
 
@@ -90,7 +90,6 @@ def resolve_alert_settings(scene: QualityScene | None) -> dict:
         "high_threshold": float(app_settings.quality_alert_high_threshold),
         "critical_threshold": float(app_settings.quality_alert_critical_threshold),
         "sla_hours": int(app_settings.quality_alert_sla_hours),
-        "merge_window_minutes": int(app_settings.quality_alert_merge_window_minutes),
     }
     if scene is not None and scene.alert_settings:
         for key, value in dict(scene.alert_settings).items():
@@ -213,11 +212,21 @@ def create_alert(
     alert_settings: Mapping[str, Any] | None = None,
     now: datetime | None = None,
 ) -> tuple[QualityAlert, bool]:
-    """产生一条预警；同因预警在合并窗口内只增计数（E20/D15）。
+    """产生一条预警；未关闭的同因预警持续合并计数（E20/D15；2026-12-10 语义升级）。
 
     同因 = 同项目 + 同合并键 + 同归属（场景/工位/设备/工况/演示标记）。
     合并键由调用方给出，须包含区分「原因」的因子（来源类型、参数超限的
     字段名、模型部署等）——否则两个不同参数同时超限会被并成一条。
+
+    合并语义（2026-12-10 用户设想落地）：**问题没修复就一直合并**——只要
+    组仍处于未关闭状态（merge_open 且 status != closed），无论距上次触发
+    多久，新触发都累加到同一条（occurrence_count 即真实发生次数）；只有
+    处置关闭后才开新行（「修好了又发生」才是新问题）。
+    触发次数本身就是严重度信号：合并计数达到
+    ``quality_alert_escalate_high_count``（默认 10）时严重级别至少 high、
+    达到 ``quality_alert_escalate_critical_count``（默认 50）时至少
+    critical——只升不降，且叠加单次 severity 就高逻辑。
+
     返回 (alert, created)；合并路径 created=False，只追加 occurred 轨迹。
     """
     if source_type not in ALERT_SOURCE_TYPES:
@@ -227,12 +236,6 @@ def create_alert(
     if not merge_key:
         raise ValueError("merge_key is required")
     now = now or _utcnow()
-    settings_map = dict(alert_settings or {})
-    window_minutes = int(
-        settings_map.get("merge_window_minutes")
-        or app_settings.quality_alert_merge_window_minutes
-    )
-    window_start = now - timedelta(minutes=window_minutes)
 
     existing = (
         db.query(QualityAlert)
@@ -241,7 +244,6 @@ def create_alert(
             QualityAlert.merge_key == str(merge_key)[:256],
             QualityAlert.merge_open.is_(True),
             QualityAlert.status != "closed",
-            QualityAlert.last_event_at >= window_start,
             *_same_scope_filters(
                 scene_id, station_id, device_id, condition_value, is_demo
             ),
@@ -250,12 +252,18 @@ def create_alert(
         .first()
     )
     if existing is not None:
-        existing.occurrence_count = int(existing.occurrence_count or 1) + 1
+        new_count = int(existing.occurrence_count or 1) + 1
+        existing.occurrence_count = new_count
         existing.last_event_at = now
         existing.updated_at = now
-        # 严重级别只升不降：组内出现过更严重的一次，整组按最严重的显示
+        # 单次触发自带的 severity 就高不就低
         if _SEVERITY_RANK[severity] > _SEVERITY_RANK.get(existing.severity, 0):
             existing.severity = severity
+        # 次数驱动的升级：反复发生的预警本身就是更严重的信号（只升不降）
+        if new_count >= app_settings.quality_alert_escalate_critical_count:
+            existing.severity = "critical"
+        elif new_count >= app_settings.quality_alert_escalate_high_count:
+            existing.severity = "high"
         append_event(
             db, existing, "occurred", actor_id=actor_id, created_at=now,
             # 每次发生的明细留在轨迹里，组内展开时有据可查
@@ -267,6 +275,7 @@ def create_alert(
         )
         return existing, False
 
+    settings_map = dict(alert_settings or {})
     sla_hours = int(
         settings_map.get("sla_hours") or app_settings.quality_alert_sla_hours
     )

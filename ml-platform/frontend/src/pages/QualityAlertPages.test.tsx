@@ -348,7 +348,7 @@ describe("QualitySopsPage（SOP 维护）", () => {
           columns: [{ name: "force", dtype: "float64", nullable: false, position: 0 }] },
       ] }),
       "/projects/p1/quality-scenes/s1/alert-settings": () => ({
-        alert_settings: {}, resolved: { trigger_threshold: 0.7, high_threshold: 0.85, critical_threshold: 0.95, sla_hours: 24, merge_window_minutes: 30 },
+        alert_settings: {}, resolved: { trigger_threshold: 0.7, high_threshold: 0.85, critical_threshold: 0.95, sla_hours: 24 },
       }),
     }));
   });

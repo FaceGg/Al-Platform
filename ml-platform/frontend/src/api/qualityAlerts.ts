@@ -124,7 +124,6 @@ export interface AlertSettings {
   high_threshold?: number;
   critical_threshold?: number;
   sla_hours?: number;
-  merge_window_minutes?: number;
 }
 export type ResolvedAlertSettings = Required<AlertSettings>;
 

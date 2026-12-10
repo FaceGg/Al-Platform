@@ -281,8 +281,8 @@ export default function QualitySopsPage() {
                       <Form form={rulesForm} layout="vertical" style={{ maxWidth: 860 }} onFinish={submitRules} data-testid="rules-form">
                         <Typography.Paragraph type="secondary" data-testid="rules-defaults">
                           {zh
-                            ? `平台默认：触发 ${rules.resolved.trigger_threshold} / 高 ${rules.resolved.high_threshold} / 严重 ${rules.resolved.critical_threshold}；SLA ${rules.resolved.sla_hours} 小时；合并窗口 ${rules.resolved.merge_window_minutes} 分钟。留空即跟随平台默认。`
-                            : `Platform defaults: trigger ${rules.resolved.trigger_threshold} / high ${rules.resolved.high_threshold} / critical ${rules.resolved.critical_threshold}; SLA ${rules.resolved.sla_hours} h; merge window ${rules.resolved.merge_window_minutes} min.`}
+                            ? `平台默认：触发 ${rules.resolved.trigger_threshold} / 高 ${rules.resolved.high_threshold} / 严重 ${rules.resolved.critical_threshold}；SLA ${rules.resolved.sla_hours} 小时。同因未修复的预警会持续合并计数，触发 ≥10 次自动升级为高、≥50 次升级为严重。留空即跟随平台默认。`
+                            : `Platform defaults: trigger ${rules.resolved.trigger_threshold} / high ${rules.resolved.high_threshold} / critical ${rules.resolved.critical_threshold}; SLA ${rules.resolved.sla_hours} h. Unresolved same-cause alerts keep merging; ≥10 occurrences escalate to high, ≥50 to critical.`}
                         </Typography.Paragraph>
                         <Space wrap size="middle" align="start">
                           <Form.Item name="trigger_threshold" label={zh ? "触发下限（≥ 即预警）" : "Trigger threshold"} extra={zh ? "独立于分级阈值" : "Independent of severity"}>

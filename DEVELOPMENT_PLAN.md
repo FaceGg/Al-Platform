@@ -2713,3 +2713,17 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 **测试**：前端 tsc 零错误 + AIChatPage 5 过；后端 test_api_chat/chat_stream2/chat_api_publication 37 过。backend/frontend 已重建部署。
 
 **推送与 CI 登记**：5c9e9fb1 已落 origin/main（推送取消并行会话起步 6 分钟的 run，新 run 超集验证）；此前 run 47996455790/48007274203（baee512a 批）均 success——windows `test_async_operation_contract` flake 在后续重跑中自愈通过，判定闭环（纯 CI 时序 flake）。三修批 CI run **success** 收敛。备注：滑块/提示词截图特写验证因脚本反复登录触发登录限流（5 次/15min IP 桶）暂缓——修复原理确定且用户页面可直接目检。
+
+## 2026-12-10 预警同因合并语义升级：未修复跨窗口持续合并 + 次数驱动严重级别（用户设想落地）
+
+**背景**：用户实测发现预警只增不删——同一工位同因问题未修复时短时间大量堆积（恒定值漂移实测曾同因 ×52）；原合并机制有合并窗口（quality_alert_merge_window_minutes 默认 30 分钟），窗口过期后同因再触发会分裂成新行，且触发次数不影响严重级别。
+
+**语义升级**（app/services/quality_alerts.py create_alert）：
+1. **未修复就一直合并**：合并条件去掉时间窗——只要组 merge_open 且 status != closed，无论距上次触发多久，同因触发都累加到同一条（occurrence_count = 真实发生次数）；处置关闭后（merge_open=False）再发生才开新行（「修好了又发生」= 新问题）。
+2. **次数驱动升级**：合并计数 ≥ quality_alert_escalate_high_count（默认 10）→ severity 至少 high；≥ quality_alert_escalate_critical_count（默认 50）→ 至少 critical；只升不降，叠加原「单次 severity 就高」逻辑。两阈值 Settings 可配。
+
+**退役**：quality_alert_merge_window_minutes（config 字段、resolve_alert_settings 键、ALERT_SETTING_KEYS 白名单、AlertSettings schema 字段、quality_domain 注释）——合并不再有窗口概念。
+
+**测试**：test_quality_alerts 窗口过期用例改写为跨窗口持续合并用例 + 新增次数升级用例（10 次→high、50 次→critical）；连带修复 resolve_alert_settings 漏网引用（删字段后 AttributeError 被套件当场抓到——「删字段必全仓搜引用」再验证）。quality_alerts/spc_api/quality_alert_sources/model_trust_wave4 四套件 53 过。
+
+**手册**：§3.1 处置闭环口径补合并升级说明。关联：预警中心列重构 e8b78e07（同日）。
