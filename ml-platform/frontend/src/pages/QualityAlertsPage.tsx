@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type Key } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type Key } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   App as AntApp, Button, Card, Col, Empty, Input, List, Modal, Row, Select, Space, Statistic, Switch,
-  Table, Tag, Typography,
+  Table, Tag, Tooltip, Typography,
 } from "antd";
-import { DownloadOutlined, ReloadOutlined } from "@ant-design/icons";
+import { DownloadOutlined, ExclamationCircleFilled, ReloadOutlined, WarningFilled } from "@ant-design/icons";
 import AppLayout from "../components/AppLayout";
 import V2PageFrame from "../components/V2PageFrame";
 import PageHeading from "../components/PageHeading";
@@ -150,8 +150,17 @@ export default function QualityAlertsPage() {
       render: (value: string | null) => (value ? formatLocalTime(value) : "-"),
     },
     {
-      title: zh ? "级别" : "Severity", dataIndex: "severity", key: "severity", width: 90,
-      render: (value: QualityAlert["severity"]) => <Tag color={SEVERITY_COLOR[value]}>{ALERT_LABELS.severity[lang][value]}</Tag>,
+      title: zh ? "级别" : "Severity", dataIndex: "severity", key: "severity", width: 110,
+      render: (value: QualityAlert["severity"]) => {
+        // 严重级别颜色化+图标化：critical 实心红叹号、high 橙色警告——扫一眼即分轻重
+        if (value === "critical") {
+          return <Tag color="red" icon={<ExclamationCircleFilled />} style={{ fontWeight: 600 }}>{ALERT_LABELS.severity[lang][value]}</Tag>;
+        }
+        if (value === "high") {
+          return <Tag color="orange" icon={<WarningFilled />} style={{ fontWeight: 600 }}>{ALERT_LABELS.severity[lang][value]}</Tag>;
+        }
+        return <Tag color={SEVERITY_COLOR[value]}>{ALERT_LABELS.severity[lang][value]}</Tag>;
+      },
     },
     {
       title: zh ? "来源" : "Source", dataIndex: "source_type", key: "source_type", width: 110,
@@ -227,8 +236,8 @@ export default function QualityAlertsPage() {
           section="quality"
           navKey="quality_alerts"
           desc={zh
-            ? "六类预警来源归一列表：筛选定位、确认并指定责任人、转处置工作台。同因预警在合并窗口内折叠成组。"
-            : "Unified alert list: filter, acknowledge with a required assignee, hand over to the disposition workbench. Same-cause alerts fold into one group."}
+            ? "六类预警来源归一列表：筛选定位、确认并指定责任人、转处置工作台。同因未修复的预警持续合并计数（×N），触发 ≥10 次自动升「高」、≥50 次升「严重」。"
+            : "Unified alert list: filter, acknowledge with a required assignee, hand over to the disposition workbench. Unresolved same-cause alerts keep merging; >=10 occurrences escalate to high, >=50 to critical."}
           actions={
             <Space wrap>
               <Select
@@ -282,10 +291,10 @@ export default function QualityAlertsPage() {
         />
         <Row gutter={16} style={{ marginBottom: 16 }}>
           <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "待确认" : "Open"} value={summary.open} valueStyle={{ color: "#cf1322" }} /></Card></Col>
-          <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "处理中" : "Handling"} value={summary.handling} /></Card></Col>
+          <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "处理中" : "Handling"} value={summary.handling} valueStyle={{ color: summary.handling > 0 ? "#d46b08" : undefined }} /></Card></Col>
           <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "待复核" : "Review"} value={summary.review} /></Card></Col>
           <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "SLA 超时" : "SLA overdue"} value={summary.overdue} valueStyle={{ color: summary.overdue > 0 ? "#cf1322" : undefined }} /></Card></Col>
-          <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "今日新增" : "New today"} value={summary.today} /></Card></Col>
+          <Col xs={12} sm={8} lg={4}><Card size="small"><Statistic title={zh ? "今日新增" : "New today"} value={summary.today} valueStyle={{ color: summary.today > 0 ? "#1d39c4" : undefined }} /></Card></Col>
           <Col xs={12} sm={8} lg={4}>
             <Card size="small" style={{ height: "100%" }}>
               <Button type="link" style={{ padding: 0 }} onClick={() => navigate("/quality/sops?tab=rules")}>
@@ -310,6 +319,22 @@ export default function QualityAlertsPage() {
             columns={columns}
             dataSource={rows}
             scroll={{ x: 1480 }}
+            // 行级颜色信号（2026-12-10 用户需求：用颜色区分严重性）：
+            // 未关闭 + 严重级 → 淡红底+红色左条；未关闭 + 高 → 淡橙底+橙左条；
+            // 已关闭 → 整行降透明度（视觉降噪，处理完的不再抢注意力）。
+            onRow={(row: QualityAlert) => {
+              const style: CSSProperties = {};
+              if (row.status === "closed") {
+                style.opacity = 0.55;
+              } else if (row.severity === "critical") {
+                style.background = "#fff1f0";
+                style.boxShadow = "inset 4px 0 0 #cf1322";
+              } else if (row.severity === "high") {
+                style.background = "#fff7e6";
+                style.boxShadow = "inset 4px 0 0 #fa8c16";
+              }
+              return { style };
+            }}
             rowSelection={{
               selectedRowKeys: selected,
               onChange: setSelected,
