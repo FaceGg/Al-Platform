@@ -146,7 +146,7 @@ export default function QualityAlertsPage() {
 
   const columns = [
     {
-      title: zh ? "时间" : "Time", dataIndex: "created_at", key: "created_at", width: 170,
+      title: zh ? "时间" : "Time", dataIndex: "created_at", key: "created_at", width: 150,
       render: (value: string | null) => (value ? formatLocalTime(value) : "-"),
     },
     {
@@ -158,21 +158,29 @@ export default function QualityAlertsPage() {
       render: (value: QualityAlert["source_type"]) => <Tag>{ALERT_LABELS.source[lang][value] ?? value}</Tag>,
     },
     {
-      title: zh ? "预警" : "Alert", key: "title",
+      // 预警列给主宽度：标题/证据各一行截断（悬停看全文），标签第三行——不再无限竖排
+      title: zh ? "预警" : "Alert", key: "title", width: 520,
       render: (_: unknown, row: QualityAlert) => (
-        <Space direction="vertical" size={0}>
-          <Space wrap>
-            <span>{row.title}</span>
-            {row.is_demo && <Tag color="magenta">{zh ? "演示" : "Demo"}</Tag>}
-            {row.occurrence_count > 1 && <Tag color="blue">{zh ? `同因 ×${row.occurrence_count}` : `Merged ×${row.occurrence_count}`}</Tag>}
-          </Space>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{alertEvidenceText(row, zh)}</Typography.Text>
-        </Space>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+            <Typography.Text strong ellipsis style={{ minWidth: 0, flex: 1 }} title={row.title}>{row.title}</Typography.Text>
+            {row.is_demo && <Tag color="magenta" style={{ marginRight: 0 }}>{zh ? "演示" : "Demo"}</Tag>}
+            {row.occurrence_count > 1 && <Tag color="blue" style={{ marginRight: 0 }}>{zh ? `同因 ×${row.occurrence_count}` : `Merged ×${row.occurrence_count}`}</Tag>}
+          </div>
+          <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, minWidth: 0, display: "block" }} title={alertEvidenceText(row, zh)}>
+            {alertEvidenceText(row, zh)}
+          </Typography.Text>
+        </div>
       ),
     },
     {
-      title: zh ? "场景 / 工位" : "Scene / station", key: "scope", width: 200,
-      render: (_: unknown, row: QualityAlert) => `${sceneName(row.scene_id)} / ${stationName(row.station_id)}`,
+      title: zh ? "场景 / 工位" : "Scene / station", key: "scope", width: 150,
+      render: (_: unknown, row: QualityAlert) => (
+        <div style={{ fontSize: 12, lineHeight: 1.5 }}>
+          <div>{sceneName(row.scene_id)}</div>
+          <Typography.Text type="secondary">{stationName(row.station_id) || "—"}</Typography.Text>
+        </div>
+      ),
     },
     {
       title: zh ? "状态" : "Status", dataIndex: "status", key: "status", width: 100,
@@ -301,7 +309,7 @@ export default function QualityAlertsPage() {
             loading={loading}
             columns={columns}
             dataSource={rows}
-            scroll={{ x: 1100 }}
+            scroll={{ x: 1480 }}
             rowSelection={{
               selectedRowKeys: selected,
               onChange: setSelected,
