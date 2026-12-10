@@ -32,6 +32,7 @@
 """
 import http.client
 import json
+import random
 import time
 import uuid
 from urllib.parse import urlsplit
@@ -73,24 +74,27 @@ def read_next_record() -> dict | None:
       - CSV：记录文件偏移量，逐行追加读取
     返回 None 表示本节拍无新数据。
     """
-    # 演示：生成一条模拟数据（现场删除本段，换真实读取）
+    # 演示：生成一条**随机波动**的模拟数据（现场删除本段，换真实读取）。
+    # 注意：值必须带随机波动——恒定值会偏离训练分布，触发平台的漂移监控
+    # 持续发「模型漂移严重」通知（2026-12-09 实测教训：恒定值灌 2 万行后
+    # 每个监控窗口都报 drift.severe）。
     return {
-        "plc_weld_time_ms": 305,
-        "plc_actual_torque": 57.8,
-        "plc_torque_peak": 66.1,
-        "plc_torque_std": 0.28,
-        "plc_electrode_force": 2.5,
-        "plc_current_mean": 7.9,
-        "plc_current_peak": 10.1,
-        "plc_voltage_mean": 4.05,
-        "plc_resistance_mean": 118.0,
-        "plc_spatter_count": 2,
-        "plc_tip_dress_count": 0,
+        "plc_weld_time_ms": 300 + random.randint(-15, 25),
+        "plc_actual_torque": round(random.uniform(55.0, 60.0), 2),
+        "plc_torque_peak": round(random.uniform(63.0, 68.0), 2),
+        "plc_torque_std": round(random.uniform(0.2, 0.4), 3),
+        "plc_electrode_force": round(random.uniform(2.2, 2.8), 2),
+        "plc_current_mean": round(random.uniform(7.2, 8.4), 2),
+        "plc_current_peak": round(random.uniform(9.5, 11.0), 2),
+        "plc_voltage_mean": round(random.uniform(3.9, 4.2), 2),
+        "plc_resistance_mean": round(random.uniform(115.0, 121.0), 1),
+        "plc_spatter_count": random.randint(0, 4),
+        "plc_tip_dress_count": random.randint(0, 1),
         "_meta": {
-            "sample_key": "VIN-DEMO-000001",   # 必须在数据集样本键空间内
+            "sample_key": "VIN-DEMO-" + uuid.uuid4().hex[:12].upper(),   # 必须在数据集样本键空间内
             "station": "ST-01",                # 工位编码（与场景工位一致）
-            "batch_no": "B20261209-01",
-            "shift": "day",
+            "batch_no": "B" + time.strftime("%Y%m%d") + "-01",
+            "shift": random.choice(["day", "night"]),
             "collected_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         },
     }
