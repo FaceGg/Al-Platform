@@ -138,6 +138,10 @@ export interface DriftReport {
   level: DriftLevel;
   sample_count: number;
   summary: Record<string, unknown>;
+  /** 同因合并（2026-12-11）：判定结果没变不重复落报告，累计触发次数 */
+  occurrence_count: number;
+  /** 最近一次扫描确认时间（合并路径每次刷新） */
+  last_seen_at: string | null;
   proposal_at: string | null;
   created_at: string | null;
 }

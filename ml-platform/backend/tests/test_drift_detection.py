@@ -283,6 +283,64 @@ class TestDriftDetection(QualityAlertApiCase):
         deployment = self.db.get(InferenceDeployment, self.deployment.id)
         self.assertEqual((deployment.desired_state, deployment.model_version_id), ("running", self.version.id))
 
+    def test_same_signature_rescans_merge_into_one_report(self):
+        """同因合并（2026-12-11 用户裁定「这种重复的要合并」）：调度器每 5 分钟
+        重扫同一批数据，判定结果没变不重复落报告——只累计触发次数并刷新最近
+        确认时间；severe 通知/事件只在新建报告时发，同一问题的重复确认不再
+        每 5 分钟轰炸通知中心。"""
+        drift.ensure_baselines(self.db, self.version.id)
+        self._histogram("force", [0, 0, 0, 0, 0, 0, 0, 0, 0, 200])
+        first = drift.scan_deployment(self.db, self.deployment, notify=True)
+        self.db.commit()
+        self.assertEqual(first.occurrence_count, 1)
+        self.assertIsNotNone(first.last_seen_at)
+        # 数据没变，5 分钟后再扫 → 合并进同一条
+        later = datetime.utcnow() + timedelta(minutes=5)
+        second = drift.scan_deployment(self.db, self.deployment, notify=True, now=later)
+        self.db.commit()
+        self.assertEqual(second.id, first.id)
+        self.assertEqual(second.occurrence_count, 2)
+        self.assertEqual(second.last_seen_at, later)
+        self.assertEqual(second.level, "severe")
+        self.assertEqual(self.db.query(DriftReport).count(), 1)
+        # PSI 明细刷新为最新一轮（重写而非追加）：feature_psi + dq_constant
+        self.assertEqual(
+            self.db.query(DriftReportFeature).filter(
+                DriftReportFeature.report_id == second.id,
+            ).count(),
+            2,
+        )
+        # severe 通知/事件只有新建那一次
+        self.assertEqual(
+            self.db.query(InAppNotification).filter(
+                InAppNotification.event_type == "drift.severe",
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            self.db.query(NotificationOutbox).filter(
+                NotificationOutbox.event_type == "drift.severe",
+            ).count(),
+            1,
+        )
+
+    def test_level_change_creates_a_new_report(self):
+        """级别变化（severe→watch）= 新问题落新报告；旧报告保留（首见历史）。"""
+        drift.ensure_baselines(self.db, self.version.id)
+        self._histogram("force", [0, 0, 0, 0, 0, 0, 0, 0, 0, 200])
+        severe = drift.scan_deployment(self.db, self.deployment, notify=False)
+        self.db.commit()
+        self.db.query(InferenceFeatureHistogram).filter(
+            InferenceFeatureHistogram.model_version_id == self.version.id,
+        ).delete(synchronize_session="fetch")
+        self._histogram("force", [16] * 9 + [56])
+        watch = drift.scan_deployment(self.db, self.deployment, notify=False)
+        self.db.commit()
+        self.assertNotEqual(watch.id, severe.id)
+        self.assertEqual(watch.level, "watch")
+        self.assertEqual(watch.occurrence_count, 1)
+        self.assertEqual(self.db.query(DriftReport).count(), 2)
+
     def test_watch_level_does_not_notify(self):
         drift.ensure_baselines(self.db, self.version.id)
         # 轻度偏移：占比 0.08×9 + 0.28，PSI ≈ 0.2255——落在关注档（0.10）与严重档（0.25）之间

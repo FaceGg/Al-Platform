@@ -114,8 +114,12 @@ export default function DriftMonitorPage() {
 
   const reportColumns = [
     {
-      title: zh ? "时间" : "Time", dataIndex: "created_at", key: "created_at", width: 170,
-      render: (value: string | null) => (value ? formatLocalTime(value) : "-"),
+      // 同因合并：时间为最近一次扫描确认（持续漂移的问题保持最新时间）
+      title: zh ? "最近确认" : "Last seen", key: "last_seen_at", width: 170,
+      render: (_: unknown, row: DriftReport) => {
+        const value = row.last_seen_at ?? row.created_at;
+        return value ? formatLocalTime(value) : "-";
+      },
     },
     {
       title: zh ? "部署" : "Deployment", dataIndex: "deployment_name", key: "deployment_name", ellipsis: true,
@@ -123,6 +127,12 @@ export default function DriftMonitorPage() {
     {
       title: zh ? "级别" : "Level", dataIndex: "level", key: "level", width: 110,
       render: (value: DriftLevel) => <Tag color={DRIFT_LEVEL_COLOR[value]}>{DRIFT_LEVEL_LABELS[lang][value]}</Tag>,
+    },
+    {
+      title: zh ? "触发次数" : "Count", dataIndex: "occurrence_count", key: "occurrence_count", width: 90,
+      render: (value: number | undefined) => (value && value > 1
+        ? <Tag color="orange">×{value}</Tag>
+        : <Typography.Text type="secondary">1</Typography.Text>),
     },
     { title: zh ? "样本数" : "Samples", dataIndex: "sample_count", key: "sample_count", width: 90 },
     {

@@ -25,6 +25,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 
@@ -127,6 +128,8 @@ class DriftReport(Base):
     __tablename__ = "drift_reports"
     __table_args__ = (
         Index("ix_drift_reports_project_created", "project_id", "created_at"),
+        # 同因合并（20261211_120）：扫描按部署+信号签名找可合并的既有报告
+        Index("ix_drift_reports_deployment_signature", "deployment_id", "signal_signature"),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -151,6 +154,12 @@ class DriftReport(Base):
     level = Column(String(16), nullable=False)
     sample_count = Column(Integer, nullable=False, default=0)
     summary = Column(JSON, nullable=False, default=dict)
+    # 同因合并（2026-12-11 用户裁定「这种重复的要合并」）：判定结果没变
+    # （同部署+同级别+同特征信号集）不重复落报告，只累计触发次数并刷新
+    # 最近确认时间；级别/特征集变化才落新报告。
+    occurrence_count = Column(Integer, nullable=False, server_default=text("1"))
+    signal_signature = Column(String(512), nullable=True)
+    last_seen_at = Column(DateTime, nullable=True)
     proposal_at = Column(DateTime, nullable=True)
     proposal_by_id = Column(
         UUID(as_uuid=True),

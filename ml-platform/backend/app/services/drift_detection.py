@@ -452,21 +452,57 @@ def scan_deployment(
     signal_counts: dict[str, int] = {}
     for item in signals:
         signal_counts[item["signal_kind"]] = signal_counts.get(item["signal_kind"], 0) + 1
+    summary = {
+        "notes": notes,
+        "signal_counts": signal_counts,
+        "feature_count": len(baselines),
+        "window_hours": app_settings.drift_window_hours,
+        "severe_psi": severe_threshold, "watch_psi": watch_threshold,
+        # 如实写进报告：本期未接入的信号
+        "not_wired": [
+            "pca_reconstruction_error", "score_psi_in_report", "per_shard_buckets",
+        ],
+    }
+    # 同因合并（2026-12-11 用户裁定「这种重复的要合并」）：调度器每 5 分钟
+    # 重扫一次，判定结果没变（同部署+同级别+同特征信号集）不重复落报告，
+    # 只累计触发次数并刷新最近确认时间/最新 PSI 值——数据没变时监控页不再
+    # 每 5 分钟堆一条一模一样的记录。级别或特征集变化 = 新问题，落新报告。
+    parts = sorted(f"{item['feature_name']}:{item['signal_kind']}" for item in signals)
+    signature = f"{level}|{','.join(parts)}"[:512]
+    merged = (
+        db.query(DriftReport)
+        .filter(
+            DriftReport.deployment_id == deployment.id,
+            DriftReport.signal_signature == signature,
+        )
+        .order_by(DriftReport.created_at.desc(), DriftReport.id.desc())
+        .first()
+    )
+    if merged is not None:
+        merged.occurrence_count = int(merged.occurrence_count or 1) + 1
+        merged.last_seen_at = now
+        merged.ended_at = now
+        merged.sample_count = sample_count
+        merged.summary = summary
+        db.query(DriftReportFeature).filter(
+            DriftReportFeature.report_id == merged.id,
+        ).delete()
+        db.flush()
+        for item in signals:
+            db.add(DriftReportFeature(report_id=merged.id, **item))
+        if notify:
+            # 预警中心语义：dq_ 命中持续触发让同因预警继续合并计数升级；
+            # severe 通知/事件只在新建报告（新问题）时发——同一问题的重复
+            # 确认不再每 5 分钟轰炸通知中心（「几百条通知」的机制源头）。
+            _dispatch_side_effects(db, deployment, merged, signals, now=now, notify_severe=False)
+        return merged
+
     report = DriftReport(
         project_id=deployment.project_id, deployment_id=deployment.id,
         model_version_id=deployment.model_version_id, started_at=started, ended_at=now,
         level=level, sample_count=sample_count,
-        summary={
-            "notes": notes,
-            "signal_counts": signal_counts,
-            "feature_count": len(baselines),
-            "window_hours": app_settings.drift_window_hours,
-            "severe_psi": severe_threshold, "watch_psi": watch_threshold,
-            # 如实写进报告：本期未接入的信号
-            "not_wired": [
-                "pca_reconstruction_error", "score_psi_in_report", "per_shard_buckets",
-            ],
-        },
+        occurrence_count=1, signal_signature=signature, last_seen_at=now,
+        summary=summary,
         created_at=now,
     )
     db.add(report)
@@ -481,9 +517,13 @@ def scan_deployment(
 
 def _dispatch_side_effects(
     db: Session, deployment: InferenceDeployment, report: DriftReport,
-    signals: Sequence[dict], *, now: datetime,
+    signals: Sequence[dict], *, now: datetime, notify_severe: bool = True,
 ) -> None:
-    """数据质量命中进预警中心（传感器异常）；严重级通知项目负责人。失败只记日志。"""
+    """数据质量命中进预警中心（传感器异常）；严重级通知项目负责人。失败只记日志。
+
+    notify_severe=False = 同因合并路径（问题已在报告里持续确认）：dq_ 预警
+    照常触发（预警中心靠它合并计数升级），但 severe 通知/事件不再重复发——
+    同一问题的重复确认不轰炸通知中心。"""
     from app.services.quality_alerts import create_alert
 
     for item in signals:
@@ -513,7 +553,7 @@ def _dispatch_side_effects(
             )
         except Exception:  # noqa: BLE001 - 副作用失败不影响报告落库
             logger.exception("drift dq alert failed for report %s", report.id)
-    if report.level != "severe":
+    if not notify_severe or report.level != "severe":
         return
     drifted = [item["feature_name"] for item in signals if item["signal_kind"] == "feature_psi"]
     try:

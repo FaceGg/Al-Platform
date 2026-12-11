@@ -51,6 +51,10 @@ def _report_out(report: DriftReport) -> dict:
         "level": report.level,
         "sample_count": int(report.sample_count or 0),
         "summary": report.summary or {},
+        # 同因合并（20261211_120）：触发次数与最近确认时间（旧行为=单次扫描，
+        # 次数恒 1、最近确认即创建时间）
+        "occurrence_count": int(report.occurrence_count or 1),
+        "last_seen_at": report.last_seen_at.isoformat() if report.last_seen_at else None,
         "proposal_at": report.proposal_at.isoformat() if report.proposal_at else None,
         "created_at": report.created_at.isoformat() if report.created_at else None,
     }
