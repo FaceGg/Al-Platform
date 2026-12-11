@@ -3,6 +3,7 @@ import { UserOutlined, LockOutlined, ThunderboltOutlined } from "@ant-design/ico
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { login } from "../api/auth";
 import { formatApiError } from "../api/client";
+import { ensureFreshBundle } from "../utils/buildVersion";
 import { useTheme } from "../stores/themeContext";
 
 const { Title, Text } = Typography;
@@ -26,6 +27,9 @@ export default function LoginPage() {
       localStorage.setItem("userId", result.user_id);
       localStorage.setItem("username", values.username);
       localStorage.setItem("role", result.role);
+      // 升级热切换：标签页驻留旧包（升级前已打开）时，登录先整页重载换
+      // 新包再进首页——否则页内路由停在旧界面、须手动刷新（r20 现场实证）
+      await ensureFreshBundle();
       message.success("登录成功");
       navigate(resolveRedirectTarget(searchParams.get("redirect")));
     } catch (error: any) {

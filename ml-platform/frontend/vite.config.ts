@@ -9,8 +9,23 @@ import react from '@vitejs/plugin-react'
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8000'
 const wsProxyTarget = apiProxyTarget.replace(/^http/, 'ws')
 
+// 升级热切换标记（2026-12-09 r20 现场实证：升级后已开标签页驻留旧包，
+// 登录是页内路由看不到新界面，须手动刷新）。构建时烙 __BUILD_ID__ 进包
+// 并随产物输出 build-id.txt；登录成功后比对两者（src/utils/buildVersion.ts），
+// 不一致即整页重载换新包。仅构建模式产出，dev 不受影响。
+const BUILD_MARKER_ID = new Date().toISOString()
+const buildVersionMarker = {
+  name: 'build-version-marker',
+  config() {
+    return { define: { __BUILD_ID__: JSON.stringify(BUILD_MARKER_ID) } }
+  },
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: 'build-id.txt', source: BUILD_MARKER_ID })
+  },
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), buildVersionMarker],
   server: {
     port: 5173,
     // 允许画布「操作手册」弹窗 ?raw 导入仓库级 docs 手册（位于 frontend 根之外）
