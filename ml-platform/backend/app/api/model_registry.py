@@ -1,10 +1,11 @@
 """Project-scoped model registry and basic inference API."""
 
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, StrictBool
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -13,6 +14,8 @@ from app.api.project_security import audit_service, require_project_access, reso
 from app.database import SessionLocal, get_db
 from app.models.api_model import PlatformAPI
 from app.models.artifact import Artifact
+from app.models.drift import DriftBaseline
+from app.models.quality_domain import QualityScene, QualityStation
 from app.models.training import TrainingJob
 from app.models.model_registry import (
     DeploymentRevision, DeploymentRollout, DeploymentTarget,
@@ -44,6 +47,8 @@ from app.services.api_publication import APIPublicationError, sync_deployment_pu
 from app.services.audit import AuditIntent
 from app.services.inference_deployment import InferenceDeploymentError, InferenceDeploymentService
 from app.services.inference_api_keys import InferenceApiKeyError, InferenceApiKeyService
+from app.services.inference_results import resolve_context_rows
+from app.api.inference_production import schedule_result_persist
 from app.services.inference_observability import InferenceObservability, InferenceObservabilityError
 from app.services.inference_rollout import InferenceRolloutError, InferenceRolloutService
 from app.services.inference_runtime_client import InferenceRuntimeClient
@@ -1100,6 +1105,69 @@ def build_model_registry_router(
         deployment, _access = _deployment_access(db, deployment_id, current_user.id)
         return _deployment_view(deployment)
 
+    @router.get("/api/inference-deployments/{deployment_id}/test-template")
+    def deployment_test_template(deployment_id: UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+        """「在线测试」弹窗的填参模板（2026-12-11 用户反馈：全 0 预填+缺 context
+        区块，用户不知道该填什么）。
+
+        按模型版本的训练分布基线生成每特征的**典型值**与**参考范围**（训练时
+        该特征的分布边界），context 给出工位选项与批次/样本键示例——用户打开
+        弹窗即看到「正常数据长什么样」，改几个数值就能发真实调用。"""
+        deployment, _access = _deployment_access(db, deployment_id, current_user.id)
+        version = db.get(ModelVersion, deployment.model_version_id)
+        if version is None:
+            raise HTTPException(404, {"code": "MODEL_VERSION_NOT_FOUND"})
+        baselines = {
+            row.feature_name: row
+            for row in db.query(DriftBaseline).filter(
+                DriftBaseline.model_version_id == deployment.model_version_id,
+            ).all()
+        }
+        stations = (
+            db.query(QualityStation)
+            .join(QualityScene, QualityScene.id == QualityStation.scene_id)
+            .filter(QualityScene.project_id == deployment.project_id)
+            .order_by(QualityStation.code)
+            .all()
+        )
+        records_row: dict = {}
+        features = []
+        for field in version.feature_schema or []:
+            name = field.get("name") if isinstance(field, dict) else getattr(field, "name", None)
+            dtype = (field.get("dtype") if isinstance(field, dict) else getattr(field, "dtype", None)) or ""
+            baseline = baselines.get(name)
+            edges = [float(e) for e in (baseline.bin_edges or [])] if baseline is not None and baseline.bin_edges else []
+            probs = [float(p) for p in (baseline.bin_probs or [])] if baseline is not None and baseline.bin_probs else []
+            typical = 0.0
+            reference_min = reference_max = None
+            if len(edges) >= 2 and len(probs) == len(edges) - 1:
+                reference_min, reference_max = edges[0], edges[-1]
+                top = max(range(len(probs)), key=lambda i: probs[i])
+                mid = (edges[top] + edges[top + 1]) / 2
+                typical = round(mid) if "int" in dtype else round(mid, 4)
+            records_row[name] = typical
+            features.append({
+                "name": name, "dtype": dtype, "typical": typical,
+                "reference_min": reference_min, "reference_max": reference_max,
+                "has_baseline": baseline is not None,
+            })
+        return {
+            "deployment_id": str(deployment.id),
+            "model_version_id": str(deployment.model_version_id),
+            "records_template": [records_row],
+            "features": features,
+            "context_template": {
+                "sample_key": "VIN-DEMO-000001",
+                "batch_no": "B" + datetime.utcnow().strftime("%Y%m%d") + "-01",
+                "shift": "day",
+                "collected_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+                "stations": [
+                    {"id": str(station.id), "code": station.code, "name": station.name}
+                    for station in stations
+                ],
+            },
+        }
+
     @router.post("/api/inference-deployments/{deployment_id}/fleet-shards", status_code=201)
     def add_fleet_shard(deployment_id: str, data: FleetShardCreate, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
         """迁移版本挂载为部署分片 target（§7.1.4，三期 M9）：新 stable
@@ -1223,12 +1291,22 @@ def build_model_registry_router(
         return operate(deployment_id, request, db, current_user, "stop", "inference_deployment.stop")
 
     @router.post("/api/inference-deployments/{deployment_id}/predict")
-    def predict(deployment_id: str, data: PredictRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    def predict(deployment_id: str, data: PredictRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
         deployment, _access = _deployment_access(db, deployment_id, current_user.id)
         require_project_access(db, deployment.project_id, current_user.id, "inference.operate")
         _, deployment_service_value = services(db)
         if deployment_service_value is None:
             raise HTTPException(503, {"code": "INFERENCE_RUNTIME_UNAVAILABLE"})
+        # 追溯 context（2026-12-11 在线测试）：契约校验+保留键换算与 v1 生产
+        # 端点同一套（resolve_context_rows）；校验失败 422 显式暴露不静默丢。
+        context_rows = None
+        if data.context is not None:
+            try:
+                context_rows = resolve_context_rows(db, data.context, record_count=len(data.records))
+            except ValueError as error:
+                if str(error) == "INFERENCE_CONTEXT_INVALID":
+                    raise HTTPException(422, {"code": "INFERENCE_CONTEXT_INVALID"})
+                raise
         # Market statistics: every predict through a published model API counts
         # into its catalog row (the orchestration invoke endpoint does the same).
         from app.models.api_model import PlatformAPI
@@ -1251,6 +1329,21 @@ def build_model_registry_router(
             catalog_row.success_calls = (catalog_row.success_calls or 0) + 1
             catalog_row.last_error = None
             db.commit()
+        if context_rows:
+            # 带追溯信息的在线测试结果异步落库（生产记录/批次追溯可查）；
+            # 留空 context 则仅推理不落明细——演示/冒烟不污染追溯链。
+            schedule_result_persist(
+                background_tasks,
+                request_id=str(uuid4()),
+                project_id=deployment.project_id,
+                deployment_id=deployment.id,
+                revision_id=None,
+                model_version_id=deployment.model_version_id,
+                condition_values=result.get("condition_values"),
+                context_rows=context_rows,
+                result=result,
+                records=data.records,
+            )
         return result
 
     def rollout_service_for(db, request):

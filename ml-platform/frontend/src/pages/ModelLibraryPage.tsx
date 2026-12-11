@@ -5,7 +5,7 @@ import {
 } from "antd";
 import {
   CheckOutlined, CloudServerOutlined, DownloadOutlined, EyeOutlined, InfoCircleOutlined, KeyOutlined,
-  PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined,
+  PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined,
   RollbackOutlined, StopOutlined, SyncOutlined,
 } from "@ant-design/icons";
 import apiClient, { formatApiError } from "../api/client";
@@ -41,7 +41,8 @@ import { notifyDashboardStatsChanged } from "../events/dashboardStats";
 const { Text, Title } = Typography;
 
 export default function ModelLibraryPage() {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
+  const zh = lang === "zh";
   const copy = t.modelRegistry;
   const production = copy.production;
   const [projects, setProjects] = useState<ProjectOption[]>([]);
@@ -58,6 +59,12 @@ export default function ModelLibraryPage() {
   const [deploymentOpen, setDeploymentOpen] = useState(false);
   const [testDeployment, setTestDeployment] = useState<InferenceDeployment>();
   const [prediction, setPrediction] = useState<PredictionResult>();
+  const [testTemplate, setTestTemplate] = useState<{
+    records_template: Record<string, number | string>[];
+    features: { name: string; dtype: string; typical: number; reference_min: number | null; reference_max: number | null; has_baseline: boolean }[];
+    context_template: { sample_key: string; batch_no: string; shift: string; collected_at: string; stations: { id: string; code: string; name: string }[] };
+  } | null>(null);
+  const [traceContext, setTraceContext] = useState<{ station?: string; batch_no?: string; sample_key?: string }>({});
   const [busyId, setBusyId] = useState<string>();
   const [operationsDeployment, setOperationsDeployment] = useState<InferenceDeployment>();
   const [detailDeployment, setDetailDeployment] = useState<InferenceDeployment>();
@@ -353,7 +360,14 @@ export default function ModelLibraryPage() {
       if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
         throw new Error(copy.invalidRecords);
       }
-      setPrediction(await predictDeployment(testDeployment.id, parsed as InferenceRecord[]));
+      const contextRow = Object.fromEntries(
+        Object.entries(traceContext).filter(([, value]) => value && String(value).trim()),
+      ) as InferenceRecord;
+      setPrediction(await predictDeployment(
+        testDeployment.id,
+        parsed as InferenceRecord[],
+        Object.keys(contextRow).length ? contextRow : undefined,
+      ));
     } catch (cause) {
       message.error(formatApiError(cause, copy.runtimeFailed));
     }
@@ -591,8 +605,18 @@ export default function ModelLibraryPage() {
         setTestDeployment(row);
         setPrediction(undefined);
         predictionForm.setFieldValue("records", JSON.stringify([record], null, 2));
+        // 拉取填参模板：按训练分布基线预填典型值+参考范围+工位建议（替代全 0）
+        void (async () => {
+          try {
+            const template = await apiClient.get(`/inference-deployments/${row.id}/test-template`);
+            setTestTemplate(template.data);
+            if (template.data?.records_template?.length) {
+              predictionForm.setFieldValue("records", JSON.stringify(template.data.records_template, null, 2));
+            }
+          } catch { /* 模板不可用时退回特征清单预填 */ }
+        })();
       }} />}
-      <TableRowAction label={`${production.releaseOperations} ${row.name}`} icon={<EyeOutlined />} onClick={() => void openOperations(row)} />
+      <TableRowAction label={`${production.releaseOperations} ${row.name}`} icon={<SafetyCertificateOutlined />} onClick={() => void openOperations(row)} />
       {canRegister && <DeleteConfirmation label={`${copy.deleteDeployment} ${row.name}`} targetName={row.name} onConfirm={() => void removeDeployment(row)} />}
     </div> },
   ];
@@ -776,8 +800,47 @@ export default function ModelLibraryPage() {
     <Modal title={copy.createDeployment} open={deploymentOpen} onCancel={() => setDeploymentOpen(false)} onOk={() => void submitDeployment()} okText={t.common.create} okButtonProps={{ "aria-label": t.common.create }}>
       <Form form={deploymentForm} layout="vertical" autoComplete="off"><Form.Item name="name" label={copy.name} rules={[{ required: true }]}><Input /></Form.Item><Form.Item name="model_version_id" label={copy.version} rules={[{ required: true }]}><Select options={approvedVersions.map(({ model, version }) => ({ value: version.id, label: `${model.name} v${version.version_number}` }))} /></Form.Item></Form>
     </Modal>
-    <Drawer title={testDeployment ? `${copy.onlineTest}: ${testDeployment.name}` : copy.onlineTest} open={Boolean(testDeployment)} onClose={() => setTestDeployment(undefined)} width={620} extra={<Button type="primary" aria-label={copy.predict} onClick={() => void submitPrediction()}>{copy.predict}</Button>}>
+    <Drawer title={testDeployment ? `${copy.onlineTest}: ${testDeployment.name}` : copy.onlineTest} open={Boolean(testDeployment)} onClose={() => setTestDeployment(undefined)} width={720} extra={<Button type="primary" aria-label={copy.predict} onClick={() => void submitPrediction()}>{copy.predict}</Button>}>
+      {testTemplate && Array.isArray(testTemplate.features) && testTemplate.features.length > 0 && (
+        <div style={{ marginBottom: 12 }} data-testid="test-template-ranges">
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {zh ? "特征参考范围（来自训练分布基线，预填为训练时的典型值）：" : "Reference ranges from the training baseline (typical values prefilled):"}
+          </Typography.Text>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: "2px 16px", marginTop: 4, fontSize: 12 }}>
+            {testTemplate.features.map((feature) => (
+              <span key={feature.name}>
+                <Typography.Text strong>{feature.name}</Typography.Text>
+                {feature.has_baseline && feature.reference_min !== null && feature.reference_max !== null
+                  ? <Typography.Text type="secondary">：{feature.reference_min} ~ {feature.reference_max}</Typography.Text>
+                  : <Typography.Text type="secondary">（{zh ? "无基线" : "no baseline"}）</Typography.Text>}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       <Form form={predictionForm} layout="vertical" autoComplete="off"><Form.Item name="records" label={copy.recordsJson} rules={[{ required: true }]}><Input.TextArea rows={8} /></Form.Item></Form>
+      <div style={{ marginTop: 8, borderTop: "1px solid #f0f0f0", paddingTop: 10 }}>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {zh ? "追溯信息（可选）：填写后该测试数据会归属到对应工位，可在生产记录/批次追溯中查到" : "Traceability (optional): fill in to attribute this test record to a station in production records and traceability."}
+        </Typography.Text>
+        <Space wrap style={{ marginTop: 6 }}>
+          <Input
+            aria-label={zh ? "工位编码" : "Station"} allowClear placeholder={zh ? "工位编码，如 ST-01" : "Station code"}
+            style={{ width: 160 }} maxLength={64}
+            value={traceContext.station} onChange={(event) => setTraceContext((c) => ({ ...c, station: event.target.value }))}
+          />
+          <Input
+            aria-label={zh ? "批次号" : "Batch"} allowClear placeholder={zh ? "批次号，如 B20261211-01" : "Batch no"}
+            style={{ width: 180 }} maxLength={64}
+            value={traceContext.batch_no} onChange={(event) => setTraceContext((c) => ({ ...c, batch_no: event.target.value }))}
+          />
+          <Input
+            aria-label={zh ? "样本键" : "Sample key"} allowClear placeholder={zh ? "样本键，如 VIN-xxx" : "Sample key"}
+            style={{ width: 200 }} maxLength={128}
+            value={traceContext.sample_key} onChange={(event) => setTraceContext((c) => ({ ...c, sample_key: event.target.value }))}
+          />
+        </Space>
+      </div>
       {prediction && <Descriptions bordered size="small" column={1}>
         <Descriptions.Item label={copy.version}>v{prediction.version_number}</Descriptions.Item>
         <Descriptions.Item label={copy.predictions}><pre>{JSON.stringify(prediction.predictions, null, 2)}</pre></Descriptions.Item>

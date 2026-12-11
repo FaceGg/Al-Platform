@@ -19,7 +19,9 @@ from app.database import Base, get_db
 from app.models.access import AuditEvent, ProjectMember
 from app.models.artifact import Artifact
 from app.models.api_model import PlatformAPI
+from app.models.drift import DriftBaseline
 from app.models.model_library import ModelLibrary
+from app.models.quality_domain import QualityScene, QualityStation
 from app.models.model_registry import (
     DeploymentRevision,
     DeploymentRollout,
@@ -258,6 +260,78 @@ class TestModelRegistryAPI(unittest.TestCase):
             ).one().status,
             "offline",
         )
+
+    def test_03b_test_template_prefills_baseline_typical_values_and_stations(self):
+        """「在线测试」填参模板（2026-12-11）：典型值取基线最高概率分箱中点，
+        参考范围取基线边界，context 给同项目工位清单；project 外用户 404。"""
+        self.db.add(DriftBaseline(
+            model_version_id=uuid.UUID(self.version_id),
+            feature_name="current",
+            bin_edges=[0.0, 10.0, 20.0],
+            bin_probs=[0.9, 0.1],
+        ))
+        scene = QualityScene(project_id=self.project.id, code="spot-weld", name="点焊", created_by_id=self.users["owner"].id)
+        self.db.add(scene)
+        self.db.flush()
+        self.db.add(QualityStation(scene_id=scene.id, code="ST-01", name="一号工位", enabled=True, created_by_id=self.users["owner"].id))
+        self.db.commit()
+
+        self.as_role("viewer")
+        template = self.client.get(f"/api/inference-deployments/{self.deployment_id}/test-template")
+        self.assertEqual(template.status_code, 200)
+        body = template.json()
+        self.assertEqual(body["records_template"], [{"current": 5.0}])
+        feature = body["features"][0]
+        self.assertEqual(feature["name"], "current")
+        self.assertEqual(feature["reference_min"], 0.0)
+        self.assertEqual(feature["reference_max"], 20.0)
+        self.assertTrue(feature["has_baseline"])
+        self.assertEqual(body["context_template"]["stations"][0]["code"], "ST-01")
+        self.assertTrue(body["context_template"]["batch_no"].startswith("B"))
+
+        self.as_role("outsider")
+        hidden = self.client.get(f"/api/inference-deployments/{self.deployment_id}/test-template")
+        self.assertEqual(hidden.status_code, 404)
+
+    def test_03c_predict_with_context_schedules_traceable_persist(self):
+        """在线测试带追溯 context（2026-12-11）：契约校验与 v1 生产端点同一套
+        （resolve_context_rows），成功后调度与生产端点共用的结果落库；行数
+        不齐 422、不带 context 不落库（演示/冒烟不污染追溯链）。"""
+        self.as_role("operator")
+        restarted = self.client.post(f"/api/inference-deployments/{self.deployment_id}/start")
+        self.assertEqual(restarted.status_code, 200)
+        with patch("app.api.model_registry.schedule_result_persist") as persist:
+            predicted = self.client.post(
+                f"/api/inference-deployments/{self.deployment_id}/predict",
+                json={
+                    "records": [{"current": 8.0}],
+                    "context": [{"sample_key": "VIN-TEST-1", "batch_no": "B1"}],
+                },
+            )
+            self.assertEqual(predicted.status_code, 200)
+            self.assertEqual(predicted.json()["predictions"], [1])
+            self.assertEqual(persist.call_count, 1)
+            kwargs = persist.call_args.kwargs
+            self.assertEqual(kwargs["context_rows"][0].sample_key, "VIN-TEST-1")
+            self.assertEqual(kwargs["records"], [{"current": 8.0}])
+            deployment_row = self.db.query(InferenceDeployment).filter(
+                InferenceDeployment.id == uuid.UUID(self.deployment_id),
+            ).first()
+            self.assertEqual(kwargs["model_version_id"], deployment_row.model_version_id)
+
+        mismatched = self.client.post(
+            f"/api/inference-deployments/{self.deployment_id}/predict",
+            json={"records": [{"current": 8.0}], "context": []},
+        )
+        self.assertEqual(mismatched.status_code, 422)
+
+        with patch("app.api.model_registry.schedule_result_persist") as persist:
+            plain = self.client.post(
+                f"/api/inference-deployments/{self.deployment_id}/predict",
+                json={"records": [{"current": 8.0}]},
+            )
+            self.assertEqual(plain.status_code, 200)
+            self.assertEqual(persist.call_count, 0)
 
     def test_04_viewer_reads_but_cannot_operate_and_outsider_is_hidden(self):
         self.as_role("viewer")

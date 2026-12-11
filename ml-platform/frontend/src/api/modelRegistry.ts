@@ -391,8 +391,11 @@ export async function stopDeployment(deploymentId: string): Promise<InferenceDep
 export async function predictDeployment(
   deploymentId: string,
   records: InferenceRecord[],
+  context?: InferenceRecord,
 ): Promise<PredictionResult> {
-  const response = await apiClient.post(`/inference-deployments/${deploymentId}/predict`, { records });
+  const payload: { records: InferenceRecord[]; context?: InferenceRecord[] } = { records };
+  if (context) payload.context = [context];
+  const response = await apiClient.post(`/inference-deployments/${deploymentId}/predict`, payload);
   return response.data;
 }
 

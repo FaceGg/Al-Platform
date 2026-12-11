@@ -317,6 +317,38 @@ def _schedule_result_persist(
     )
 
 
+def schedule_result_persist(
+    background_tasks: BackgroundTasks,
+    *,
+    request_id,
+    project_id,
+    deployment_id,
+    revision_id,
+    model_version_id,
+    condition_values,
+    context_rows,
+    result,
+    records,
+    threshold=None,
+):
+    """推理结果明细异步落库的公共入口（2026-12-11 在线测试接入）：平台端点
+    （模型库「在线测试」/编排 invoke）带追溯 context 时与 v1 生产端点共用
+    同一落库执行体与告警路径，避免第二套实现漂移。"""
+    _schedule_result_persist(
+        background_tasks,
+        request_id=request_id,
+        project_id=project_id,
+        deployment_id=deployment_id,
+        revision_id=revision_id,
+        model_version_id=model_version_id,
+        condition_values=condition_values,
+        context_rows=context_rows,
+        result=result,
+        records=records,
+        threshold=threshold,
+    )
+
+
 def build_inference_production_router(
     *,
     api_key_service=None,

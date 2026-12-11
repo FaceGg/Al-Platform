@@ -188,7 +188,8 @@ describe("ModelLibraryPage", () => {
     expect((recordsInput as HTMLTextAreaElement).value).toContain('"voltage"');
     fireEvent.change(recordsInput, { target: { value: '[{"current":1.2,"voltage":3.4}]' } });
     fireEvent.click(screen.getByRole("button", { name: "Predict" }));
-    await waitFor(() => expect(mocks.predictDeployment).toHaveBeenCalledWith("d1", [{ current: 1.2, voltage: 3.4 }]));
+    // 未填追溯信息时 context 为 undefined；填了则作为第三参传递（生产记录归属工位）
+    await waitFor(() => expect(mocks.predictDeployment).toHaveBeenCalledWith("d1", [{ current: 1.2, voltage: 3.4 }], undefined));
     expect(await screen.findByText(/0\.92/)).toBeInTheDocument();
     expect(screen.getByText("2.4 ms")).toBeInTheDocument();
     expect(screen.getAllByText("v1").length).toBeGreaterThan(0);

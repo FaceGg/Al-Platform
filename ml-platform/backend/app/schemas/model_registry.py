@@ -59,6 +59,10 @@ RecordValue = StrictStr | StrictInt | StrictFloat | StrictBool
 
 class PredictRequest(StrictSchema):
     records: list[dict[str, RecordValue]] = Field(min_length=1, max_length=100)
+    # 追溯信息（2026-12-11 在线测试）：可选，逐行与 records 对齐；保留键
+    # sample_key/station/device/batch_no/shift/product/collected_at 由
+    # resolve_context_rows 换算落库（与 v1 生产端点同一契约）。
+    context: list[dict[str, RecordValue]] | None = None
 
 
 class TargetCreate(StrictSchema):
