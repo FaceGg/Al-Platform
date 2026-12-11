@@ -2731,3 +2731,7 @@ PageHeading desc / 内嵌说明条删除：①智能体中心→知识中心 tab
 ## 2026-12-11 合成测试项目删除（用户指令「测试数据、结果都删了」）
 
 经页面登录态 API 执行：停部署 → `DELETE /api/projects/{合成项目ID}`（204，全表级联）→ psql 十一表验证清零（预警/推理明细/特征直方图/小时桶/漂移报告/场景/部署/数据集版本/注册模型/训练任务/项目壳全 0，工位与漂移基线经关联查询亦 0）。模型库中 LightGBM/Random Forest 两版与部署/令牌随之删除。**可一键重建**：`temp_test/seed_synthetic_line_data.js`（播种）+ `temp_test/seed_train_deploy.js`（训练→注册→审批→部署→令牌全链）。附带产出：实测网关凑批 ~950 行/秒（限流放大 500/100）；预警同因合并语义升级（未修复跨窗口持续合并+次数阈值升级）；手册 §11 实时接入示例。相关 UI 改进：监控页工位卡分层重设计（dab03089）、预警中心列重构+行级色带（e8b78e07+8f293b5a）、部署 ID 抽屉可复制（f0bb81ab）、通知全部已读（22c7de19）。
+
+## 2026-12-11 漂移扫描不再落「样本不足」空转报告（用户质询「部署了就必须一直调用吗」落地）
+
+**根因**：drift_detection.scan_deployment 对零流量部署也落 insufficient 报告——漂移监控页 1.6 万条垃圾记录的机制源头（每 5 分钟 × 每运行态部署一条）。**语义修正**：无基线（模型版本无训练数据血缘）或窗口样本不足的部署直接跳过本轮（scan_deployment 返回 None，run_drift_scan 计 skipped 不计 scanned、不落报告、无副作用）——只有真正完成特征级判定的扫描才落报告。**测试**：test_drift_detection 全套件 17 过（原 insufficient 落报告用例改写为跳过用例；endpoints 用例改 skipped 断言+手工构造报告覆盖 propose-retrain；合并计数升级连带 quality_alerts/sources/spc 49 过）。同时清理：drift_reports 16044 条空转报告+基线+直方图（用户指令「漂移监控测试数据都删了」）。

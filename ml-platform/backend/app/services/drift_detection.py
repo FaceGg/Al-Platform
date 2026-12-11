@@ -362,11 +362,16 @@ def _level_for(value: float, severe_threshold: float, watch_threshold: float) ->
 def scan_deployment(
     db: Session, deployment: InferenceDeployment, *, now: datetime | None = None,
     notify: bool = True,
-) -> DriftReport:
+) -> "DriftReport | None":
     """对一个运行态部署做一次漂移批检并落报告。
 
     notify=True 时执行副作用（严重级通知、数据质量命中进预警中心）——生产路径；
     测试里关掉副作用可以只验证判定。调用方负责 commit。
+
+    2026-12-11 用户裁定：**零流量/样本不足/无基线的部署不再落报告**——
+    「没有可检测的东西」不是一份漂移记录，每 5 分钟存一条空转报告只会把
+    监控页堆成垃圾（曾积累 1.6 万条 insufficient）。只有真正完成特征级
+    判定（有基线且样本足够）的扫描才落报告。
     """
     now = now or datetime.utcnow()
     started = now - timedelta(hours=app_settings.drift_window_hours)
@@ -384,64 +389,64 @@ def scan_deployment(
     signals: list[dict] = []
 
     if not baselines:
-        level = "insufficient"
-        notes.append("该模型版本没有训练分布基线（没有训练数据血缘，或训练数据里特征数值不足），无法做特征级检测")
-    elif sample_count < app_settings.drift_min_samples:
-        level = "insufficient"
-        notes.append(
-            f"窗口内样本 {sample_count} 个，少于最小样本 {app_settings.drift_min_samples} 个，不做判定"
-        )
+        # 无基线（模型版本没有训练数据血缘）——没有可比标准，跳过本轮
+        return None
+    if sample_count < app_settings.drift_min_samples:
+        # 窗口内样本不足（部署在运行但基本没有被调用）——同样跳过本轮
+        return None
+    notes.append(
+        f"窗口内样本 {sample_count} 个，基线特征 {len(baselines)} 个"
+    )
+    for feature in sorted(baselines):
+        baseline = baselines[feature]
+        entry = aggregated.get(feature)
+        if not entry or entry["total"] <= 0:
+            continue
+        bins = len(baseline["probs"])
+        observed = list(entry["counts"])
+        core = observed[:bins] + [0] * (bins - min(len(observed), bins))
+        outside = sum(observed[bins:])
+        total = entry["total"]
+        shares = [count / total for count in core]
+        value = psi(list(baseline["probs"]) + [0.0], core + [outside])
+        feature_level = _level_for(value, severe_threshold, watch_threshold)
+        if feature_level != "stable":
+            signals.append({
+                "feature_name": feature, "signal_kind": "feature_psi",
+                "value": round(value, 6), "threshold": severe_threshold,
+                "level": feature_level,
+                "detail": {
+                    "baseline_id": baseline.get("id"),
+                    "baseline_sample_count": baseline.get("sample_count"),
+                    "expected_shares": [round(item, 6) for item in baseline["probs"]],
+                    "observed_shares": [round(item, 6) for item in shares],
+                    "outside_ratio": round(outside / total, 6),
+                    "bin_edges": baseline["edges"],
+                },
+            })
+        missing_ratio = entry["missing"] / total
+        if missing_ratio > missing_threshold:
+            signals.append({
+                "feature_name": feature, "signal_kind": "dq_missing",
+                "value": round(missing_ratio, 6), "threshold": missing_threshold,
+                "level": "severe" if missing_ratio >= 2 * missing_threshold else "watch",
+                "detail": {"missing": entry["missing"], "total": total},
+            })
+        # 恒值：训练时本来就常量的特征（退化基线）不算异常
+        degenerate = baseline["edges"][-1] <= baseline["edges"][0]
+        dominant = max(core) / total
+        if not degenerate and dominant >= constant_threshold:
+            signals.append({
+                "feature_name": feature, "signal_kind": "dq_constant",
+                "value": round(dominant, 6), "threshold": constant_threshold,
+                "level": "watch",
+                "detail": {"dominant_share": round(dominant, 6), "total": total},
+            })
+    if any(item["level"] == "severe" for item in signals):
+        level = "severe"
+    elif any(item["level"] == "watch" for item in signals):
+        level = "watch"
     else:
-        for feature in sorted(baselines):
-            baseline = baselines[feature]
-            entry = aggregated.get(feature)
-            if not entry or entry["total"] <= 0:
-                continue
-            bins = len(baseline["probs"])
-            observed = list(entry["counts"])
-            core = observed[:bins] + [0] * (bins - min(len(observed), bins))
-            outside = sum(observed[bins:])
-            total = entry["total"]
-            shares = [count / total for count in core]
-            value = psi(list(baseline["probs"]) + [0.0], core + [outside])
-            feature_level = _level_for(value, severe_threshold, watch_threshold)
-            if feature_level != "stable":
-                signals.append({
-                    "feature_name": feature, "signal_kind": "feature_psi",
-                    "value": round(value, 6), "threshold": severe_threshold,
-                    "level": feature_level,
-                    "detail": {
-                        "baseline_id": baseline.get("id"),
-                        "baseline_sample_count": baseline.get("sample_count"),
-                        "expected_shares": [round(item, 6) for item in baseline["probs"]],
-                        "observed_shares": [round(item, 6) for item in shares],
-                        "outside_ratio": round(outside / total, 6),
-                        "bin_edges": baseline["edges"],
-                    },
-                })
-            missing_ratio = entry["missing"] / total
-            if missing_ratio > missing_threshold:
-                signals.append({
-                    "feature_name": feature, "signal_kind": "dq_missing",
-                    "value": round(missing_ratio, 6), "threshold": missing_threshold,
-                    "level": "severe" if missing_ratio >= 2 * missing_threshold else "watch",
-                    "detail": {"missing": entry["missing"], "total": total},
-                })
-            # 恒值：训练时本来就常量的特征（退化基线）不算异常
-            degenerate = baseline["edges"][-1] <= baseline["edges"][0]
-            dominant = max(core) / total
-            if not degenerate and dominant >= constant_threshold:
-                signals.append({
-                    "feature_name": feature, "signal_kind": "dq_constant",
-                    "value": round(dominant, 6), "threshold": constant_threshold,
-                    "level": "watch",
-                    "detail": {"dominant_share": round(dominant, 6), "total": total},
-                })
-        if any(item["level"] == "severe" for item in signals):
-            level = "severe"
-        elif any(item["level"] == "watch" for item in signals):
-            level = "watch"
-        else:
             level = "stable"
 
     signal_counts: dict[str, int] = {}
@@ -581,6 +586,10 @@ def run_drift_scan(*, session_factory=None) -> dict:
                 db.rollback()
                 summary["errors"] += 1
                 logger.exception("drift scan failed for deployment %s", deployment_id)
+                continue
+            if report is None:
+                # 零流量/无基线的部署：本轮无可检测内容，不落空转报告
+                summary["skipped"] = summary.get("skipped", 0) + 1
                 continue
             summary["scanned"] += 1
             summary["levels"][report.level] = summary["levels"].get(report.level, 0) + 1

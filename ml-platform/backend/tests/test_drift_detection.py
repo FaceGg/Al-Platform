@@ -226,15 +226,13 @@ class TestDriftDetection(QualityAlertApiCase):
         self.assertEqual(sum(rows["force"].bin_counts) + rows["force"].missing_count, 30)
         self.assertEqual(rows["current"].total_count, 30)
 
-    def test_scan_without_samples_reports_insufficient(self):
+    def test_scan_without_samples_skips_report(self):
+        """2026-12-11 用户裁定：零流量的部署不该每 5 分钟存一条「样本不足」空记录。"""
         report = drift.scan_deployment(self.db, self.deployment, notify=False)
-        self.db.commit()
-        self.assertEqual(report.level, "insufficient")
-        self.assertEqual(report.sample_count, 0)
-        self.assertIn("少于最小样本", " ".join(report.summary["notes"]))
-        self.assertIn("pca_reconstruction_error", report.summary["not_wired"])
+        self.assertIsNone(report)
+        self.assertEqual(self.db.query(DriftReport).count(), 0)
 
-    def test_scan_without_baseline_says_so(self):
+    def test_scan_without_baseline_skips_report(self):
         external = InferenceDeployment(
             project_id=self.project.id, name=f"drift-ext-{uuid.uuid4().hex[:6]}",
             model_version_id=self.external_version.id, created_by_id=self.owner.id,
@@ -243,8 +241,8 @@ class TestDriftDetection(QualityAlertApiCase):
         self.db.add(external)
         self.db.commit()
         report = drift.scan_deployment(self.db, external, notify=False)
-        self.assertEqual(report.level, "insufficient")
-        self.assertIn("没有训练分布基线", " ".join(report.summary["notes"]))
+        self.assertIsNone(report, "没有训练分布基线的部署做不了特征级检测：直接跳过本轮")
+        self.assertEqual(self.db.query(DriftReport).filter(DriftReport.deployment_id == external.id).count(), 0)
 
     def test_stable_distribution_produces_no_signals(self):
         drift.ensure_baselines(self.db, self.version.id)
@@ -327,9 +325,10 @@ class TestDriftDetection(QualityAlertApiCase):
         self.db.add(stopped)
         self.db.commit()
         summary = drift.run_drift_scan(session_factory=self.Session)
-        self.assertEqual((summary["scanned"], summary["errors"]), (1, 0))
-        self.assertEqual(summary["levels"], {"insufficient": 1})
-        self.assertEqual(self.db.query(DriftReport).filter(DriftReport.deployment_id == stopped.id).count(), 0)
+        # 运行态但样本不足 → 跳过本轮：不计 scanned、不落空转报告（2026-12-11 用户裁定）
+        self.assertEqual((summary["scanned"], summary["errors"], summary.get("skipped")), (0, 0, 1))
+        self.assertEqual(summary["levels"], {})
+        self.assertEqual(self.db.query(DriftReport).count(), 0)
 
     def test_drift_endpoints(self):
         base = f"/api/projects/{self.project.id}/drift"
@@ -352,20 +351,27 @@ class TestDriftDetection(QualityAlertApiCase):
 
         scanned = self.client.post(f"{base}/scan")
         self.assertEqual(scanned.status_code, 200, scanned.text)
-        self.assertEqual(scanned.json()["scanned"], 2)
+        self.assertEqual((scanned.json()["scanned"], scanned.json().get("skipped")), (0, 2))
+        # 两个部署都样本不足 → 跳过本轮，不落空转报告（2026-12-11 用户裁定）
+        self.assertEqual(scanned.json().get("skipped"), 2)
         listing = self.client.get(f"{base}/reports").json()
-        self.assertEqual(listing["total"], 2)
-        report = next(item for item in listing["items"] if item["deployment_id"] == str(self.deployment.id))
-        self.assertEqual(report["level"], "insufficient")
-        detail = self.client.get(f"{base}/reports/{report['id']}").json()
-        self.assertEqual(detail["features"], [])
-        self.assertIn("pca_reconstruction_error", detail["not_wired"])
+        self.assertEqual(listing["total"], 0)
 
-        proposed = self.client.post(f"{base}/reports/{report['id']}/propose-retrain")
+        # propose-retrain 功能覆盖：手工构造一份已完成检测的报告
+        manual = DriftReport(
+            project_id=self.project.id, deployment_id=self.deployment.id,
+            model_version_id=self.version.id, started_at=datetime.utcnow(),
+            ended_at=datetime.utcnow(), level="severe", sample_count=200,
+            summary={"notes": [], "signal_counts": {"feature_psi": 1}},
+            created_at=datetime.utcnow(),
+        )
+        self.db.add(manual)
+        self.db.commit()
+        proposed = self.client.post(f"{base}/reports/{manual.id}/propose-retrain")
         self.assertEqual(proposed.status_code, 200, proposed.text)
         self.assertIsNotNone(proposed.json()["proposal_at"])
         self.assertEqual(
-            self.client.post(f"{base}/reports/{report['id']}/propose-retrain").status_code, 409,
+            self.client.post(f"{base}/reports/{manual.id}/propose-retrain").status_code, 409,
         )
         self.db.expire_all()
         self.assertTrue(self.db.query(InAppNotification).filter(
@@ -373,10 +379,9 @@ class TestDriftDetection(QualityAlertApiCase):
         ).first() is not None)
         self.assertEqual(self.client.get(f"{base}/reports/{uuid.uuid4()}").status_code, 404)
 
-        other = next(item for item in listing["items"] if item["deployment_id"] == str(running_external.id))
         self.act_as(self.operator)
         self.assertEqual(
-            self.client.post(f"{base}/reports/{other['id']}/propose-retrain").status_code, 403,
+            self.client.post(f"{base}/reports/{manual.id}/propose-retrain").status_code, 403,
         )
         self.assertEqual(self.client.post(f"{base}/scan").status_code, 403)
         self.act_as(self.viewer)
