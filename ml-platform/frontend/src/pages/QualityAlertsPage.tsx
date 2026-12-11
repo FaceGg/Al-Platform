@@ -146,11 +146,11 @@ export default function QualityAlertsPage() {
 
   const columns = [
     {
-      title: zh ? "时间" : "Time", dataIndex: "created_at", key: "created_at", width: 150,
+      title: zh ? "时间" : "Time", dataIndex: "created_at", key: "created_at", width: 112,
       render: (value: string | null) => (value ? formatLocalTime(value) : "-"),
     },
     {
-      title: zh ? "级别" : "Severity", dataIndex: "severity", key: "severity", width: 110,
+      title: zh ? "级别" : "Severity", dataIndex: "severity", key: "severity", width: 82,
       render: (value: QualityAlert["severity"]) => {
         // 严重级别颜色化+图标化：critical 实心红叹号、high 橙色警告——扫一眼即分轻重
         if (value === "critical") {
@@ -163,18 +163,17 @@ export default function QualityAlertsPage() {
       },
     },
     {
-      title: zh ? "来源" : "Source", dataIndex: "source_type", key: "source_type", width: 110,
-      render: (value: QualityAlert["source_type"]) => <Tag>{ALERT_LABELS.source[lang][value] ?? value}</Tag>,
-    },
-    {
-      // 预警列给主宽度：标题/证据各一行截断（悬停看全文），标签第三行——不再无限竖排
-      title: zh ? "预警" : "Alert", key: "title", width: 520,
+      // 预警列吃剩余全部宽度（2026-12-11 用户反馈：列宽总计 1480 超出容器，
+      // 状态/责任人/SLA 被挤出屏幕+操作列钉死造成右侧大片空白）。来源并入
+      // 首行标签，不再独占一列；标题/证据各一行截断（悬停看全文）。
+      title: zh ? "预警" : "Alert", key: "title",
       render: (_: unknown, row: QualityAlert) => (
         <div style={{ minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+            <Tag style={{ marginRight: 0, flexShrink: 0 }}>{ALERT_LABELS.source[lang][row.source_type] ?? row.source_type}</Tag>
             <Typography.Text strong ellipsis style={{ minWidth: 0, flex: 1 }} title={row.title}>{row.title}</Typography.Text>
-            {row.is_demo && <Tag color="magenta" style={{ marginRight: 0 }}>{zh ? "演示" : "Demo"}</Tag>}
-            {row.occurrence_count > 1 && <Tag color="blue" style={{ marginRight: 0 }}>{zh ? `同因 ×${row.occurrence_count}` : `Merged ×${row.occurrence_count}`}</Tag>}
+            {row.is_demo && <Tag color="magenta" style={{ marginRight: 0, flexShrink: 0 }}>{zh ? "演示" : "Demo"}</Tag>}
+            {row.occurrence_count > 1 && <Tag color="blue" style={{ marginRight: 0, flexShrink: 0 }}>{zh ? `同因 ×${row.occurrence_count}` : `Merged ×${row.occurrence_count}`}</Tag>}
           </div>
           <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, minWidth: 0, display: "block" }} title={alertEvidenceText(row, zh)}>
             {alertEvidenceText(row, zh)}
@@ -183,32 +182,44 @@ export default function QualityAlertsPage() {
       ),
     },
     {
-      title: zh ? "场景 / 工位" : "Scene / station", key: "scope", width: 150,
+      title: zh ? "场景 / 工位" : "Scene / station", key: "scope", width: 128,
       render: (_: unknown, row: QualityAlert) => (
-        <div style={{ fontSize: 12, lineHeight: 1.5 }}>
-          <div>{sceneName(row.scene_id)}</div>
-          <Typography.Text type="secondary">{stationName(row.station_id) || "—"}</Typography.Text>
+        <div style={{ fontSize: 12, lineHeight: 1.5, minWidth: 0 }}>
+          <Typography.Text ellipsis style={{ fontSize: 12, maxWidth: "100%", display: "block" }} title={sceneName(row.scene_id)}>
+            {sceneName(row.scene_id)}
+          </Typography.Text>
+          <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, maxWidth: "100%", display: "block" }} title={stationName(row.station_id) || undefined}>
+            {stationName(row.station_id) || "—"}
+          </Typography.Text>
         </div>
       ),
     },
     {
-      title: zh ? "状态" : "Status", dataIndex: "status", key: "status", width: 100,
-      render: (value: QualityAlert["status"]) => <Tag color={STATUS_COLOR[value]}>{ALERT_LABELS.status[lang][value]}</Tag>,
-    },
-    {
-      title: zh ? "责任人" : "Assignee", dataIndex: "assigned_to", key: "assigned_to", width: 110,
-      render: (value: string | null) => (value ? userName(value) : <Typography.Text type="danger">{zh ? "未指定" : "Unassigned"}</Typography.Text>),
-    },
-    {
-      title: "SLA", key: "sla", width: 100,
+      // 状态列合并责任人与 SLA（各一行小字）：不再各占一列把表格挤出屏幕
+      title: zh ? "状态" : "Status", key: "status", width: 112,
       render: (_: unknown, row: QualityAlert) => {
-        const state = slaState(row);
-        if (!state) return "-";
-        return <Tag color={state.overdue ? "red" : undefined}>{state.overdue ? (zh ? "超时 " : "Overdue ") : ""}{state.text}</Tag>;
+        const sla = slaState(row);
+        return (
+          <div style={{ fontSize: 12, lineHeight: 1.5, minWidth: 0 }}>
+            <Tag color={STATUS_COLOR[row.status]}>{ALERT_LABELS.status[lang][row.status]}</Tag>
+            <Typography.Text
+              type={row.assigned_to ? "secondary" : "danger"}
+              ellipsis style={{ fontSize: 12, maxWidth: "100%", display: "block" }}
+              title={row.assigned_to ? userName(row.assigned_to) : (zh ? "未指定" : "Unassigned")}
+            >
+              {row.assigned_to ? userName(row.assigned_to) : (zh ? "未指定" : "Unassigned")}
+            </Typography.Text>
+            {sla && (
+              <Typography.Text type={sla.overdue ? "danger" : "secondary"} ellipsis style={{ fontSize: 12, maxWidth: "100%", display: "block" }} title={sla.text}>
+                {sla.overdue ? (zh ? "超时 " : "Overdue ") : ""}{sla.text}
+              </Typography.Text>
+            )}
+          </div>
+        );
       },
     },
     {
-      title: zh ? "操作" : "Actions", key: "actions", width: 150, fixed: "right" as const,
+      title: zh ? "操作" : "Actions", key: "actions", width: 104,
       render: (_: unknown, row: QualityAlert) => (
         <Space size={4}>
           {row.status === "open" && (
@@ -318,7 +329,9 @@ export default function QualityAlertsPage() {
             loading={loading}
             columns={columns}
             dataSource={rows}
-            scroll={{ x: 1480 }}
+            // 列宽合计已收敛到容器宽度内（预警列吃剩余宽度）：不再横向滚动，
+            // 右侧不再出现「空白但内容被挤出」的假空列
+            tableLayout="fixed"
             // 行级颜色信号（2026-12-10 用户需求：用颜色区分严重性）：
             // 未关闭 + 严重级 → 淡红底+红色左条；未关闭 + 高 → 淡橙底+橙左条；
             // 已关闭 → 整行降透明度（视觉降噪，处理完的不再抢注意力）。
