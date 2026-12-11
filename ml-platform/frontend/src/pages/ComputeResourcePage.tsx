@@ -221,7 +221,7 @@ export default function ComputeResourcePage() {
                       onClick={() => { setEditingNode(null); nodeForm.resetFields(); setShowNodeModal(true); }}>新增节点</Button>
                   </Space>
                   <Table dataSource={nodes} columns={nodeColumns} rowKey="id" loading={nodeLoading}
-                    size="small" scroll={{ x: 1400 }} />
+                    size="small" />
                 </>
               ),
             },
@@ -235,7 +235,7 @@ export default function ComputeResourcePage() {
                       onClick={() => { setEditingDevice(null); deviceForm.resetFields(); setShowDeviceModal(true); }}>新增设备</Button>
                   </Space>
                   <Table dataSource={devices} columns={deviceColumns} rowKey="id" loading={deviceLoading}
-                    size="small" scroll={{ x: 1200 }} />
+                    size="small" />
                 </>
               ),
             },

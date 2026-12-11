@@ -146,11 +146,11 @@ export default function QualityAlertsPage() {
 
   const columns = [
     {
-      title: zh ? "时间" : "Time", dataIndex: "created_at", key: "created_at", width: 112,
+      title: zh ? "时间" : "Time", dataIndex: "created_at", key: "created_at", width: "10%",
       render: (value: string | null) => (value ? formatLocalTime(value) : "-"),
     },
     {
-      title: zh ? "级别" : "Severity", dataIndex: "severity", key: "severity", width: 82,
+      title: zh ? "级别" : "Severity", dataIndex: "severity", key: "severity", width: "8%",
       render: (value: QualityAlert["severity"]) => {
         // 严重级别颜色化+图标化：critical 实心红叹号、high 橙色警告——扫一眼即分轻重
         if (value === "critical") {
@@ -163,10 +163,10 @@ export default function QualityAlertsPage() {
       },
     },
     {
-      // 预警列吃剩余全部宽度（2026-12-11 用户反馈：列宽总计 1480 超出容器，
-      // 状态/责任人/SLA 被挤出屏幕+操作列钉死造成右侧大片空白）。来源并入
-      // 首行标签，不再独占一列；标题/证据各一行截断（悬停看全文）。
-      title: zh ? "预警" : "Alert", key: "title",
+      // 百分比列宽（2026-12-11 用户反馈：固定 px 在宽屏下剩余宽度全灌进
+      // 预警列形成巨型空列）——各列按比例分摊，任何屏宽下均衡铺开。来源
+      // 并入首行标签不再独占一列；标题/证据各一行截断（悬停看全文）。
+      title: zh ? "预警" : "Alert", key: "title", width: "35%",
       render: (_: unknown, row: QualityAlert) => (
         <div style={{ minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
@@ -182,7 +182,7 @@ export default function QualityAlertsPage() {
       ),
     },
     {
-      title: zh ? "场景 / 工位" : "Scene / station", key: "scope", width: 128,
+      title: zh ? "场景 / 工位" : "Scene / station", key: "scope", width: "16%",
       render: (_: unknown, row: QualityAlert) => (
         <div style={{ fontSize: 12, lineHeight: 1.5, minWidth: 0 }}>
           <Typography.Text ellipsis style={{ fontSize: 12, maxWidth: "100%", display: "block" }} title={sceneName(row.scene_id)}>
@@ -196,7 +196,7 @@ export default function QualityAlertsPage() {
     },
     {
       // 状态列合并责任人与 SLA（各一行小字）：不再各占一列把表格挤出屏幕
-      title: zh ? "状态" : "Status", key: "status", width: 112,
+      title: zh ? "状态" : "Status", key: "status", width: "18%",
       render: (_: unknown, row: QualityAlert) => {
         const sla = slaState(row);
         return (
@@ -219,7 +219,7 @@ export default function QualityAlertsPage() {
       },
     },
     {
-      title: zh ? "操作" : "Actions", key: "actions", width: 104,
+      title: zh ? "操作" : "Actions", key: "actions", width: "10%",
       render: (_: unknown, row: QualityAlert) => (
         <Space size={4}>
           {row.status === "open" && (
@@ -329,8 +329,8 @@ export default function QualityAlertsPage() {
             loading={loading}
             columns={columns}
             dataSource={rows}
-            // 列宽合计已收敛到容器宽度内（预警列吃剩余宽度）：不再横向滚动，
-            // 右侧不再出现「空白但内容被挤出」的假空列
+            // 百分比列宽+fixed 布局：不横向滚动，各列按比例分摊宽度，
+            // 宽屏/窄屏都不会出现「一列独吞剩余宽度」的巨型空白
             tableLayout="fixed"
             // 行级颜色信号（2026-12-10 用户需求：用颜色区分严重性）：
             // 未关闭 + 严重级 → 淡红底+红色左条；未关闭 + 高 → 淡橙底+橙左条；

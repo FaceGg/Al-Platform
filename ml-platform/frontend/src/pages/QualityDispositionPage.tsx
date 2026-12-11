@@ -214,7 +214,8 @@ export default function QualityDispositionPage() {
             loading={loading}
             columns={columns}
             dataSource={rows}
-            scroll={{ x: 1100 }}
+            // 2026-12-11 表格自适应整改：去掉强制 1100px 最小宽（容器 ~985px 时
+            // 横向滚动+列被挤出屏幕，与预警中心同款问题）——自适应容器宽度
             pagination={{
               current: page, pageSize, total, showSizeChanger: true,
               onChange: (nextPage, nextSize) => { setPage(nextPage); setPageSize(nextSize); },
