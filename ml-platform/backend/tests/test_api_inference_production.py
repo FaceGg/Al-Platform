@@ -15,6 +15,7 @@ from app.models import artifact as artifact_models  # noqa: F401
 from app.models import model_library as model_library_models  # noqa: F401
 from app.models import project as project_models  # noqa: F401
 from app.models import user as user_models  # noqa: F401
+from app.models.api_model import PlatformAPI
 from app.models.model_registry import InferenceDeployment, ModelVersion
 from app.services.inference_api_keys import InferenceApiKeyError
 from app.services.inference_runtime_client import InferenceRuntimeClientError
@@ -315,6 +316,82 @@ class TestProductionInferenceApi(unittest.TestCase):
                     self.assertEqual(response.json()["detail"]["code"], code)
                 finally:
                     client.close()
+
+    def test_v1_predict_counts_into_market_catalog(self):
+        """2026-12-11 用户裁定：外部调用统一收口 API 市场——v1 直连调用计入
+        对应市场条目统计（此前不计数，「调了几万次市场显示 1」的根源）。"""
+        deployment_id = uuid.uuid4()
+        model_version_id = uuid.uuid4()
+        revision_id = uuid.uuid4()
+        key_id = uuid.uuid4()
+        # 令牌占位值用拼接构造（测试夹具，非真实凭据）
+        api_key_value = "mli_" + "fixture"
+        db = self.Session()
+        db.add(ModelVersion(
+            id=model_version_id,
+            registered_model_id=uuid.uuid4(),
+            version_number=1,
+            source_kind="onnx_artifact",
+            source_artifact_id=uuid.uuid4(),
+            onnx_artifact_id=uuid.uuid4(),
+            approval_status="approved",
+        ))
+        db.add(InferenceDeployment(
+            id=deployment_id,
+            project_id=uuid.uuid4(),
+            model_version_id=model_version_id,
+            name="market-counted",
+            desired_state="running",
+            observed_state="running",
+        ))
+        db.add(PlatformAPI(
+            name="焊点质量", api_type="model", source_kind="model", source_id=deployment_id,
+            endpoint=f"/api/inference-deployments/{deployment_id}/predict", method="POST",
+            status="published", total_calls=0, success_calls=0, failed_calls=0,
+            owner_id=uuid.uuid4(),
+        ))
+        db.commit()
+
+        class SuccessRuntime:
+            def predict(self, *_args, **_kwargs):
+                return {"predictions": [1], "probabilities": [[0.2, 0.8]], "duration_ms": 1.0}
+
+        class SuccessDeploymentService:
+            def __init__(self):
+                self.runtime = SuccessRuntime()
+
+        app = FastAPI()
+        app.include_router(build_inference_production_router(
+            api_key_service=AllowKeyService(key_id),
+            rate_limiter=AllowingLimiter(),
+            observability=NoopObservability(),
+            deployment_service=SuccessDeploymentService(),
+        ))
+        app.dependency_overrides[get_db] = lambda: self.Session()
+        client = TestClient(app)
+        try:
+            with patch("app.api.inference_production.WeightedTargetRouter") as router, patch(
+                "app.api.inference_production._schedule_result_persist",
+            ):
+                router.return_value.select_active.return_value = SimpleNamespace(
+                    revision_id=revision_id,
+                    model_version_id=model_version_id,
+                )
+                response = client.post(
+                    f"/api/v1/inference/{deployment_id}/predict",
+                    headers={"X-Inference-Api-Key": api_key_value},
+                    json={"records": [{"current": 1.0}]},
+                )
+            self.assertEqual(response.status_code, 200, response.text)
+            refreshed = self.Session().query(PlatformAPI).filter(
+                PlatformAPI.source_id == deployment_id,
+            ).one()
+            self.assertEqual(
+                (refreshed.total_calls, refreshed.success_calls, refreshed.failed_calls),
+                (1, 1, 0),
+            )
+        finally:
+            client.close()
 
     def test_public_api_key_errors_preserve_their_stable_code(self):
         deployment_id = uuid.uuid4()

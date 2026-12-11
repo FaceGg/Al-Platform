@@ -9,6 +9,11 @@ const apiPut = vi.hoisted(() => vi.fn());
 const apiDelete = vi.hoisted(() => vi.fn());
 const apiRequest = vi.hoisted(() => vi.fn());
 const formatApiError = vi.hoisted(() => vi.fn((_error, fallback) => fallback));
+// 访问令牌管理（模型 API 条目）走 deployment keys API——mock 掉模块
+const listInferenceApiKeys = vi.hoisted(() => vi.fn());
+const createInferenceApiKey = vi.hoisted(() => vi.fn());
+const rotateInferenceApiKey = vi.hoisted(() => vi.fn());
+const revokeInferenceApiKey = vi.hoisted(() => vi.fn());
 
 vi.mock("../api/client", () => ({
   default: { request: apiRequest },
@@ -17,6 +22,12 @@ vi.mock("../api/client", () => ({
   apiPut,
   apiDelete,
   formatApiError,
+}));
+vi.mock("../api/modelRegistry", () => ({
+  listInferenceApiKeys,
+  createInferenceApiKey,
+  rotateInferenceApiKey,
+  revokeInferenceApiKey,
 }));
 vi.mock("../components/AppLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock("../i18n", () => ({
@@ -111,6 +122,50 @@ describe("APIMarketplacePage", () => {
       source_kind: "custom",
       endpoint: "/api/health",
     })));
+  });
+
+  it("manages model API access tokens and shows the machine contract in the marketplace", async () => {
+    // 2026-12-11 用户裁定：外部调用统一收口 API 市场——令牌在市场发放，
+    // 详情展示 v1 机器调用契约（此前令牌在模型库发放、v1 调用不计数）
+    const modelApi = {
+      id: "api-1", name: "焊点质量", api_type: "model", source_kind: "model", source_id: "d1",
+      status: "published", endpoint: "/api/inference-deployments/d1/predict", method: "POST",
+      version: "v1", total_calls: 0, success_calls: 0, failed_calls: 0,
+    };
+    apiGet.mockResolvedValue({ items: [modelApi] });
+    listInferenceApiKeys
+      .mockResolvedValueOnce({ items: [{ id: "k1", prefix: "pk_live_old", scopes: ["inference.predict"], revoked_at: null }] })
+      .mockResolvedValue({
+        items: [
+          { id: "k2", prefix: "pk_live_new", scopes: ["inference.predict"], revoked_at: null },
+          { id: "k1", prefix: "pk_live_old", scopes: ["inference.predict"], revoked_at: "2026-12-11T00:00:00Z" },
+        ],
+      });
+    createInferenceApiKey.mockResolvedValue({ id: "k2", prefix: "pk_live_new", plaintext: "once-only-plaintext" });
+
+    render(<MemoryRouter><APIMarketplacePage /></MemoryRouter>);
+    fireEvent.click(await screen.findByTestId("keys-api-1"));
+
+    expect(await screen.findByText("pk_live_old")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("create-key"));
+    await waitFor(() => expect(createInferenceApiKey).toHaveBeenCalledWith("d1", { scopes: ["inference.predict"] }));
+    expect(await screen.findByText("once-only-plaintext")).toBeInTheDocument();
+    expect(await screen.findByText("pk_live_new")).toBeInTheDocument();
+    expect(screen.getByText("已吊销")).toBeInTheDocument();
+  });
+
+  it("shows the v1 machine contract on model API details", async () => {
+    apiGet.mockResolvedValue({
+      items: [{
+        id: "api-1", name: "焊点质量", api_type: "model", source_kind: "model", source_id: "d1",
+        status: "published", endpoint: "/api/inference-deployments/d1/predict", method: "POST",
+        version: "v1", total_calls: 0, success_calls: 0, failed_calls: 0,
+      }],
+    });
+    render(<MemoryRouter><APIMarketplacePage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: /详情/ }));
+    expect(await screen.findByText(/api\/v1\/inference\/d1\/predict/)).toBeInTheDocument();
+    expect(screen.getByText(/X-Inference-Api-Key/)).toBeInTheDocument();
   });
 
   it("edits a custom API with only mutable fields", async () => {

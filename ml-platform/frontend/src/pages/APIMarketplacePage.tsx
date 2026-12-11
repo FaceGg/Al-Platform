@@ -1,12 +1,17 @@
 import { useState, useEffect } from "react";
 import { Alert, Card, Table, Tag, Button, Space, Typography, Modal, Descriptions, message, Select, Input, Form, Row, Col, Statistic } from "antd";
-import { PlayCircleOutlined, EyeOutlined, SendOutlined, CopyOutlined, PlusOutlined, EditOutlined, KeyOutlined, PauseCircleOutlined } from "@ant-design/icons";
+import { PlayCircleOutlined, EyeOutlined, SendOutlined, CopyOutlined, PlusOutlined, EditOutlined, KeyOutlined, PauseCircleOutlined, SyncOutlined, StopOutlined } from "@ant-design/icons";
 import AppLayout from "../components/AppLayout";
 import PageHeading from "../components/PageHeading";
 import apiClient, { apiGet, apiPost, apiPut, apiDelete, formatApiError } from "../api/client";
 import { useI18n } from "../i18n";
 import { notifyDashboardStatsChanged } from "../events/dashboardStats";
 import DeleteConfirmation from "../components/DeleteConfirmation";
+// 模型 API 的访问令牌管理（2026-12-11 用户裁定：外部调用统一收口 API 市场）
+import {
+  createInferenceApiKey, type CreatedInferenceApiKey, type InferenceApiKey,
+  listInferenceApiKeys, revokeInferenceApiKey, rotateInferenceApiKey,
+} from "../api/modelRegistry";
 
 const { Text } = Typography;
 const { TextArea } = Input;
@@ -66,6 +71,12 @@ export default function APIMarketplacePage() {
   const [showEditor, setShowEditor] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [form] = Form.useForm();
+  // 访问令牌管理（模型 API 条目 = 推理部署的外部调用凭据，统一在市场发放）
+  const [keysApi, setKeysApi] = useState<any>(null);
+  const [showKeys, setShowKeys] = useState(false);
+  const [keys, setKeys] = useState<InferenceApiKey[]>([]);
+  const [keysLoading, setKeysLoading] = useState(false);
+  const [createdKey, setCreatedKey] = useState<CreatedInferenceApiKey>();
 
   useEffect(() => { fetchData(); }, []);
 
@@ -117,6 +128,84 @@ export default function APIMarketplacePage() {
     form.setFieldsValue(api ? { ...api } : { api_type: "custom", method: "POST", version: "v1", endpoint: "/api/" });
     setShowEditor(true);
   };
+
+  // ---- 访问令牌管理（模型 API 条目）----
+  const openKeys = async (api: any) => {
+    setKeysApi(api);
+    setShowKeys(true);
+    setCreatedKey(undefined);
+    setKeysLoading(true);
+    try {
+      const res = await listInferenceApiKeys(api.source_id);
+      setKeys(res.items || []);
+    } catch (error) {
+      message.error(formatApiError(error, lang === "zh" ? "访问令牌加载失败" : "Failed to load access tokens"));
+      setKeys([]);
+    } finally { setKeysLoading(false); }
+  };
+
+  const handleCreateKey = async () => {
+    if (!keysApi) return;
+    try {
+      const created = await createInferenceApiKey(keysApi.source_id, { scopes: ["inference.predict"] });
+      setCreatedKey(created);
+      message.success(lang === "zh" ? "令牌已创建：明文仅本次可见" : "Token created: shown once");
+      const res = await listInferenceApiKeys(keysApi.source_id);
+      setKeys(res.items || []);
+    } catch (error) { message.error(formatApiError(error, lang === "zh" ? "令牌创建失败" : "Failed to create token")); }
+  };
+
+  const handleRotateKey = async (key: InferenceApiKey) => {
+    try {
+      const created = await rotateInferenceApiKey(key.id);
+      setCreatedKey(created);
+      message.success(lang === "zh" ? "已轮换：新明文仅本次可见" : "Rotated: shown once");
+      const res = await listInferenceApiKeys(keysApi.source_id);
+      setKeys(res.items || []);
+    } catch (error) { message.error(formatApiError(error, lang === "zh" ? "轮换失败" : "Failed to rotate")); }
+  };
+
+  const handleRevokeKey = async (key: InferenceApiKey) => {
+    try {
+      await revokeInferenceApiKey(key.id);
+      message.success(t.common?.success || "OK");
+      const res = await listInferenceApiKeys(keysApi.source_id);
+      setKeys(res.items || []);
+    } catch (error) { message.error(formatApiError(error, lang === "zh" ? "吊销失败" : "Failed to revoke")); }
+  };
+
+  const isKeyExpired = (key: InferenceApiKey) => {
+    if (!key.expires_at) return false;
+    const expires = new Date(key.expires_at.endsWith("Z") ? key.expires_at : `${key.expires_at}Z`).getTime();
+    return Number.isFinite(expires) && expires <= Date.now();
+  };
+
+  const keyRows = keys.map((key) => ({
+    key,
+    status: key.revoked_at
+      ? <Tag color="error">{lang === "zh" ? "已吊销" : "Revoked"}</Tag>
+      : isKeyExpired(key)
+        ? <Tag color="warning">{lang === "zh" ? "已过期" : "Expired"}</Tag>
+        : <Tag color="success">{lang === "zh" ? "有效" : "Active"}</Tag>,
+  }));
+
+  const keyColumns = [
+    { title: lang === "zh" ? "前缀" : "Prefix", dataIndex: "prefix", key: "prefix", render: (v: string, row: any) => <Text code>{row.key.prefix ?? v}</Text> },
+    { title: lang === "zh" ? "状态" : "Status", key: "status", render: (_: unknown, row: any) => row.status },
+    {
+      title: lang === "zh" ? "操作" : "Actions", key: "actions", width: 110, align: "right" as const,
+      render: (_: unknown, row: any) => !row.key.revoked_at ? (
+        <Space size="small">
+          <Button size="small" icon={<SyncOutlined />} disabled={isKeyExpired(row.key)} onClick={() => void handleRotateKey(row.key)}>
+            {lang === "zh" ? "轮换" : "Rotate"}
+          </Button>
+          <Button size="small" danger icon={<StopOutlined />} onClick={() => void handleRevokeKey(row.key)}>
+            {lang === "zh" ? "吊销" : "Revoke"}
+          </Button>
+        </Space>
+      ) : null,
+    },
+  ];
 
   const handleSave = async (values: any) => {
     try {
@@ -269,6 +358,11 @@ export default function APIMarketplacePage() {
         <Space size="small" wrap>
           <Button size="small" icon={<EyeOutlined />} onClick={() => { setDetail(r); setShowDetail(true); }}>{tr.detail}</Button>
           <Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={() => openTest(r)}>{tr.test}</Button>
+          {r.source_kind === "model" && r.source_id && (
+            <Button size="small" icon={<KeyOutlined />} data-testid={`keys-${r.id}`} onClick={() => void openKeys(r)}>
+              {lang === "zh" ? "访问令牌" : "Tokens"}
+            </Button>
+          )}
           {r.status === "published" ? (
             <Button size="small" icon={<PauseCircleOutlined />} onClick={() => void toggleOnline(r, false)}>{tr.offline_btn}</Button>
           ) : (
@@ -322,6 +416,46 @@ export default function APIMarketplacePage() {
         </Form>
       </Modal>
 
+      <Modal
+        open={showKeys}
+        onCancel={() => { setShowKeys(false); setKeysApi(null); setCreatedKey(undefined); }}
+        footer={null}
+        width={720}
+        title={<Space><KeyOutlined /> {lang === "zh" ? `访问令牌：${keysApi?.name ?? ""}` : `Access tokens: ${keysApi?.name ?? ""}`}</Space>}
+      >
+        {keysApi && (
+          <>
+            {createdKey && (
+              <Alert
+                type="warning" showIcon
+                message={lang === "zh" ? "令牌明文（仅本次可见，关闭后无法再取）" : "Token plaintext (shown once)"}
+                description={<Text code copyable style={{ wordBreak: "break-all" }}>{createdKey.plaintext}</Text>}
+                style={{ marginBottom: 16 }}
+              />
+            )}
+            <Space style={{ width: "100%", justifyContent: "space-between", marginBottom: 12 }} wrap>
+              <Text type="secondary">
+                {lang === "zh"
+                  ? "外部系统调用本模型 API 的凭据（X-Inference-Api-Key）。发放/轮换/吊销统一在市场进行。"
+                  : "Credentials for external systems (X-Inference-Api-Key). Issued, rotated and revoked here in the marketplace."}
+              </Text>
+              <Button icon={<PlusOutlined />} data-testid="create-key" onClick={() => void handleCreateKey()}>
+                {lang === "zh" ? "新建令牌" : "Create token"}
+              </Button>
+            </Space>
+            <Table
+              rowKey="id"
+              size="small"
+              loading={keysLoading}
+              dataSource={keyRows}
+              columns={keyColumns}
+              pagination={false}
+              locale={{ emptyText: lang === "zh" ? "还没有访问令牌：点「新建令牌」发放" : "No tokens yet" }}
+            />
+          </>
+        )}
+      </Modal>
+
       <Modal open={showDetail} onCancel={()=>setShowDetail(false)} footer={null} width={700} title={tr.detail_title}>
         {detail && (
           <Descriptions column={2} bordered size="small">
@@ -330,6 +464,20 @@ export default function APIMarketplacePage() {
             <Descriptions.Item label={tr.col_type}>{typeLabel(detail.api_type)}</Descriptions.Item>
             <Descriptions.Item label={tr.d_algorithm}>{detail.algorithm_type || "-"}</Descriptions.Item>
             <Descriptions.Item label={tr.d_endpoint} span={2}><Text code>{detail.endpoint || "-"}</Text></Descriptions.Item>
+            {detail.source_kind === "model" && detail.source_id && (
+              <Descriptions.Item label={lang === "zh" ? "机器调用契约（生产）" : "Machine contract"} span={2}>
+                <div style={{ fontSize: 12 }}>
+                  <Text code copyable>{`POST ${window.location.origin}/api/v1/inference/${detail.source_id}/predict`}</Text>
+                  <div style={{ marginTop: 4 }}>
+                    <Text type="secondary">
+                      {lang === "zh"
+                        ? "Header：X-Inference-Api-Key: <访问令牌>；单批 ≤100 行；按令牌限流。外部调用统一走此契约（点「访问令牌」发放凭据），调用计数并入本条目统计。"
+                        : "Header: X-Inference-Api-Key: <token>; max 100 rows per batch; rate limited per token. External calls go through this contract (issue tokens via the Tokens button); call counts roll into this entry."}
+                    </Text>
+                  </div>
+                </div>
+              </Descriptions.Item>
+            )}
             <Descriptions.Item label={tr.col_status}><Tag color={stColor[detail.status]}>{stName(detail.status)}</Tag></Descriptions.Item>
             <Descriptions.Item label={tr.col_method}><Tag>{detail.method}</Tag></Descriptions.Item>
             <Descriptions.Item label={tr.d_total_calls}>{detail.total_calls}</Descriptions.Item>

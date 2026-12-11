@@ -12,15 +12,15 @@ import apiClient, { formatApiError } from "../api/client";
 import { parseBackendTime } from "../utils/time";
 import {
   approveModelVersion, createDeployment, createRegisteredModel, deleteRegisteredModel, deleteDeployment,
-  createInferenceApiKey, createRollout, type CreatedInferenceApiKey,
-  type DeploymentRollout, type InferenceApiKey, type InferenceDeployment,
+  createRollout,
+  type DeploymentRollout, type InferenceDeployment,
   type InferenceMetricPage, type InferenceRecord, type InferenceRequestLogPage,
-  listDeployments, listInferenceApiKeys, listInferenceMetricWindow, listInferenceRequestLogs,
+  listDeployments, listInferenceMetricWindow, listInferenceRequestLogs,
   getModelCard, listModelVersions, listRegisteredModels, listRollouts, type ModelCard, type ModelVersion,
   predictDeployment, type PredictionResult, type ProjectOption,
   type RegisteredModel, registerOnnxVersion, registerPlatformVersion, rejectModelVersion,
-  rollbackRollout, rotateInferenceApiKey, startDeployment, stopDeployment,
-  pauseRollout, resumeRollout, revokeInferenceApiKey, updateModelCardGuidance,
+  rollbackRollout, startDeployment, stopDeployment,
+  pauseRollout, resumeRollout, updateModelCardGuidance,
   exportModelCard, uploadOnnxArtifact,
 } from "../api/modelRegistry";
 import { createModelExport, downloadModelExport, getModelExport } from "../api/modelExports";
@@ -70,14 +70,12 @@ export default function ModelLibraryPage() {
   const [detailDeployment, setDetailDeployment] = useState<InferenceDeployment>();
   const [libraryOptions, setLibraryOptions] = useState<{ id: string; name: string; version: string }[]>([]);
   const [rollouts, setRollouts] = useState<DeploymentRollout[]>([]);
-  const [apiKeys, setApiKeys] = useState<InferenceApiKey[]>([]);
   const [metrics, setMetrics] = useState<InferenceMetricPage>();
   const [requestLogs, setRequestLogs] = useState<InferenceRequestLogPage>();
   const [modelCard, setModelCard] = useState<ModelCard>();
   const [modelCardOpen, setModelCardOpen] = useState(false);
   const [operationsLoading, setOperationsLoading] = useState(false);
   const [operationsError, setOperationsError] = useState<string>();
-  const [createdKey, setCreatedKey] = useState<CreatedInferenceApiKey>();
   const [guidance, setGuidance] = useState("");
   const [rolloutBusyId, setRolloutBusyId] = useState<string>();
   const [rolloutOpen, setRolloutOpen] = useState(false);
@@ -380,7 +378,6 @@ export default function ModelLibraryPage() {
     setOperationsLoading(true);
     setOperationsError(undefined);
     setRollouts([]);
-    setApiKeys([]);
     setMetrics(undefined);
     setRequestLogs(undefined);
     setModelCard(undefined);
@@ -389,15 +386,13 @@ export default function ModelLibraryPage() {
     setLastLogPage(undefined);
     const results = await Promise.allSettled([
       listRollouts(deployment.id),
-      canRegister ? listInferenceApiKeys(deployment.id) : Promise.resolve({ items: [], total: 0 }),
       listInferenceMetricWindow(deployment.id, metricWindow),
       listInferenceRequestLogs(deployment.id, logQuery),
       getModelCard(deployment.model_version_id),
     ]);
     if (requestId !== operationsRequestRef.current) return;
-    const [rolloutResult, keyResult, metricResult, logResult, cardResult] = results;
+    const [rolloutResult, metricResult, logResult, cardResult] = results;
     if (rolloutResult.status === "fulfilled") setRollouts(rolloutResult.value.items);
-    if (keyResult.status === "fulfilled") setApiKeys(keyResult.value.items);
     if (metricResult.status === "fulfilled") setMetrics(metricResult.value);
     if (logResult.status === "fulfilled") {
       setRequestLogs(logResult.value);
@@ -466,51 +461,6 @@ export default function ModelLibraryPage() {
       okButtonProps: { "aria-label": isPause ? production.confirmPause : production.confirmResume },
       onOk: () => operateRollout(rollout, action),
     });
-  };
-
-  const handleCreateApiKey = async () => {
-    if (!operationsDeployment) return;
-    const requestId = operationsRequestRef.current;
-    try {
-      const created = await createInferenceApiKey(operationsDeployment.id, { scopes: ["inference.predict"] });
-      if (requestId !== operationsRequestRef.current) return;
-      const { plaintext: _plaintext, ...metadata } = created;
-      setApiKeys((current) => [metadata, ...current]);
-      setCreatedKey(created);
-    } catch (cause) {
-      message.error(formatApiError(cause, copy.commandFailed));
-    }
-  };
-
-  const handleRotateApiKey = async (key: InferenceApiKey) => {
-    if (!operationsDeployment) return;
-    const requestId = operationsRequestRef.current;
-    try {
-      const created = await rotateInferenceApiKey(key.id);
-      const { plaintext: _plaintext, ...metadata } = created;
-      if (requestId !== operationsRequestRef.current) return;
-      setCreatedKey(created);
-      setApiKeys((current) => [
-        metadata,
-        ...current.map((item) => item.id === key.id ? { ...item, revoked_at: new Date().toISOString() } : item),
-      ]);
-      const refreshed = await listInferenceApiKeys(operationsDeployment.id);
-      if (requestId !== operationsRequestRef.current) return;
-      setApiKeys(refreshed.items);
-    } catch (cause) {
-      if (requestId === operationsRequestRef.current) {
-        message.error(formatApiError(cause, copy.commandFailed));
-      }
-    }
-  };
-
-  const handleRevokeApiKey = async (key: InferenceApiKey) => {
-    try {
-      const updated = await revokeInferenceApiKey(key.id);
-      setApiKeys((current) => current.map((item) => item.id === updated.id ? updated : item));
-    } catch (cause) {
-      message.error(formatApiError(cause, copy.commandFailed));
-    }
   };
 
   const submitRollout = async () => {
@@ -621,11 +571,6 @@ export default function ModelLibraryPage() {
     </div> },
   ];
 
-  const isApiKeyExpired = (key: InferenceApiKey) => {
-    const expiresAt = parseBackendTime(key.expires_at);
-    return expiresAt !== null && expiresAt.getTime() <= Date.now();
-  };
-
   const rolloutColumns = [
     { title: production.releaseState, dataIndex: "state", key: "state", width: 170, render: (value: string, row: DeploymentRollout) => <Space direction="vertical" size={0}><Tag color={statusColor(value)}>{productionStatusLabel(value)}</Tag>{["pending", "preloading", "progressing", "paused"].includes(value) && <Progress percent={Math.min(100, Math.max(0, row.current_step / 100))} size="small" showInfo />}{row.last_error_code && <Text type="danger">{row.last_error_code}</Text>}</Space> },
     { title: production.targetWeights, key: "targets", render: (_: unknown, row: DeploymentRollout) => row.targets?.map((target) => `${target.model_version_id}: ${target.weight_bps / 100}%`).join(", ") || "-" },
@@ -634,12 +579,6 @@ export default function ModelLibraryPage() {
       {canOperate && row.state === "paused" && <TableRowAction label={`${production.resume} ${production.release} ${row.id}`} icon={<PlayCircleOutlined />} loading={rolloutBusyId === row.id} onClick={() => confirmRolloutCommand(row, "resume")} />}
       {canOperate && ["pending", "preloading", "progressing", "paused", "completed", "failed"].includes(row.state) && <TableRowAction label={`${production.rollback} ${production.release} ${row.id}`} icon={<RollbackOutlined />} warning loading={rolloutBusyId === row.id} onClick={() => confirmRollback(row)} />}
     </div> },
-  ];
-
-  const keyColumns = [
-    { title: production.keyPrefix, dataIndex: "prefix", key: "prefix" },
-    { title: production.keyStatus, key: "status", render: (_: unknown, row: InferenceApiKey) => row.revoked_at ? <Tag color="error">{production.revoked}</Tag> : isApiKeyExpired(row) ? <Tag color="warning">{production.expired}</Tag> : <Tag color="success">{production.active}</Tag> },
-    { title: t.model.actions, key: "actions", width: 90, align: "right" as const, render: (_: unknown, row: InferenceApiKey) => canRegister && !row.revoked_at ? <div className="table-row-actions"><TableRowAction label={`${production.rotateAccessToken} ${row.prefix}`} icon={<SyncOutlined />} disabled={isApiKeyExpired(row)} onClick={() => void handleRotateApiKey(row)} /><TableRowAction label={`${production.revokeAccessToken} ${row.prefix}`} icon={<StopOutlined />} warning onClick={() => void handleRevokeApiKey(row)} /></div> : null },
   ];
 
   const logColumns = [
@@ -855,7 +794,6 @@ export default function ModelLibraryPage() {
         operationsRequestRef.current += 1;
         setOperationsDeployment(undefined);
         setModelCardOpen(false);
-        setCreatedKey(undefined);
       }}
       width="min(960px, 100%)"
     >
@@ -880,23 +818,8 @@ export default function ModelLibraryPage() {
           </div>
         </section>
 
-        <section aria-labelledby="api-keys-heading">
-          <Space style={{ width: "100%", justifyContent: "space-between" }} wrap>
-            <Title id="api-keys-heading" level={5} style={{ margin: 0 }}><KeyOutlined /> {production.accessTokens}</Title>
-            {canRegister && <Button icon={<KeyOutlined />} aria-label={production.createAccessToken} onClick={() => void handleCreateApiKey()}>{production.createAccessToken}</Button>}
-          </Space>
-          <div style={{ overflowX: "auto" }}>
-            <Table
-              rowKey="id"
-              loading={operationsLoading}
-              dataSource={apiKeys}
-              columns={keyColumns}
-              pagination={false}
-              scroll={{ x: 600 }}
-              locale={{ emptyText: <Empty description={canRegister ? production.emptyAccessTokens : copy.permissionDenied} /> }}
-            />
-          </div>
-        </section>
+        {/* 访问令牌区已收口 API 市场（2026-12-11 用户裁定：外部人员写代码调用
+            平台功能只能走 API 统一管理）——市场条目「访问令牌」按钮统一发放 */}
 
         <section aria-labelledby="metrics-heading">
           <Title id="metrics-heading" level={5}>{production.metrics} <Text type="secondary">{production.last24Hours}</Text></Title>
@@ -953,15 +876,6 @@ export default function ModelLibraryPage() {
         {canRegister && <Button type="primary" aria-label={production.saveGuidance} onClick={() => void saveGuidance()}>{production.saveGuidance}</Button>}
       </Space>}
     </Drawer>
-    {createdKey && <Modal
-      title={production.tokenCreated}
-      open
-      destroyOnHidden
-      onCancel={() => setCreatedKey(undefined)}
-      footer={<Button icon={<KeyOutlined />} aria-label={production.closeCreatedToken} onClick={() => setCreatedKey(undefined)}>{t.common.close}</Button>}
-    >
-      <Input.Password aria-label={production.tokenPlaintext} readOnly value={createdKey.plaintext} />
-    </Modal>}
     <Modal title={production.createRollout} open={rolloutOpen} onCancel={() => setRolloutOpen(false)} onOk={() => void submitRollout()} okText={t.common.create} okButtonProps={{ "aria-label": t.common.create }}>
       <Form form={rolloutForm} layout="vertical" autoComplete="off">
         <Form.Item name="strategy" label={production.strategy} initialValue="canary" rules={[{ required: true }]}><Select options={[{ value: "immediate", label: production.immediate }, { value: "canary", label: production.canary }, { value: "rolling", label: production.rolling }]} /></Form.Item>

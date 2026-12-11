@@ -287,6 +287,33 @@ def _persist_result(
             logger.exception("inference result persist alert path failed")
 
 
+def _touch_market_catalog(db: Session, deployment_id, *, ok: bool, error_code: str | None = None) -> None:
+    """v1 直连调用计入 API 市场条目统计（2026-12-11 用户裁定：外部调用统一
+    收口 API 市场）——与平台端点（model_registry.predict / 编排 invoke）同一
+    口径；市场条目由部署运行态自动同步生成（source_kind=model）。此前 v1 直连
+    不计数（「调了几万次市场显示 1」的根源）。失败只记日志，不反噬推理响应。"""
+    try:
+        from app.models.api_model import PlatformAPI
+
+        catalog_row = db.query(PlatformAPI).filter(
+            PlatformAPI.source_kind == "model",
+            PlatformAPI.source_id == deployment_id,
+        ).first()
+        if catalog_row is None:
+            return
+        catalog_row.total_calls = (catalog_row.total_calls or 0) + 1
+        if ok:
+            catalog_row.success_calls = (catalog_row.success_calls or 0) + 1
+            catalog_row.last_error = None
+        else:
+            catalog_row.failed_calls = (catalog_row.failed_calls or 0) + 1
+            catalog_row.last_error = (error_code or "")[:2000]
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("market catalog counter update failed")
+
+
 def _schedule_result_persist(
     background_tasks: BackgroundTasks,
     *,
@@ -501,6 +528,7 @@ def build_inference_production_router(
                     result=result,
                     records=data.records,
                 )
+                _touch_market_catalog(db, deployment.id, ok=True)
                 return {
                     "request_id": request_id,
                     "deployment_id": str(deployment.id),
@@ -570,6 +598,7 @@ def build_inference_production_router(
                 records=data.records,
                 threshold=threshold_score,
             )
+            _touch_market_catalog(db, deployment.id, ok=True)
             return {
                 "request_id": request_id,
                 "deployment_id": str(deployment.id),
@@ -611,6 +640,7 @@ def build_inference_production_router(
                 )
         except Exception:
             db.rollback()
+        _touch_market_catalog(db, deployment.id, ok=False, error_code=code)
         return _error(_runtime_status(code), code)
 
     return router

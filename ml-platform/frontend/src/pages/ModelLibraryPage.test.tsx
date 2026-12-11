@@ -205,7 +205,7 @@ describe("ModelLibraryPage", () => {
     expect(screen.queryByRole("button", { name: "Create deployment" })).not.toBeInTheDocument();
   });
 
-  it("confirms rollback, clears a one-time API key, and saves model-card guidance", async () => {
+  it("confirms rollback and saves model-card guidance", async () => {
     mocks.listDeployments.mockResolvedValue([deployment]);
     mocks.listModelVersions.mockResolvedValue([version]);
     mocks.pauseRollout.mockResolvedValue({ id: "r0", state: "paused", lock_version: 6, current_step: 5000, step_schedule: [0, 5000, 10000], targets: [] });
@@ -245,10 +245,8 @@ describe("ModelLibraryPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Confirm rollback" }));
     await waitFor(() => expect(mocks.rollbackRollout).toHaveBeenLastCalledWith("d1", "r2", 4));
 
-    fireEvent.click(screen.getByRole("button", { name: "Create access token" }));
-    expect(await screen.findByDisplayValue("once-only")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Close created token" }));
-    await waitFor(() => expect(screen.queryByDisplayValue("once-only")).not.toBeInTheDocument());
+    // 访问令牌区已收口 API 市场（2026-12-11）：发布运维抽屉不再出现令牌管理
+    expect(screen.queryByRole("button", { name: "Create access token" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Open model card" }));
     const guidance = await screen.findByLabelText("Operational guidance");
@@ -291,7 +289,7 @@ describe("ModelLibraryPage", () => {
     expect(screen.queryByRole("button", { name: "Rollback release r2" })).not.toBeInTheDocument();
   }, 15_000);
 
-  it("lets an operator control an existing rollout without managing releases or API keys", async () => {
+  it("lets an operator control an existing rollout without managing releases", async () => {
     mocks.listDeployments.mockResolvedValue([deployment]);
     mocks.listRollouts.mockResolvedValue({ items: [{ id: "r1", state: "progressing", lock_version: 4, targets: [] }], total: 1 });
     render(<AntApp><ModelLibraryPage /></AntApp>);
@@ -302,69 +300,8 @@ describe("ModelLibraryPage", () => {
 
     expect(await screen.findByRole("button", { name: "Pause release r1" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create rollout" })).not.toBeInTheDocument();
+    // 访问令牌区已收口 API 市场（2026-12-11）：发布运维抽屉无令牌管理
     expect(screen.queryByRole("button", { name: "Create access token" })).not.toBeInTheDocument();
-    expect(mocks.listInferenceApiKeys).not.toHaveBeenCalled();
-  }, 15_000);
-
-  it("ignores a created API key after switching to another deployment", async () => {
-    const created = deferred<{ id: string; prefix: string; plaintext: string }>();
-    mocks.listDeployments.mockResolvedValue([
-      deployment,
-      { ...deployment, id: "d2", name: "line-b", model_version_id: "v2" },
-    ]);
-    mocks.createInferenceApiKey.mockReturnValue(created.promise);
-    render(<AntApp><ModelLibraryPage /></AntApp>);
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
-    fireEvent.click(await screen.findByText("Weld line (owner)"));
-    fireEvent.click(screen.getByRole("tab", { name: "Deployments" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Release operations line-a" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Create access token" }));
-    fireEvent.click(screen.getByRole("button", { name: "Release operations line-b" }));
-    await waitFor(() => expect(mocks.listRollouts).toHaveBeenCalledWith("d2"));
-
-    await act(async () => {
-      created.resolve({ id: "k-prior", prefix: "pk_live_prior", plaintext: "prior-once-only" });
-      await Promise.resolve();
-    });
-
-    expect(screen.queryByDisplayValue("prior-once-only")).not.toBeInTheDocument();
-    expect(screen.queryByText("pk_live_prior")).not.toBeInTheDocument();
-  }, 15_000);
-
-  it("does not reveal a created API key after closing release operations", async () => {
-    const created = deferred<{ id: string; prefix: string; plaintext: string }>();
-    mocks.listDeployments.mockResolvedValue([deployment]);
-    mocks.createInferenceApiKey.mockReturnValue(created.promise);
-    render(<AntApp><ModelLibraryPage /></AntApp>);
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
-    fireEvent.click(await screen.findByText("Weld line (owner)"));
-    fireEvent.click(screen.getByRole("tab", { name: "Deployments" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Release operations line-a" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Create access token" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-
-    await act(async () => {
-      created.resolve({ id: "k-closed", prefix: "pk_live_closed", plaintext: "closed-once-only" });
-      await Promise.resolve();
-    });
-
-    expect(screen.queryByDisplayValue("closed-once-only")).not.toBeInTheDocument();
-  }, 15_000);
-
-  it("marks expired API keys and disables rotation", async () => {
-    mocks.listDeployments.mockResolvedValue([deployment]);
-    mocks.listInferenceApiKeys.mockResolvedValue({
-      items: [{ id: "k-expired", prefix: "pk_live_expired", scopes: ["inference.predict"], expires_at: "2000-01-01T00:00:00Z", revoked_at: null }],
-      total: 1,
-    });
-    render(<AntApp><ModelLibraryPage /></AntApp>);
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
-    fireEvent.click(await screen.findByText("Weld line (owner)"));
-    fireEvent.click(screen.getByRole("tab", { name: "Deployments" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Release operations line-a" }));
-
-    expect(await screen.findByText("Expired")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Rotate access token pk_live_expired" })).toBeDisabled();
   }, 15_000);
 
   it("keeps the latest release drawer data when an earlier load finishes late", async () => {
@@ -398,35 +335,6 @@ describe("ModelLibraryPage", () => {
 
     await waitFor(() => expect(screen.queryByText("STALE_RELEASE")).not.toBeInTheDocument());
     expect(screen.getByText("CURRENT_RELEASE")).toBeInTheDocument();
-  }, 15_000);
-
-  it("refreshes API-key metadata after a rotation returns a distinct key id", async () => {
-    mocks.listDeployments.mockResolvedValue([deployment]);
-    mocks.listInferenceApiKeys
-      .mockResolvedValueOnce({
-        items: [{ id: "k1", prefix: "pk_live_old", scopes: ["inference.predict"], revoked_at: null }],
-        total: 1,
-      })
-      .mockResolvedValueOnce({
-        items: [
-          { id: "k2", prefix: "pk_live_new", scopes: ["inference.predict"], revoked_at: null },
-          { id: "k1", prefix: "pk_live_old", scopes: ["inference.predict"], revoked_at: "2026-07-20T00:00:00Z" },
-        ],
-        total: 2,
-      });
-    mocks.rotateInferenceApiKey.mockResolvedValue({ id: "k2", prefix: "pk_live_new", plaintext: "rotated-once" });
-
-    render(<AntApp><ModelLibraryPage /></AntApp>);
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
-    fireEvent.click(await screen.findByText("Weld line (owner)"));
-    fireEvent.click(screen.getByRole("tab", { name: "Deployments" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Release operations line-a" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Rotate access token pk_live_old" }));
-
-    await waitFor(() => expect(mocks.rotateInferenceApiKey).toHaveBeenCalledWith("k1"));
-    await waitFor(() => expect(mocks.listInferenceApiKeys).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("pk_live_new")).toBeInTheDocument();
-    expect(screen.getByText("Revoked")).toBeInTheDocument();
   }, 15_000);
 
   it("does not navigate to an empty inferred log page", async () => {
