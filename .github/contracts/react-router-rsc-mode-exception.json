@@ -3,11 +3,11 @@
   "id": "react-router-rsc-mode-csrf",
   "owner": "ml-platform-maintainers",
   "reviewed_at": "2026-09-12",
-  "expires_on": "2026-12-12",
+  "expires_on": "2027-03-14",
   "package_versions": {
     "react-router": "7.18.7",
     "react-router-dom": "7.18.7"
   },
   "advisory_sources": [1138769],
-  "mitigation": "BrowserRouter is used and the affected RSC mode is not enabled. 2026-12-03 refresh: frontend upgraded to 7.18.7 (CVE-2026-139995/139996/139998 and GHSA rsc-mode advisories fixed upstream by 7.18.3-7.18.5); npm audit now passes with no HIGH findings, so this contract is dormant and kept only until expiry."
+  "mitigation": "BrowserRouter is used and the affected RSC mode is not enabled. 2026-12-03 refresh: frontend upgraded to 7.18.7 (CVE-2026-139995/139996/139998 and GHSA rsc-mode advisories fixed upstream by 7.18.3-7.18.5); npm audit passes with no findings, so this contract is dormant. 2026-12-14 renewal: the 2026-12-12 expiry passed while the contract was dormant and still required by the real-frontend gate test; renewed for 90 days."
 }

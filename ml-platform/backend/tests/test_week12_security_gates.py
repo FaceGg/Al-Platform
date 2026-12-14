@@ -160,7 +160,7 @@ class SecurityGateTests(unittest.TestCase):
         path: Path,
         *,
         reviewed_at: str = "2026-08-01",
-        expires_on: str = "2026-12-12",
+        expires_on: str = "2099-12-31",
     ):
         path.write_text(
             json.dumps(
