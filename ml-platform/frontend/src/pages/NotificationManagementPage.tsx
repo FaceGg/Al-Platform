@@ -215,50 +215,6 @@ export default function NotificationManagementPage() {
     copy.purgeDone,
   );
 
-  const runBulk = async (action: () => Promise<{ updated: number }>, doneText: string | null, after: () => void) => {
-    if (rowBusy) return;
-    setBatching(true);
-    try {
-      const result = await action();
-      after();
-      if (doneText) message.success(doneText.replace("{count}", String(result.updated)));
-    } catch {
-      message.error(copy.configurationFailed);
-    } finally {
-      setBatching(false);
-    }
-  };
-
-  const markAllRead = () => runBulk(
-    notificationsApi.markAllRead,
-    null,
-    () => setItems((current) => {
-      const now = new Date().toISOString();
-      return current.map((item) => (
-        !item.archived_at && !item.read_at ? { ...item, read_at: now } : item
-      ));
-    }),
-  );
-
-  const archiveAll = () => runBulk(
-    notificationsApi.archiveAll,
-    copy.archiveAllDone,
-    () => setItems((current) => {
-      const now = new Date().toISOString();
-      return current.map((item) => (
-        item.archived_at ? item : { ...item, archived_at: now }
-      ));
-    }),
-  );
-
-  const restoreAll = () => runBulk(
-    notificationsApi.unarchiveAll,
-    copy.restoreAllDone,
-    () => setItems((current) => current.map((item) => (
-      item.archived_at ? { ...item, archived_at: null } : item
-    ))),
-  );
-
   const filterOptions = [
     { value: "all" as FilterKey, label: `${copy.filterAll} (${counts.all})` },
     { value: "archived" as FilterKey, label: `${copy.filterArchived} (${counts.archived})` },
@@ -405,48 +361,23 @@ export default function NotificationManagementPage() {
 
   return (
     <AppLayout>
+      {/* 页头全局批量按钮（全部已读/全部删除/恢复全部）已删——与行首多选
+          批量操作条冗余（2026-12-14 用户裁定）；全局一键已读/删除走铃铛
+          弹层快捷入口。页头仅保留刷新。 */}
       <V2PageFrame
         section="portal"
         navKey="notification_management"
         testId="v2-notification-management"
         desc={copy.manageDesc}
         actions={
-          <Space size={8} wrap>
-            <Button
-              icon={<ReloadOutlined />}
-              disabled={rowBusy}
-              data-testid="refresh-notifications"
-              onClick={() => void load()}
-            >
-              {zh ? "刷新" : "Refresh"}
-            </Button>
-            <Button
-              disabled={rowBusy || counts.all === 0}
-              data-testid="bulk-mark-all-read"
-              onClick={() => void markAllRead()}
-            >
-              {copy.markAllRead}
-            </Button>
-            <Popconfirm
-              title={copy.confirmArchiveAll}
-              okText={copy.confirmDelete}
-              cancelText={copy.cancel}
-              okButtonProps={{ danger: true, "data-testid": "confirm-archive-all" }}
-              onConfirm={() => void archiveAll()}
-              disabled={rowBusy || counts.all === 0}
-            >
-              <Button danger disabled={rowBusy || counts.all === 0} data-testid="bulk-archive-all">
-                {copy.archiveAll}
-              </Button>
-            </Popconfirm>
-            <Button
-              disabled={rowBusy || counts.archived === 0}
-              data-testid="bulk-restore-all"
-              onClick={() => void restoreAll()}
-            >
-              {copy.restoreAll}
-            </Button>
-          </Space>
+          <Button
+            icon={<ReloadOutlined />}
+            disabled={rowBusy}
+            data-testid="refresh-notifications"
+            onClick={() => void load()}
+          >
+            {zh ? "刷新" : "Refresh"}
+          </Button>
         }
       >
         <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 12, flexWrap: "wrap" }}>

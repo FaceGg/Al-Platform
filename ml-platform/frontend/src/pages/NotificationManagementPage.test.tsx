@@ -250,40 +250,4 @@ describe("NotificationManagementPage", () => {
     await waitFor(() => expect(apiMocks.deletePermanently).toHaveBeenCalledWith("notice-3"));
     await waitFor(() => expect(screen.queryByText("Deleted critical")).not.toBeInTheDocument());
   });
-
-  it("archives all notifications after confirmation", async () => {
-    renderPage();
-    await waitFor(() => expect(screen.getByText("Unread info")).toBeVisible());
-
-    fireEvent.click(screen.getByTestId("bulk-archive-all"));
-    fireEvent.click(await screen.findByTestId("confirm-archive-all"));
-
-    await waitFor(() => expect(apiMocks.archiveAll).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByText("Deleted (3)")).toBeVisible());
-    await waitFor(() => expect(screen.queryByText("Unread")).not.toBeInTheDocument());
-  });
-
-  it("restores all archived notifications", async () => {
-    renderPage();
-    await waitFor(() => expect(screen.getByText("Unread info")).toBeVisible());
-
-    fireEvent.click(screen.getByText("Deleted (1)"));
-    fireEvent.click(screen.getByTestId("bulk-restore-all"));
-
-    await waitFor(() => expect(apiMocks.unarchiveAll).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByText("Deleted (0)")).toBeVisible());
-    // 恢复后行回到「全部」视图
-    fireEvent.click(screen.getByText("All (3)"));
-    expect(screen.getByText("Deleted critical")).toBeVisible();
-  });
-
-  it("marks all unread notifications read", async () => {
-    renderPage();
-    await waitFor(() => expect(screen.getByText("Unread info")).toBeVisible());
-
-    fireEvent.click(screen.getByTestId("bulk-mark-all-read"));
-
-    await waitFor(() => expect(apiMocks.markAllRead).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByText("Unread")).not.toBeInTheDocument());
-  });
 });
