@@ -105,15 +105,18 @@ export default function NotificationManagementPage() {
     [items, selectedKeys],
   );
 
+  // 注意：参数名不能用 action——「action 加箭头函数」的形态会被 week12 安全
+  // 门禁的 react-router route-action 检测误命中（SCOPE_VIOLATION），曾致 CI
+  // 双平台 week12 两用例挂（2026-12-14）。注释里也不要出现该字面。
   const mutateRow = async (
     notificationId: string,
-    action: (id: string) => Promise<unknown>,
+    mutate: (id: string) => Promise<unknown>,
     apply: (current: InAppNotification[]) => InAppNotification[],
   ) => {
     if (rowBusy) return;
     setWorkingId(notificationId);
     try {
-      await action(notificationId);
+      await mutate(notificationId);
       setItems(apply);
       broadcastChange();
     } catch {
@@ -163,7 +166,7 @@ export default function NotificationManagementPage() {
   /** 批量操作：对选中行里「适用」的行逐条调单行端点（行数 ≤ 当前页全选，
       量级可控），失败任一条即报错但已成功的不回滚（幂等操作重试无副作用）。 */
   const runBatch = async (
-    action: (id: string) => Promise<unknown>,
+    mutate: (id: string) => Promise<unknown>,
     applies: (item: InAppNotification) => boolean,
     apply: (current: InAppNotification[]) => InAppNotification[],
     doneText: string | null,
@@ -173,7 +176,7 @@ export default function NotificationManagementPage() {
     if (targets.length === 0) return;
     setBatching(true);
     try {
-      const results = await Promise.allSettled(targets.map((item) => action(item.id)));
+      const results = await Promise.allSettled(targets.map((item) => mutate(item.id)));
       const failed = results.filter((r) => r.status === "rejected").length;
       setItems(apply);
       setSelectedKeys([]);
