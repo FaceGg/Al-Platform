@@ -1,7 +1,13 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { lazy, Suspense } from "react";
 import { ConfigProvider, theme as antTheme, App as AntApp, Spin } from "antd";
+// antd 根包 locale 路径（antd/locale/zh_CN）是 CJS——vite build 的 interop
+// 会包成 {default: …} 传给 ConfigProvider，antd 读不到 Pagination 等分段
+// 而回落内置英文（实测「10 / page」不随语言变）。es 路径为 ESM，无 interop。
+import zhCN from "antd/es/locale/zh_CN";
+import enUS from "antd/es/locale/en_US";
 import { useTheme } from "./stores/themeContext";
+import { useI18n } from "./i18n";
 import ProtectedRoute from "./components/ProtectedRoute";
 import PageErrorBoundary from "./components/PageErrorBoundary";
 
@@ -117,10 +123,14 @@ const DARK_TOKENS = {
 
 function AppContent() {
   const { theme } = useTheme();
+  // antd 内建文案（分页「条/页」、空态、确认按钮等）跟随界面语言——
+  // 此前从未传 locale，中文界面下全平台 antd 文案一直是英文（2026-12-14 用户反馈）
+  const { lang } = useI18n();
   const isDark = theme === "dark";
 
   return (
     <ConfigProvider
+      locale={lang === "zh" ? zhCN : enUS}
       theme={{
         algorithm: isDark ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,
         token: isDark ? DARK_TOKENS : LIGHT_TOKENS,

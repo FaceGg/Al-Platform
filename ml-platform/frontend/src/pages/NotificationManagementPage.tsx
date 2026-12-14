@@ -46,6 +46,9 @@ export default function NotificationManagementPage() {
   const [batching, setBatching] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [detailItem, setDetailItem] = useState<InAppNotification | null>(null);
+  // 分页必须受控：pagination props 里写死 pageSize 会被 antd 当受控值，
+  // 用户切换 20/50 页后一渲染就被压回 10（2026-12-14 用户反馈「不管用」）
+  const [pageState, setPageState] = useState<{ current: number; pageSize: number }>({ current: 1, pageSize: 10 });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -420,7 +423,11 @@ export default function NotificationManagementPage() {
             options={filterOptions}
             value={filter}
             data-testid="notification-filter"
-            onChange={(value) => { setFilter(value as FilterKey); setSelectedKeys([]); }}
+            onChange={(value) => {
+              setFilter(value as FilterKey);
+              setSelectedKeys([]);
+              setPageState((p) => ({ ...p, current: 1 }));
+            }}
           />
           <Input
             allowClear
@@ -430,7 +437,10 @@ export default function NotificationManagementPage() {
             style={{ maxWidth: 260 }}
             value={keyword}
             data-testid="notification-search"
-            onChange={(event) => setKeyword(event.target.value)}
+            onChange={(event) => {
+              setKeyword(event.target.value);
+              setPageState((p) => ({ ...p, current: 1 }));
+            }}
           />
         </div>
         {error ? <div style={{ color: "#cf1322", marginBottom: 8 }}>{error}</div> : null}
@@ -481,10 +491,12 @@ export default function NotificationManagementPage() {
             emptyText: noMatch ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={copy.noMatch} /> : copy.empty,
           }}
           pagination={{
-            pageSize: 10,
+            current: pageState.current,
+            pageSize: pageState.pageSize,
             showSizeChanger: true,
             pageSizeOptions: [10, 20, 50, 100],
             showTotal: (total) => (zh ? `共 ${total} 条` : `${total} items`),
+            onChange: (current, pageSize) => setPageState({ current, pageSize }),
             hideOnSinglePage: false,
           }}
         />

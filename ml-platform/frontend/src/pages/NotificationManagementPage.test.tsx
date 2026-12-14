@@ -228,6 +228,37 @@ describe("NotificationManagementPage", () => {
     await waitFor(() => expect(apiMocks.listInAppNotifications).toHaveBeenCalledTimes(2));
   });
 
+  it("honors the page-size changer (controlled pagination)", async () => {
+    // 12 条数据：默认 10/页 只显示第一页，切 20/页 后一页显示完
+    const many = Array.from({ length: 12 }, (_, index) => ({
+      id: `notice-${index + 1}`,
+      severity: "info",
+      title: `Bulk notice ${index + 1}`,
+      body: `Bulk body ${index + 1}`,
+      event_type: "notification.api.bulk",
+      created_at: "2026-12-10T10:00:00Z",
+      read_at: null,
+      archived_at: null,
+    }));
+    apiMocks.listInAppNotifications.mockReset().mockResolvedValue({
+      items: many,
+      total: many.length,
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByText("Bulk notice 1")).toBeVisible());
+    expect(screen.queryByText("Bulk notice 11")).not.toBeInTheDocument();
+
+    // 打开每页条数选择器并切到 20/page
+    const changer = screen.getAllByRole("combobox").at(-1)!;
+    fireEvent.mouseDown(changer);
+    const option = await screen.findByText("20 / page");
+    fireEvent.click(option);
+
+    // 受控分页生效：12 行全部渲染（不再被 props 里的旧 pageSize 压回）
+    await waitFor(() => expect(screen.getByText("Bulk notice 11")).toBeVisible());
+    expect(screen.getAllByText(/Bulk notice \d+/).length).toBe(12);
+  });
+
   it("broadcasts a change event after row mutations", async () => {
     const dispatchSpy = vi.spyOn(window, "dispatchEvent");
     renderPage();
