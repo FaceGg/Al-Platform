@@ -841,6 +841,49 @@ class TestNotificationAPI(unittest.TestCase):
         self.db.expire_all()
         self.assertIsNone(self.db.query(InAppNotification).get(own.id).archived_at)
 
+    def test_permanent_delete_is_recipient_scoped_and_removes_row(self):
+        own = InAppNotification(
+            recipient_user_id=self.users["owner"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.purge.own",
+            severity="info",
+            title="Own purge",
+            body="Owner purge",
+            payload={"safe": True},
+            archived_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        )
+        other = InAppNotification(
+            recipient_user_id=self.users["editor"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.purge.other",
+            severity="info",
+            title="Other purge",
+            body="Editor purge",
+            payload={"safe": True},
+        )
+        self.db.add_all((own, other))
+        self.db.commit()
+
+        # 只能彻底删除自己的行；他人行与不存在的行 404
+        foreign = self.client.delete(f"/api/notifications/{other.id}")
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+        missing = self.client.delete(
+            "/api/notifications/00000000-0000-0000-0000-000000000000"
+        )
+        self.assertEqual(missing.status_code, 404, missing.text)
+
+        purged = self.client.delete(f"/api/notifications/{own.id}")
+        self.assertEqual(purged.status_code, 204, purged.text)
+        self.db.expire_all()
+        self.assertIsNone(self.db.query(InAppNotification).get(own.id))
+        # 列表（含归档）与他人的行均不再包含该行
+        listed = self.client.get("/api/notifications?include_archived=true")
+        self.assertNotIn(str(own.id), {item["id"] for item in listed.json()["items"]})
+        self.db.expire_all()
+        self.assertIsNotNone(self.db.query(InAppNotification).get(other.id))
+
     def test_endpoint_test_uses_safe_response_and_admin_retry_is_audited(self):
         endpoint = self._create_endpoint("testable-endpoint")
         tested = self.client.post(

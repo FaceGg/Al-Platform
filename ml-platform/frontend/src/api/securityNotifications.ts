@@ -355,6 +355,10 @@ export const notificationsApi = {
     return { id: stringValue(value.id), archived_at: optionalString(value.archived_at) };
   },
 
+  async deletePermanently(notificationId: string): Promise<void> {
+    await apiClient.delete(`/notifications/${notificationId}`);
+  },
+
   async archive(notificationId: string): Promise<{ id: string; archived_at: string | null }> {
     const response = await apiClient.patch(`/notifications/${notificationId}/archive`);
     const value = objectValue(response.data);

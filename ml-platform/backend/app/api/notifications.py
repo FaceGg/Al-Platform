@@ -969,6 +969,21 @@ def restore_notification(
     return {"id": notification.id, "archived_at": notification.archived_at}
 
 
+@router.delete("/api/notifications/{notification_id}", status_code=204)
+def delete_notification_permanently(
+    notification_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """彻底删除：物理删除当前收件人的单条通知（2026-12-14 用户需求——
+    「已删除」里的二次删除表示彻底完全删除，不可恢复）。只动收件人
+    自己的行，他人/不存在的行 404。"""
+    notification = _recipient_notification(db, notification_id, current_user.id)
+    db.delete(notification)
+    db.commit()
+    return Response(status_code=204)
+
+
 @router.get("/api/admin/notification-deliveries", response_model=NotificationDeliveryList)
 def list_notification_deliveries(
     offset: int = Query(default=0, ge=0),

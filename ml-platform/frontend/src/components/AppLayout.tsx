@@ -122,7 +122,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const viewTabs = allViewTabs.filter((tab) => viewVisible(tab.id));
 
   const sideGroups: Record<ViewId, SideGroup[]> = {
-    portal: [],
+    // 门户首页本体保持无侧栏全宽；通知管理（个人通知入口，2026-12-14 用户
+    // 裁定归门户板块而非系统管理——通知是每用户个人数据）显示门户侧栏
+    portal: [
+      { label: zh ? "个人" : "Personal", items: [
+        { key: "/notifications", icon: <NotificationOutlined />, label: nav("notification_management") },
+      ] },
+    ],
     algo: [
       { label: zh ? "概览" : "Overview", items: [
         { key: "/algo", icon: <AppstoreOutlined />, label: nav("dashboard") },
@@ -388,9 +394,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* 中心布局：视图专属侧栏 + 主区（门户无侧栏，全宽） */}
+        {/* 中心布局：视图专属侧栏 + 主区（门户首页本体无侧栏全宽，
+            门户板块的子页如通知管理仍显示侧栏） */}
         <div className="v2-center">
-          {activeView !== "portal" && (
+          {(activeView !== "portal" || location.pathname !== "/") && (
           <aside className="v2-sidebar" data-testid="v2-sidebar">
             {(sideGroups[activeView] || []).map((group) => (
               <div key={group.label}>
