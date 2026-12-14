@@ -91,6 +91,9 @@ WEEK_TEST_MODULES: dict[int, list[str]] = {
         "test_wave2_fixes_20261128",
         # E13 场景矩阵端到端（S2b §7.5）：回退豁免/影子回放/发布回滚全链
         "test_e13_scenarios",
+        # 智能体技能管理（智能体中心 / 已安装技能，2026-12-14）：种子/CRUD/文件/
+        # 上传/规范校验/导出/仓库注册/依赖编排 全端点级
+        "test_agent_skills_api",
         "test_agents",
         "test_api_annotations",
         "test_schemas_validation",

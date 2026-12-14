@@ -31,7 +31,7 @@ const VIEW_ROUTES: Record<ViewId, string[]> = {
   // 通知管理为无侧栏独立页（铃铛弹层入口），与审批中心同归门户板块
   portal: ["/", "/notifications"],
   algo: ["/algo", "/projects", "/workspace", "/template", "/models", "/data", "/data-annotation", "/automl", "/training", "/orchestration", "/demo-loop", "/annotations", "/algorithms", "/api-marketplace", "/algo/drift", "/algo/release-governance"],
-  agent: ["/agent", "/knowledge-center", "/prompt-templates", "/knowledge", "/knowledge-graph", "/chat", "/agent/audit-qa"],
+  agent: ["/agent", "/knowledge-center", "/prompt-templates", "/knowledge", "/knowledge-graph", "/chat", "/agent/audit-qa", "/agent/skills"],
   quality: ["/quality"],
   infra: ["/infra", "/kubernetes", "/notebooks", "/images", "/cluster-governance", "/monitor", "/compute"],
   admin: ["/llm-gateway", "/admin/llm-usage", "/admin/users", "/admin/announcements", "/admin/audit", "/admin/agent-audit", "/admin/settings"],
@@ -195,6 +195,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         { key: "/chat", icon: <MessageOutlined />, label: nav("chat") },
         { key: "/knowledge-graph", icon: <ApartmentOutlined />, label: t.knowledge?.graph || "Graph" },
         { key: "/agent/audit-qa", icon: <AuditOutlined />, label: nav("audit_qa") },
+      ] },
+      { label: zh ? "技能" : "Skills", items: [
+        { key: "/agent/skills", icon: <AppstoreOutlined />, label: nav("agent_skills") },
       ] },
     ],
     infra: [
