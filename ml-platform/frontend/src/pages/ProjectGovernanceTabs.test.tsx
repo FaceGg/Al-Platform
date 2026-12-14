@@ -23,6 +23,7 @@ const governanceMocks = vi.hoisted(() => ({
 
 vi.mock("../api/securityNotifications", () => ({
   notificationsApi: governanceMocks,
+  NOTIFICATIONS_CHANGED_EVENT: "app:notifications-changed",
 }));
 
 describe("ProjectGovernanceTabs", () => {

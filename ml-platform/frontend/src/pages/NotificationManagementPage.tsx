@@ -16,7 +16,7 @@ import type { TableColumnsType } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AppLayout from "../components/AppLayout";
 import V2PageFrame from "../components/V2PageFrame";
-import { notificationsApi, type InAppNotification } from "../api/securityNotifications";
+import { notificationsApi, NOTIFICATIONS_CHANGED_EVENT, type InAppNotification } from "../api/securityNotifications";
 import { useI18n } from "../i18n";
 import { parseBackendTime } from "../utils/time";
 
@@ -62,6 +62,22 @@ export default function NotificationManagementPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  // 铃铛等其他视图变更通知（已读/未读/删除/恢复/彻底删除）→ 即时重载对齐
+  // （跳过自己发出的广播，避免自发自收覆盖本地乐观更新）
+  useEffect(() => {
+    const onNotificationsChanged = (event: Event) => {
+      if ((event as CustomEvent).detail?.source === "management") return;
+      void load();
+    };
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotificationsChanged);
+    return () => window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotificationsChanged);
+  }, [load]);
+
+  // 本端变更成功 → 广播给铃铛等其他视图（状态实时一致）
+  const broadcastChange = () => window.dispatchEvent(
+    new CustomEvent(NOTIFICATIONS_CHANGED_EVENT, { detail: { source: "management" } }),
+  );
+
   const counts = useMemo(() => ({
     all: items.filter((item) => !item.archived_at).length,
     archived: items.filter((item) => item.archived_at).length,
@@ -96,6 +112,7 @@ export default function NotificationManagementPage() {
     try {
       await action(notificationId);
       setItems(apply);
+      broadcastChange();
     } catch {
       message.error(copy.configurationFailed);
     } finally {
@@ -132,6 +149,7 @@ export default function NotificationManagementPage() {
       setSelectedKeys((current) => current.filter((key) => key !== id));
       setDetailItem((current) => (current?.id === id ? null : current));
       message.success(copy.purgeDone.replace("{count}", "1"));
+      broadcastChange();
     } catch {
       message.error(copy.configurationFailed);
     } finally {
@@ -156,6 +174,7 @@ export default function NotificationManagementPage() {
       const failed = results.filter((r) => r.status === "rejected").length;
       setItems(apply);
       setSelectedKeys([]);
+      broadcastChange();
       if (doneText && failed === 0) {
         message.success(doneText.replace("{count}", String(targets.length)));
       } else if (failed > 0) {
@@ -225,6 +244,22 @@ export default function NotificationManagementPage() {
     return item.read_at ? copy.read : copy.unread;
   };
 
+  /** 查看详细（2026-12-14 用户需求：未读消息打开详情即转为已读——与常规
+   *  通知中心一致）。仅未归档未读行触发；成功后行样式与抽屉状态同步更新，
+   *  并广播给铃铛（角标即时减一）。失败静默保持未读（可重试）。 */
+  const openDetail = (item: InAppNotification) => {
+    setDetailItem(item);
+    if (item.archived_at || item.read_at) return;
+    void notificationsApi.markRead(item.id).then(() => {
+      const readAt = new Date().toISOString();
+      setItems((current) => current.map((row) => (
+        row.id === item.id ? { ...row, read_at: readAt } : row
+      )));
+      setDetailItem((current) => (current?.id === item.id ? { ...current, read_at: readAt } : current));
+      broadcastChange();
+    }).catch(() => undefined);
+  };
+
   const columns: TableColumnsType<InAppNotification> = [
     {
       title: copy.severityColumn,
@@ -282,7 +317,7 @@ export default function NotificationManagementPage() {
             type="link"
             size="small"
             data-testid={`detail-${item.id}`}
-            onClick={() => setDetailItem(item)}
+            onClick={() => openDetail(item)}
           >
             {copy.viewDetail}
           </Button>

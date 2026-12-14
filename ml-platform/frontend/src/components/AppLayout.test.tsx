@@ -17,6 +17,7 @@ const apiMocks = vi.hoisted(() => ({ get: vi.fn() }));
 
 vi.mock("../api/securityNotifications", () => ({
   notificationsApi: notificationMocks,
+  NOTIFICATIONS_CHANGED_EVENT: "app:notifications-changed",
 }));
 vi.mock("../api/client", () => ({ default: apiMocks }));
 

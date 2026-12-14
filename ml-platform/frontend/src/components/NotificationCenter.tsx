@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Badge, Button, Divider, Empty, List, Popconfirm, Popover, Space, Spin, Tag, Tooltip, Typography } from "antd";
 import { BellOutlined, CheckOutlined, DeleteOutlined, SettingOutlined } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
-import { notificationsApi, type InAppNotification } from "../api/securityNotifications";
+import { notificationsApi, NOTIFICATIONS_CHANGED_EVENT, type InAppNotification } from "../api/securityNotifications";
 import { useI18n } from "../i18n";
 import { parseBackendTime } from "../utils/time";
 
@@ -33,6 +33,11 @@ export default function NotificationCenter() {
   const openRef = useRef(false);
   const generation = useRef(0);
   openRef.current = open;
+
+  // 本端变更成功 → 广播给通知管理页等其他视图（状态实时一致）
+  const broadcastChange = () => window.dispatchEvent(
+    new CustomEvent(NOTIFICATIONS_CHANGED_EVENT, { detail: { source: "bell" } }),
+  );
 
   const refreshUnreadCount = useCallback(async () => {
     if (unreadRequest.current) return;
@@ -72,14 +77,23 @@ export default function NotificationCenter() {
       void refreshUnreadCount();
       if (openRef.current) void loadNotifications();
     };
+    // 通知管理页等任一端变更通知（已读/未读/删除/恢复）→ 即时对齐角标与列表
+    // （跳过自己发出的广播，避免自发自收的重复请求）
+    const onNotificationsChanged = (event: Event) => {
+      if ((event as CustomEvent).detail?.source === "bell") return;
+      void refreshUnreadCount();
+      if (openRef.current) void loadNotifications();
+    };
     const timer = window.setInterval(refresh, 30_000);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotificationsChanged);
     return () => {
       generation.current += 1;
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotificationsChanged);
     };
   }, [loadNotifications, refreshUnreadCount]);
 
@@ -100,6 +114,7 @@ export default function NotificationCenter() {
         item.id === notificationId ? { ...item, read_at: result.read_at } : item
       )));
       await refreshUnreadCount();
+      broadcastChange();
     } catch {
       if (request === generation.current) setError(copy.loadFailed);
     } finally {
@@ -118,6 +133,7 @@ export default function NotificationCenter() {
       if (request !== generation.current) return;
       setItems((current) => current.filter((item) => item.id !== notificationId));
       await refreshUnreadCount();
+      broadcastChange();
     } catch {
       if (request === generation.current) setError(copy.loadFailed);
     } finally {
@@ -138,6 +154,7 @@ export default function NotificationCenter() {
         item.read_at ? item : { ...item, read_at: now }
       )));
       await refreshUnreadCount();
+      broadcastChange();
     } catch {
       if (request === generation.current) setError(copy.loadFailed);
     } finally {
@@ -155,6 +172,7 @@ export default function NotificationCenter() {
       // 列表只含未归档行，全部归档后即清空（归档行可在通知管理页恢复）
       setItems([]);
       await refreshUnreadCount();
+      broadcastChange();
     } catch {
       if (request === generation.current) setError(copy.loadFailed);
     } finally {

@@ -1,5 +1,11 @@
 import apiClient from "./client";
 
+/** 通知变更广播事件（2026-12-14 用户需求：铃铛「通知」与通知管理页两处视图
+ *  状态实时一致——任一端标记已读/未读/删除/恢复成功后广播，另一端即时刷新，
+ *  不再等 30s 轮询或重新打开）。 */
+export const NOTIFICATIONS_CHANGED_EVENT = "app:notifications-changed";
+
+
 export type ProjectRole = "owner" | "editor" | "operator" | "viewer";
 export type NotificationEndpointKind = "in_app" | "wecom" | "email" | "webhook" | "dingtalk" | "sms_gateway";
 export type NotificationSeverity = "info" | "warning" | "critical";

@@ -15,6 +15,7 @@ const notificationMocks = vi.hoisted(() => ({
 
 vi.mock("../api/securityNotifications", () => ({
   notificationsApi: notificationMocks,
+  NOTIFICATIONS_CHANGED_EVENT: "app:notifications-changed",
 }));
 
 // 通知管理入口用 useNavigate 跳转 /notifications：测试需包 Router
@@ -190,5 +191,31 @@ describe("NotificationCenter", () => {
     await waitFor(() => expect(screen.getByText("management-page")).toBeVisible());
     // 跳转后弹层关闭
     await waitFor(() => expect(screen.queryByText("Deployment failed")).not.toBeInTheDocument());
+  });
+
+  it("refreshes the unread badge when the management page broadcasts a change", async () => {
+    renderBell();
+    await screen.findByLabelText("Notifications (2 unread)");
+    expect(notificationMocks.getUnreadCount).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("app:notifications-changed"));
+    });
+    await waitFor(() => expect(notificationMocks.getUnreadCount).toHaveBeenCalledTimes(2));
+  });
+
+  it("broadcasts a change event after mark-all-read succeeds", async () => {
+    const dispatchSpy = vi.spyOn(window, "dispatchEvent");
+    renderBell();
+    fireEvent.click(await screen.findByLabelText("Notifications (2 unread)"));
+    await waitFor(() => expect(screen.getByText("Deployment failed")).toBeVisible());
+
+    fireEvent.click(screen.getByTestId("mark-all-read"));
+
+    await waitFor(() => expect(notificationMocks.markAllRead).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(dispatchSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "app:notifications-changed" }),
+    ));
+    dispatchSpy.mockRestore();
   });
 });

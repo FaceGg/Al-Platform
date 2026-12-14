@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { LangProvider } from "../i18n";
 import NotificationManagementPage from "./NotificationManagementPage";
@@ -16,7 +16,10 @@ const apiMocks = vi.hoisted(() => ({
   unarchiveAll: vi.fn(),
 }));
 
-vi.mock("../api/securityNotifications", () => ({ notificationsApi: apiMocks }));
+vi.mock("../api/securityNotifications", () => ({
+  notificationsApi: apiMocks,
+  NOTIFICATIONS_CHANGED_EVENT: "app:notifications-changed",
+}));
 vi.mock("../components/AppLayout", () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
@@ -189,21 +192,53 @@ describe("NotificationManagementPage", () => {
     expect(screen.getByText("Deleted (0)")).toBeVisible();
   });
 
-  it("opens a right-side detail drawer and closes it via the close button", async () => {
+  it("opens a right-side detail drawer, marks unread as read, closes via X", async () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("Unread info")).toBeVisible());
 
+    // 未读行：查看即已读
     fireEvent.click(screen.getByTestId("detail-notice-1"));
-
     const drawer = await screen.findByTestId("notification-detail-drawer");
     expect(drawer).toBeVisible();
     expect(within(drawer).getByText("Notification detail")).toBeVisible();
-    // 完整内容（不做省略）
     expect(within(drawer).getByText("First body")).toBeVisible();
     expect(within(drawer).getByText("notification.api.unread.own")).toBeVisible();
+    await waitFor(() => expect(apiMocks.markRead).toHaveBeenCalledWith("notice-1"));
+    // 抽屉状态实时转已读
+    await waitFor(() => expect(within(drawer).getAllByText("Read").length).toBeGreaterThan(0));
 
     fireEvent.click(within(drawer).getByRole("button", { name: /close/i }));
     await waitFor(() => expect(screen.queryByTestId("notification-detail-drawer")).not.toBeVisible());
+
+    // 已读行：查看不重复标已读
+    fireEvent.click(screen.getByTestId("detail-notice-2"));
+    await waitFor(() => expect(screen.getAllByTestId(/^detail-/).length).toBeGreaterThan(0));
+    expect(apiMocks.markRead).not.toHaveBeenCalledWith("notice-2");
+    fireEvent.click(within(screen.getByTestId("notification-detail-drawer")).getByRole("button", { name: /close/i }));
+  });
+
+  it("reloads rows when the bell broadcasts a change event", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByText("Unread info")).toBeVisible());
+    expect(apiMocks.listInAppNotifications).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("app:notifications-changed"));
+    });
+    await waitFor(() => expect(apiMocks.listInAppNotifications).toHaveBeenCalledTimes(2));
+  });
+
+  it("broadcasts a change event after row mutations", async () => {
+    const dispatchSpy = vi.spyOn(window, "dispatchEvent");
+    renderPage();
+    await waitFor(() => expect(screen.getByText("Unread info")).toBeVisible());
+
+    fireEvent.click(screen.getByTestId("mark-read-notice-1"));
+    await waitFor(() => expect(apiMocks.markRead).toHaveBeenCalledWith("notice-1"));
+    await waitFor(() => expect(dispatchSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "app:notifications-changed" }),
+    ));
+    dispatchSpy.mockRestore();
   });
 
   it("supports multi-select with a batch bar and batch mark read", async () => {
