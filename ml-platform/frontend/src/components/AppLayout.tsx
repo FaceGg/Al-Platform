@@ -28,7 +28,8 @@ interface SideGroup { label: string; items: SideEntry[] }
 
 /** Route prefix -> owning view. Longest prefix wins when resolving. */
 const VIEW_ROUTES: Record<ViewId, string[]> = {
-  portal: ["/"],
+  // 通知管理为无侧栏独立页（铃铛弹层入口），与审批中心同归门户板块
+  portal: ["/", "/notifications"],
   algo: ["/algo", "/projects", "/workspace", "/template", "/models", "/data", "/data-annotation", "/automl", "/training", "/orchestration", "/demo-loop", "/annotations", "/algorithms", "/api-marketplace", "/algo/drift", "/algo/release-governance"],
   agent: ["/agent", "/knowledge-center", "/prompt-templates", "/knowledge", "/knowledge-graph", "/chat", "/agent/audit-qa"],
   quality: ["/quality"],

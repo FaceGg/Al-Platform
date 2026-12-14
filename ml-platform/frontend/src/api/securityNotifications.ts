@@ -331,6 +331,30 @@ export const notificationsApi = {
     return { updated: typeof value.updated === "number" ? value.updated : 0 };
   },
 
+  async archiveAll(): Promise<{ updated: number }> {
+    const response = await apiClient.post("/notifications/archive-all");
+    const value = objectValue(response.data);
+    return { updated: typeof value.updated === "number" ? value.updated : 0 };
+  },
+
+  async unarchiveAll(): Promise<{ updated: number }> {
+    const response = await apiClient.post("/notifications/unarchive-all");
+    const value = objectValue(response.data);
+    return { updated: typeof value.updated === "number" ? value.updated : 0 };
+  },
+
+  async markUnread(notificationId: string): Promise<{ id: string; read_at: string | null }> {
+    const response = await apiClient.patch(`/notifications/${notificationId}/unread`);
+    const value = objectValue(response.data);
+    return { id: stringValue(value.id), read_at: optionalString(value.read_at) };
+  },
+
+  async restore(notificationId: string): Promise<{ id: string; archived_at: string | null }> {
+    const response = await apiClient.patch(`/notifications/${notificationId}/restore`);
+    const value = objectValue(response.data);
+    return { id: stringValue(value.id), archived_at: optionalString(value.archived_at) };
+  },
+
   async archive(notificationId: string): Promise<{ id: string; archived_at: string | null }> {
     const response = await apiClient.patch(`/notifications/${notificationId}/archive`);
     const value = objectValue(response.data);

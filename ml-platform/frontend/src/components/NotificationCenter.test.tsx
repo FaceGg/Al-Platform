@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { LangProvider } from "../i18n";
 import NotificationCenter from "./NotificationCenter";
 
@@ -9,11 +10,17 @@ const notificationMocks = vi.hoisted(() => ({
   markRead: vi.fn(),
   markAllRead: vi.fn(),
   archive: vi.fn(),
+  archiveAll: vi.fn(),
 }));
 
 vi.mock("../api/securityNotifications", () => ({
   notificationsApi: notificationMocks,
 }));
+
+// 通知管理入口用 useNavigate 跳转 /notifications：测试需包 Router
+function renderBell(children: React.ReactElement = <NotificationCenter />) {
+  return render(<LangProvider><MemoryRouter>{children}</MemoryRouter></LangProvider>);
+}
 
 describe("NotificationCenter", () => {
   afterEach(() => {
@@ -46,11 +53,12 @@ describe("NotificationCenter", () => {
       id: "notice-1",
       archived_at: "2026-07-28T10:01:00Z",
     });
+    notificationMocks.archiveAll.mockReset().mockResolvedValue({ updated: 1 });
   });
 
   it("refreshes unread notifications while visible and stops after unmount", async () => {
     vi.useFakeTimers();
-    const view = render(<LangProvider><NotificationCenter /></LangProvider>);
+    const view = renderBell();
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     notificationMocks.getUnreadCount.mockReset().mockResolvedValue(3);
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
@@ -63,7 +71,7 @@ describe("NotificationCenter", () => {
   });
 
   it("refreshes the open list without clearing it or overlapping requests", async () => {
-    render(<LangProvider><NotificationCenter /></LangProvider>);
+    renderBell();
     const trigger = await screen.findByLabelText("Notifications (2 unread)");
     fireEvent.click(trigger);
     await waitFor(() => expect(notificationMocks.listInAppNotifications).toHaveBeenCalledTimes(1));
@@ -80,7 +88,7 @@ describe("NotificationCenter", () => {
   });
 
   it("shows unread count and marks one notification read", async () => {
-    render(<LangProvider><NotificationCenter /></LangProvider>);
+    renderBell();
 
     const trigger = await screen.findByLabelText("Notifications (2 unread)");
     fireEvent.click(trigger);
@@ -95,7 +103,7 @@ describe("NotificationCenter", () => {
   });
 
   it("marks every notification read with one call and clears the unread tag", async () => {
-    render(<LangProvider><NotificationCenter /></LangProvider>);
+    renderBell();
 
     const trigger = await screen.findByLabelText("Notifications (2 unread)");
     fireEvent.click(trigger);
@@ -116,7 +124,7 @@ describe("NotificationCenter", () => {
     notificationMocks.listInAppNotifications.mockReturnValueOnce(
       new Promise<{ items: never[]; total: number }>((resolve) => { resolveList = resolve; }),
     );
-    const view = render(<LangProvider><NotificationCenter /></LangProvider>);
+    const view = renderBell();
     fireEvent.click(screen.getByRole("button"));
     view.unmount();
     await act(async () => {
@@ -128,7 +136,7 @@ describe("NotificationCenter", () => {
   });
 
   it("keeps concurrent count and list responses and preserves the list on refresh failure", async () => {
-    render(<LangProvider><NotificationCenter /></LangProvider>);
+    renderBell();
     fireEvent.click(await screen.findByLabelText("Notifications (2 unread)"));
     await waitFor(() => expect(screen.getByText("Deployment failed")).toBeVisible());
     let resolveCount!: (count: number) => void;
@@ -149,5 +157,38 @@ describe("NotificationCenter", () => {
     notificationMocks.getUnreadCount.mockRejectedValueOnce(new Error("offline"));
     await act(async () => { fireEvent.focus(window); });
     expect(screen.getByLabelText("Notifications (7 unread)")).toBeInTheDocument();
+  });
+
+  it("deletes every notification with one confirmed call and clears the list", async () => {
+    renderBell();
+
+    fireEvent.click(await screen.findByLabelText("Notifications (2 unread)"));
+    await waitFor(() => expect(screen.getByText("Deployment failed")).toBeVisible());
+
+    fireEvent.click(screen.getByTestId("archive-all"));
+    // Popconfirm 二次确认（确认按钮带 testid，避免与行内按钮同名冲突）
+    fireEvent.click(await screen.findByTestId("confirm-archive-all"));
+
+    await waitFor(() => expect(notificationMocks.archiveAll).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText("Deployment failed")).not.toBeInTheDocument());
+    await waitFor(() => expect(notificationMocks.getUnreadCount).toHaveBeenCalledTimes(2));
+  });
+
+  it("opens notification management from the popover footer link", async () => {
+    renderBell(
+      <Routes>
+        <Route path="*" element={<NotificationCenter />} />
+        <Route path="/notifications" element={<div>management-page</div>} />
+      </Routes>,
+    );
+
+    fireEvent.click(await screen.findByLabelText("Notifications (2 unread)"));
+    await waitFor(() => expect(screen.getByText("Deployment failed")).toBeVisible());
+
+    fireEvent.click(screen.getByTestId("manage-notifications"));
+
+    await waitFor(() => expect(screen.getByText("management-page")).toBeVisible());
+    // 跳转后弹层关闭
+    await waitFor(() => expect(screen.queryByText("Deployment failed")).not.toBeInTheDocument());
   });
 });

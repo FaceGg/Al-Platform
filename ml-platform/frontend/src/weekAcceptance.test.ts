@@ -40,6 +40,7 @@ const weekTestFiles: Record<number | string, string[]> = {
   10: [
     "./api/securityNotifications.test.ts",
     "./components/NotificationCenter.test.tsx",
+    "./pages/NotificationManagementPage.test.tsx",
     "./pages/ProjectDetailPage.test.tsx",
     "./pages/ProjectGovernanceTabs.test.tsx",
   ],

@@ -856,6 +856,45 @@ def mark_all_notifications_read(
     return {"updated": updated}
 
 
+@router.post("/api/notifications/archive-all")
+def archive_all_notifications(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """一键删除：把当前用户全部未归档通知归档（2026-12-14 用户需求——通知
+    管理入口配套操作）。归档即前端语义里的「删除」，可在通知管理页恢复；
+    只动收件人自己的行，他人的行不触碰。"""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    updated = (
+        db.query(InAppNotification)
+        .filter(
+            InAppNotification.recipient_user_id == current_user.id,
+            InAppNotification.archived_at.is_(None),
+        )
+        .update({InAppNotification.archived_at: now}, synchronize_session=False)
+    )
+    db.commit()
+    return {"updated": updated}
+
+
+@router.post("/api/notifications/unarchive-all")
+def unarchive_all_notifications(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """恢复全部：把当前用户全部已归档（已删除）通知恢复回收件箱。"""
+    updated = (
+        db.query(InAppNotification)
+        .filter(
+            InAppNotification.recipient_user_id == current_user.id,
+            InAppNotification.archived_at.is_not(None),
+        )
+        .update({InAppNotification.archived_at: None}, synchronize_session=False)
+    )
+    db.commit()
+    return {"updated": updated}
+
+
 def _recipient_notification(
     db: Session,
     notification_id: UUID,
@@ -888,6 +927,20 @@ def mark_notification_read(
     return {"id": notification.id, "read_at": notification.read_at}
 
 
+@router.patch("/api/notifications/{notification_id}/unread")
+def mark_notification_unread(
+    notification_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    notification = _recipient_notification(db, notification_id, current_user.id)
+    if notification.read_at is not None:
+        notification.read_at = None
+        db.commit()
+        db.refresh(notification)
+    return {"id": notification.id, "read_at": notification.read_at}
+
+
 @router.patch("/api/notifications/{notification_id}/archive")
 def archive_notification(
     notification_id: UUID,
@@ -897,6 +950,20 @@ def archive_notification(
     notification = _recipient_notification(db, notification_id, current_user.id)
     if notification.archived_at is None:
         notification.archived_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.commit()
+        db.refresh(notification)
+    return {"id": notification.id, "archived_at": notification.archived_at}
+
+
+@router.patch("/api/notifications/{notification_id}/restore")
+def restore_notification(
+    notification_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    notification = _recipient_notification(db, notification_id, current_user.id)
+    if notification.archived_at is not None:
+        notification.archived_at = None
         db.commit()
         db.refresh(notification)
     return {"id": notification.id, "archived_at": notification.archived_at}

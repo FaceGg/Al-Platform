@@ -74,6 +74,7 @@ const QualityIqcPage = lazy(() => import("./pages/QualityIqcPage"));
 const HelpCenterPage = lazy(() => import("./pages/HelpCenterPage"));
 const ApprovalCenterPage = lazy(() => import("./pages/ApprovalCenterPage"));
 const AgentActionAuditPage = lazy(() => import("./pages/AgentActionAuditPage"));
+const NotificationManagementPage = lazy(() => import("./pages/NotificationManagementPage"));
 
 const LIGHT_TOKENS = {
   // 主色对齐 v2-btn.primary（浅色主题 --v2-blue 渐变起点 #1a6fc4），
@@ -197,6 +198,7 @@ function AppContent() {
             <Route path="/algo/release-governance" element={<ProtectedRoute><PageErrorBoundary pageName="发布治理与影子"><ReleaseGovernancePage /></PageErrorBoundary></ProtectedRoute>} />
             <Route path="/help" element={<ProtectedRoute><HelpCenterPage /></ProtectedRoute>} />
             <Route path="/approvals" element={<ProtectedRoute><PageErrorBoundary pageName="审批中心"><ApprovalCenterPage /></PageErrorBoundary></ProtectedRoute>} />
+            <Route path="/notifications" element={<ProtectedRoute><PageErrorBoundary pageName="通知管理"><NotificationManagementPage /></PageErrorBoundary></ProtectedRoute>} />
             <Route path="/admin/agent-audit" element={<ProtectedRoute><PageErrorBoundary pageName="动作审计"><AgentActionAuditPage /></PageErrorBoundary></ProtectedRoute>} />
             <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

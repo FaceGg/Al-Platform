@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Badge, Button, Empty, List, Popover, Spin, Tag, Tooltip, Typography } from "antd";
-import { BellOutlined, CheckOutlined, DeleteOutlined } from "@ant-design/icons";
+import { Alert, Badge, Button, Divider, Empty, List, Popconfirm, Popover, Space, Spin, Tag, Tooltip, Typography } from "antd";
+import { BellOutlined, CheckOutlined, DeleteOutlined, SettingOutlined } from "@ant-design/icons";
+import { useNavigate } from "react-router-dom";
 import { notificationsApi, type InAppNotification } from "../api/securityNotifications";
 import { useI18n } from "../i18n";
 import { parseBackendTime } from "../utils/time";
@@ -19,6 +20,7 @@ function formattedTime(value: string | null): string {
 export default function NotificationCenter() {
   const { t } = useI18n();
   const copy = t.securityNotifications;
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [items, setItems] = useState<InAppNotification[]>([]);
@@ -143,6 +145,23 @@ export default function NotificationCenter() {
     }
   };
 
+  const archiveAll = async () => {
+    if (listRequest.current || mutationRequest.current) return;
+    mutationRequest.current = true;
+    const request = generation.current;
+    try {
+      await notificationsApi.archiveAll();
+      if (request !== generation.current) return;
+      // 列表只含未归档行，全部归档后即清空（归档行可在通知管理页恢复）
+      setItems([]);
+      await refreshUnreadCount();
+    } catch {
+      if (request === generation.current) setError(copy.loadFailed);
+    } finally {
+      mutationRequest.current = false;
+    }
+  };
+
   const triggerLabel = useMemo(
     () => copy.notificationAriaLabel.replace("{count}", String(unreadCount)),
     [copy.notificationAriaLabel, unreadCount],
@@ -152,15 +171,35 @@ export default function NotificationCenter() {
     <div style={{ width: 360, maxWidth: "calc(100vw - 32px)" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <Typography.Text strong>{copy.notifications}</Typography.Text>
-        <Button
-          size="small"
-          type="link"
-          disabled={unreadCount === 0 || loading || workingId !== null}
-          onClick={() => void markAllRead()}
-          data-testid="mark-all-read"
-        >
-          {copy.markAllRead}
-        </Button>
+        <Space size={4}>
+          <Button
+            size="small"
+            type="link"
+            disabled={unreadCount === 0 || loading || workingId !== null}
+            onClick={() => void markAllRead()}
+            data-testid="mark-all-read"
+          >
+            {copy.markAllRead}
+          </Button>
+          <Popconfirm
+            title={copy.confirmArchiveAll}
+            okText={copy.confirmDelete}
+            cancelText={copy.cancel}
+            okButtonProps={{ danger: true, "data-testid": "confirm-archive-all" }}
+            onConfirm={() => void archiveAll()}
+            disabled={items.length === 0 || loading || workingId !== null}
+          >
+            <Button
+              size="small"
+              type="link"
+              danger
+              disabled={items.length === 0 || loading || workingId !== null}
+              data-testid="archive-all"
+            >
+              {copy.archiveAll}
+            </Button>
+          </Popconfirm>
+        </Space>
       </div>
       {/* 通知多时一屏放不下：列表区限高滚动，不整屏展开 */}
       <div style={{ marginTop: 12, maxHeight: "55vh", overflowY: "auto" }}>
@@ -207,6 +246,23 @@ export default function NotificationCenter() {
             )}
           />
         ) : null}
+      </div>
+      {/* 底部固定入口：全部已读/全部删除只做批量快捷操作，全量管理
+          （标记未读、恢复等）进「通知管理」页（2026-12-14 用户需求） */}
+      <Divider style={{ margin: "4px 0 8px" }} />
+      <div style={{ textAlign: "center" }}>
+        <Button
+          type="link"
+          size="small"
+          icon={<SettingOutlined />}
+          data-testid="manage-notifications"
+          onClick={() => {
+            setOpen(false);
+            navigate("/notifications");
+          }}
+        >
+          {copy.manageNotifications}
+        </Button>
       </div>
     </div>
   );

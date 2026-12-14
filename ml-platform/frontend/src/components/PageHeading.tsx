@@ -83,6 +83,7 @@ export const NAV_FALLBACK: Record<string, { zh: string; en: string }> = {
   quality_iqc: { zh: "来料检验与 SCAR", en: "IQC & SCAR" },
   help_center: { zh: "帮助中心", en: "Help Center" },
   approvals: { zh: "审批中心", en: "Approval Center" },
+  notification_management: { zh: "通知管理", en: "Notifications" },
 };
 
 export function navTitle(t: unknown, key: string, zh: boolean): string {

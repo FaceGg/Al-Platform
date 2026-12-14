@@ -691,6 +691,156 @@ class TestNotificationAPI(unittest.TestCase):
         self.assertEqual(unread.status_code, 200, unread.text)
         self.assertEqual(unread.json()["count"], 0)
 
+    def test_archive_all_only_touches_own_unarchived_rows(self):
+        own_unread = InAppNotification(
+            recipient_user_id=self.users["owner"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.archiveall.own",
+            severity="warning",
+            title="Own unread",
+            body="Owner unread",
+            payload={"safe": True},
+        )
+        own_already_archived = InAppNotification(
+            recipient_user_id=self.users["owner"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.archiveall.archived",
+            severity="warning",
+            title="Own archived",
+            body="Owner archived",
+            payload={"safe": True},
+            archived_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        )
+        other_unread = InAppNotification(
+            recipient_user_id=self.users["editor"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.archiveall.other",
+            severity="warning",
+            title="Other unread",
+            body="Editor unread",
+            payload={"safe": True},
+        )
+        self.db.add_all((own_unread, own_already_archived, other_unread))
+        self.db.commit()
+
+        response = self.client.post("/api/notifications/archive-all")
+        self.assertEqual(response.status_code, 200, response.text)
+        # 套件内其他用例可能给 owner 留下额外未归档行——只断言「至少覆盖本用例这条」
+        self.assertGreaterEqual(response.json()["updated"], 1)
+
+        self.db.expire_all()
+        self.assertIsNotNone(
+            self.db.query(InAppNotification).get(own_unread.id).archived_at
+        )
+        # 已归档行保持归档（时间不被改写）、他人的行不被触碰
+        self.assertIsNotNone(
+            self.db.query(InAppNotification).get(own_already_archived.id).archived_at
+        )
+        self.assertIsNone(
+            self.db.query(InAppNotification).get(other_unread.id).archived_at
+        )
+
+        unread = self.client.get("/api/notifications/unread-count")
+        self.assertEqual(unread.status_code, 200, unread.text)
+        # 全部归档后未读数归零（未读口径排除归档行）
+        self.assertEqual(unread.json()["count"], 0)
+
+    def test_unarchive_all_restores_only_own_archived_rows(self):
+        own_archived = InAppNotification(
+            recipient_user_id=self.users["owner"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.unarchiveall.own",
+            severity="info",
+            title="Own archived",
+            body="Owner archived",
+            payload={"safe": True},
+            archived_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        )
+        other_archived = InAppNotification(
+            recipient_user_id=self.users["editor"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.unarchiveall.other",
+            severity="info",
+            title="Other archived",
+            body="Editor archived",
+            payload={"safe": True},
+            archived_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        )
+        self.db.add_all((own_archived, other_archived))
+        self.db.commit()
+
+        response = self.client.post("/api/notifications/unarchive-all")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertGreaterEqual(response.json()["updated"], 1)
+
+        self.db.expire_all()
+        self.assertIsNone(
+            self.db.query(InAppNotification).get(own_archived.id).archived_at
+        )
+        self.assertIsNotNone(
+            self.db.query(InAppNotification).get(other_archived.id).archived_at
+        )
+
+    def test_mark_unread_and_restore_are_recipient_scoped_and_idempotent(self):
+        own = InAppNotification(
+            recipient_user_id=self.users["owner"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.unread.own",
+            severity="info",
+            title="Own toggling",
+            body="Owner toggling",
+            payload={"safe": True},
+        )
+        other = InAppNotification(
+            recipient_user_id=self.users["editor"].id,
+            project_id=self.project.id,
+            event_id=uuid.uuid4(),
+            event_type="notification.api.unread.other",
+            severity="info",
+            title="Other toggling",
+            body="Editor toggling",
+            payload={"safe": True},
+        )
+        self.db.add_all((own, other))
+        self.db.commit()
+
+        # 标记未读：只能动自己的行
+        foreign = self.client.patch(f"/api/notifications/{other.id}/unread")
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+
+        read = self.client.patch(f"/api/notifications/{own.id}/read")
+        self.assertEqual(read.status_code, 200, read.text)
+        self.assertIsNotNone(read.json()["read_at"])
+        unread = self.client.patch(f"/api/notifications/{own.id}/unread")
+        self.assertEqual(unread.status_code, 200, unread.text)
+        self.assertIsNone(unread.json()["read_at"])
+        self.db.expire_all()
+        self.assertIsNone(self.db.query(InAppNotification).get(own.id).read_at)
+        # 幂等：未读行再标记未读仍 200 且不产生副作用
+        unread_again = self.client.patch(f"/api/notifications/{own.id}/unread")
+        self.assertEqual(unread_again.status_code, 200, unread_again.text)
+        self.assertIsNone(unread_again.json()["read_at"])
+
+        # 恢复：只能动自己的行；未归档行恢复幂等
+        foreign_restore = self.client.patch(f"/api/notifications/{other.id}/restore")
+        self.assertEqual(foreign_restore.status_code, 404, foreign_restore.text)
+        restore_live = self.client.patch(f"/api/notifications/{own.id}/restore")
+        self.assertEqual(restore_live.status_code, 200, restore_live.text)
+        self.assertIsNone(restore_live.json()["archived_at"])
+
+        self.client.patch(f"/api/notifications/{own.id}/archive")
+        restore = self.client.patch(f"/api/notifications/{own.id}/restore")
+        self.assertEqual(restore.status_code, 200, restore.text)
+        self.assertIsNone(restore.json()["archived_at"])
+        self.db.expire_all()
+        self.assertIsNone(self.db.query(InAppNotification).get(own.id).archived_at)
+
     def test_endpoint_test_uses_safe_response_and_admin_retry_is_audited(self):
         endpoint = self._create_endpoint("testable-endpoint")
         tested = self.client.post(
