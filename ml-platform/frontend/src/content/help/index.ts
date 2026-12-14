@@ -35,6 +35,7 @@ import qualityIqcMd from "./quality-iqc.md?raw";
 import releaseGovernanceMd from "./release-governance.md?raw";
 import auditQaMd from "./audit-qa.md?raw";
 import labelQualityMd from "./label-quality.md?raw";
+import agentSkillsMd from "./agent-skills.md?raw";
 
 export interface HelpChapter {
   id: string;
@@ -269,6 +270,14 @@ export const HELP_CHAPTERS: HelpChapter[] = [
     order: 31,
     md: labelQualityMd,
     navPrefixes: ["/data-annotation"],
+  },
+  {
+    id: "agent-skills",
+    titleZh: "已安装技能",
+    titleEn: "Installed skills",
+    order: 32,
+    md: agentSkillsMd,
+    navPrefixes: ["/agent/skills"],
   },
   {
     id: "closed-loop-demo",

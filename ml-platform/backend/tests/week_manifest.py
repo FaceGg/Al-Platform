@@ -92,8 +92,10 @@ WEEK_TEST_MODULES: dict[int, list[str]] = {
         # E13 场景矩阵端到端（S2b §7.5）：回退豁免/影子回放/发布回滚全链
         "test_e13_scenarios",
         # 智能体技能管理（智能体中心 / 已安装技能，2026-12-14）：种子/CRUD/文件/
-        # 上传/规范校验/导出/仓库注册/依赖编排 全端点级
+        # 上传/规范校验/导出/仓库注册/收藏/依赖编排 全端点级
         "test_agent_skills_api",
+        # 智能体技能管理迁移合同 _121/_122：链路/零漂移/降级保留技能行/再升级回填
+        "test_agent_skills_migrations",
         "test_agents",
         "test_api_annotations",
         "test_schemas_validation",

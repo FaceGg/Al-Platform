@@ -16,6 +16,10 @@ import textwrap
 
 REPOSITORY_NAME = "2026K-04 工业技能库"
 
+# 目录版本：新增种子技能时递增，并在条目上标注 seed_version。播种只补装
+# 「seed_version > 仓库已播种版本」的条目——用户卸载过的条目不会被装回。
+SEED_CATALOG_VERSION = 1
+
 
 def _md(body: str) -> str:
     return textwrap.dedent(body).strip() + "\n"
@@ -425,6 +429,7 @@ REPOSITORY_CATALOG = [
         "tags": tags,
         "author": "平台工程组",
         "provider": "中汽智造",
+        "seed_version": SEED_CATALOG_VERSION,
         "skill_md": _SKILL_MD[name],
         "files": dict(_SKILL_FILES.get(name, {})),
     }
@@ -484,11 +489,16 @@ REPOSITORY_CATALOG = [
 
 
 def ensure_default_repository(db) -> object:
-    """幂等播种：无仓库则建仓并把 catalog 全量安装为技能（source_type=repo）。
+    """幂等播种：无仓库则建仓，并补装「目录版本 > 仓库已播种版本」的条目。
 
-    已存在的技能按 name 跳过（不覆盖用户在本地可能做过的修改）；仓库存在但
-    catalog 缺新条目时只补装缺失项。返回仓库行。
+    版本化播种保证两件事：① 首次访问把整目录装为技能（source_type=repo）；
+    ② 目录日后新增条目（递增 SEED_CATALOG_VERSION 并在条目标注 seed_version）
+    时老部署自动补装。用户卸载过的条目 seed_version 不大于已播种版本，不会
+    被重新装回（2026-12-14 整体测试发现并修复：旧实现每次列表都补装缺失项，
+    卸载形同失效）。并发首访撞唯一键时回滚后复用已存在的行。返回仓库行。
     """
+    from sqlalchemy.exc import IntegrityError
+
     from app.models.agent_skill import AgentSkill, AgentSkillRepository
 
     repo = db.query(AgentSkillRepository).filter_by(name=REPOSITORY_NAME).first()
@@ -498,16 +508,29 @@ def ensure_default_repository(db) -> object:
             description="平台内置工业技能目录：治理、工程、知识、数据、运维与质检六域。",
             provider="中汽智造",
             catalog=REPOSITORY_CATALOG,
+            seeded_version=0,
         )
         db.add(repo)
-        db.flush()
+        try:
+            db.commit()
+        except IntegrityError:
+            # 并发首访：另一个请求先建了仓库，复用它
+            db.rollback()
+            repo = db.query(AgentSkillRepository).filter_by(name=REPOSITORY_NAME).first()
+            if repo is None:
+                return None
+        db.refresh(repo)
+
+    seeded = int(repo.seeded_version or 0)
+    if seeded >= SEED_CATALOG_VERSION:
+        return repo
 
     existing_names = {
         row.name
-        for row in db.query(AgentSkill).filter(AgentSkill.repo_id == repo.id).all()
+        for row in db.query(AgentSkill.name).all()
     }
     for entry in REPOSITORY_CATALOG:
-        if entry["name"] in existing_names:
+        if int(entry.get("seed_version", 1)) <= seeded or entry["name"] in existing_names:
             continue
         db.add(
             AgentSkill(
@@ -526,5 +549,9 @@ def ensure_default_repository(db) -> object:
                 files=dict(entry["files"]),
             )
         )
-    db.commit()
+    repo.seeded_version = SEED_CATALOG_VERSION
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
     return repo

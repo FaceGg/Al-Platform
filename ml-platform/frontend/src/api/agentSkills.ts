@@ -1,7 +1,8 @@
 import apiClient from "./client";
 
 /** 智能体技能管理（智能体中心 / 已安装技能，2026-12-14）。
- *  后端契约见 backend/app/api/agent_skills.py：读=登录用户，写=admin。 */
+ *  后端契约见 backend/app/api/agent_skills.py：读=登录用户，写=admin，收藏=个人数据。
+ *  错误统一为 {code: "SKILL_*", message}，由 i18n apiErrors 本地化。 */
 
 export interface AgentSkill {
   id: string;
@@ -17,6 +18,8 @@ export interface AgentSkill {
   source_type: "created" | "repo" | "upload";
   source_detail: string;
   enabled: boolean;
+  /** 当前用户是否收藏（★，按用户隔离） */
+  favorite: boolean;
   file_count: number;
   total_size: number;
   created_by: string;
@@ -75,18 +78,6 @@ export interface SkillCreatePayload {
   skill_md?: string;
 }
 
-export interface SkillUpdatePayload {
-  description?: string;
-  version?: string;
-  safety_level?: string;
-  category?: string;
-  tags?: string[];
-  author?: string;
-  provider?: string;
-  skill_md?: string;
-  enabled?: boolean;
-}
-
 export interface DependencyEdge {
   from: string;
   to: string;
@@ -97,18 +88,23 @@ export interface DependencyGraph {
   nodes: { name: string; version: string; category: string; dependencies: string[] }[];
   edges: DependencyEdge[];
   missing: string[];
+  /** 缺失依赖名 → 能安装它的仓库目录 */
+  missing_sources: Record<string, { repo_id: string; repo_name: string; version: string }[]>;
   cycles: string[][];
+  /** 处于环上或依赖环的技能 */
+  cyclic: string[];
+  /** 拓扑序：被依赖者在前（推荐安装/加载顺序） */
+  order: string[];
 }
 
-export interface SkillsBundle {
-  format: "agent-skills-bundle";
-  format_version: number;
-  exported_at: string;
-  skills: AgentSkill[];
+/** 上传结果：技能 + 被跳过的文件 + 被剥离的包裹目录 */
+export interface UploadResult extends AgentSkill {
+  skipped: { path: string; reason: "binary" | "too_large" | "ignored" }[];
+  wrapper: string | null;
 }
 
-export async function listSkills(q = ""): Promise<AgentSkill[]> {
-  const res = await apiClient.get("/agent-skills", { params: q ? { q } : undefined });
+export async function listSkills(): Promise<AgentSkill[]> {
+  const res = await apiClient.get("/agent-skills");
   return res.data;
 }
 
@@ -117,13 +113,12 @@ export async function createSkill(payload: SkillCreatePayload): Promise<AgentSki
   return res.data;
 }
 
-export async function updateSkill(id: string, payload: SkillUpdatePayload): Promise<AgentSkill> {
-  const res = await apiClient.patch(`/agent-skills/${id}`, payload);
-  return res.data;
-}
-
 export async function uninstallSkill(id: string): Promise<void> {
   await apiClient.delete(`/agent-skills/${id}`);
+}
+
+export async function setFavorite(id: string, favorite: boolean): Promise<void> {
+  await apiClient.put(`/agent-skills/${id}/favorite`, { favorite });
 }
 
 export async function listRepositories(): Promise<SkillRepository[]> {
@@ -161,29 +156,35 @@ export async function validateSkill(id: string): Promise<ValidationResult> {
   return res.data;
 }
 
-export async function batchExport(ids: string[]): Promise<SkillsBundle> {
-  const res = await apiClient.post("/agent-skills/batch-export", { ids });
-  return res.data;
-}
-
 export async function getDependencyGraph(): Promise<DependencyGraph> {
   const res = await apiClient.get("/agent-skills/dependencies");
   return res.data;
 }
 
-/** 上传技能：多文件 + 相对路径；targetName 为目标技能名（存在则合并）。
- *  手动读取 File 后走 FormData，避免 multipart 边界被 axios 预设头破坏。 */
+/** 导出技能包（zip：每个技能一个文件夹 + manifest.json）。出错时响应体也是 Blob，
+ *  调用方先经 normalizeBlobError 还原再交给 formatApiError。 */
+export async function exportSkillsZip(ids: string[]): Promise<Blob> {
+  const res = await apiClient.post(
+    "/agent-skills/batch-export",
+    { ids, format: "zip" },
+    { responseType: "blob" },
+  );
+  return res.data as Blob;
+}
+
+/** 上传技能：多文件 + 相对路径；targetName 为目标技能名（已存在则合并）。
+ *  逐项 append 到同一个 FormData（paths 与 files 各自保持顺序，后端按同名字段配对）。 */
 export async function uploadSkillFiles(
   targetName: string,
   description: string,
   items: { path: string; file: File }[],
-): Promise<AgentSkill> {
+): Promise<UploadResult> {
   const form = new FormData();
   form.append("name", targetName);
   form.append("description", description);
   for (const item of items) {
     form.append("paths", item.path);
-    form.append("files", item.file);
+    form.append("files", item.file, item.path.split("/").pop() || item.file.name);
   }
   const res = await apiClient.post("/agent-skills/upload", form, {
     headers: { "Content-Type": "multipart/form-data" },
