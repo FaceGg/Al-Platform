@@ -1,7 +1,7 @@
 # 闭环自动化系统 演示操作文档（最新版）
 
 > 更新：2026-10-14。对应当前系统（通用模板 + 项目删除二级确认 + 模型注册从自动建模任务发起），方案 A / 方案 B 已在新环境全流程重新实测通过。
-> 演示账号：admin / admin123 · 标注员：jing · 主平台：http://localhost:5173 · 后端：8001
+> 演示账号：使用管理员分配的平台账号登录（口令不落手册） · 标注员：jing · 统一入口：http://localhost:5173（/api 代理后端）
 > 当前演示环境：项目 **test**（b0fd41ed-dc10-45af-9443-be08901237f9）
 
 ## 系统组成与全链路
@@ -46,7 +46,7 @@ wsl -e bash -lc "sleep 14400" &
 cd E:\codex_workspace\agent_spot_welding
 wsl -e bash -lc "cd /mnt/e/codex_workspace/agent_spot_welding && docker compose up -d"
 # 约 1 分钟后验证
-curl http://localhost:8001/api/health                        # {"status":"ok"}
+curl http://localhost:5173/api/health                        # {"status":"ok"}（统一入口）
 curl http://localhost:5173/ -o /dev/null -w "%{http_code}"   # 200
 ```
 
@@ -56,7 +56,7 @@ curl http://localhost:5173/ -o /dev/null -w "%{http_code}"   # 200
 
 ### 1.2 登录
 
-浏览器打开 **http://localhost:5173**（不要用 127.0.0.1）→ admin / admin123。页面异常时 **Ctrl+F5** 强刷。
+浏览器打开 **http://localhost:5173**（不要用 127.0.0.1）→ 使用管理员分配的平台账号登录。页面异常时 **Ctrl+F5** 强刷。
 
 ### 1.3 四项前置检查
 

@@ -1,5 +1,7 @@
 # 汽车焊接工业 AI 平台开发文档
 
+> ⚠️ **快照副本**（docs/02-开发计划 归档，停留在 2026-07-20 时点）：权威台账在仓库根 [../../DEVELOPMENT_PLAN.md](../../DEVELOPMENT_PLAN.md)，本目录另有对应时期的 [DEVELOPMENT_PLAN.history 快照](../../DEVELOPMENT_PLAN.history-2026-08-23.md)。本文相对链接按归档前位置书写，仅供追溯。
+
 > 文档状态：持续维护
 > 最近更新：2026-07-20
 > 适用项目：`E:\codex_workspace\agent_spot_welding`

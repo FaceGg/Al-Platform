@@ -1,5 +1,7 @@
 # 通用自动建模与数据标注平台当前开发计划
 
+> ⚠️ **快照副本**（docs/02-开发计划 归档，停留在 2026-09-24 时点）：权威维护版本在仓库根 [../../DEVELOPMENT_PLAN.md](../../DEVELOPMENT_PLAN.md)。本文相对链接按归档前位置书写，仅供追溯。
+
 ### 2026-09-23 full CI Run 35848118822 安全门禁修复
 
 - 现象：提交 `bb03dddfafb026a9937cec1155e361ed815aed53` 的 full CI 中，Quality、Production integration、Production experiment integration 和 Chromium acceptance 均通过；Week 11–12 verification 最终失败。
@@ -269,7 +271,7 @@
 - 根因（DB 复盘）：项目删除是硬删除（projects.py 只级联清理 TrainingJob/Experiment/Dataset/OrchestrationApp，**不处理 GenericAnnotationTask**），这些任务的 project_id 指向已不存在的项目成为孤儿任务；主平台任务列表要求 `project_id ∈ 可访问项目`（annotation_task_state.list_annotation_tasks L494-503），孤儿任务永远不显示；而管理员门户列表（annotator_internal.internal_admin_tasks）只过滤 `owner_id == admin AND archived_at IS NULL`，不校验项目存在，孤儿任务全部列出且项目列显示"—"（如 d4731b02/b0c52048/a8d4772a/9ab26fdc，均为 9/14-9/15 创建、项目已删）。
 - 实现（backend annotator_internal.py）：internal_admin_tasks 查询增加 `GenericAnnotationTask.project_id.in_(select(Project.id))`，与主平台口径一致——项目已删除的孤儿任务不再返回（total 同步减少）。sqlalchemy 导入增加 select。
 - 测试：test_portal_admin_review.py 新增 `test_admin_task_list_excludes_tasks_of_deleted_projects`（构造 project_id 指向不存在项目的任务 → 列表不含该任务且其余任务不受影响）。
-- 验证：test_portal_admin_review.py **24/24**；回归 `-k "portal or return or annotator or concurrency or assignment"` **240 passed / 6 skipped**；本地后端 --reload 自动生效，网关 8444 实测 admin/admin123 登录后 GET /portal/admin/tasks 已不含 4 个孤儿任务（列表 6 条均带真实项目名）。
+- 验证：test_portal_admin_review.py **24/24**；回归 `-k "portal or return or annotator or concurrency or assignment"` **240 passed / 6 skipped**；本地后端 --reload 自动生效，网关 8444 实测 admin/<初始口令> 登录后 GET /portal/admin/tasks 已不含 4 个孤儿任务（列表 6 条均带真实项目名）。
 - 说明/限制：仅过滤列表展示，孤儿任务数据未删除（若未来做项目删除级联需另行评估）；任务详情/样本/批注等单任务端点未加项目存在性校验（深链不可达，风险低）。
 
 ### 2026-09-20 向导蓝框标签 schema 编辑器简化：去「用途」、默认列 label-1/标签-1、必填固定、约束方式按类型限定
@@ -1117,7 +1119,7 @@ Task 1–14 的业务实现、迁移、测试和远程 required jobs 已完成�
 - 问题现象：管理员使用默认凭据登录时，前端统一显示“用户名或密码错误”；在多次尝试后，服务端实际可能返回 429，损坏或历史格式密码哈希也可能被错误归类为认证失败。
 - 根因：登录查询未处理复制粘贴空格和大小写差异；密码校验对未知哈希格式缺少 fail-closed 处理；前端未区分 401、429 和其他服务错误。测试还共享进程级限流状态，测试顺序可能制造非业务 429。
 - 解决方法：后端登录名按大小写不敏感标识查询并去除首尾空格；未知/损坏哈希统一返回 401，成功登录时按当前策略自动升级哈希；前端对限流返回明确提示，对服务异常保留结构化错误；认证测试在每个用例前清理进程级限流器。
-- 验证方式：`ml-platform/backend` 执行 `python -m pytest tests/test_api_users.py -q`，结果 **15 passed、2 warnings**；`ml-platform/frontend` 执行 `npm test -- --run src/pages/LoginPage.test.tsx src/api/auth.test.ts`，结果 **2 files、4 tests passed**；当前运行服务直接提交 `admin/admin123` 返回 HTTP 200；`git diff --check` 通过。
+- 验证方式：`ml-platform/backend` 执行 `python -m pytest tests/test_api_users.py -q`，结果 **15 passed、2 warnings**；`ml-platform/frontend` 执行 `npm test -- --run src/pages/LoginPage.test.tsx src/api/auth.test.ts`，结果 **2 files、4 tests passed**；当前运行服务直接提交 `admin/<初始口令>` 返回 HTTP 200；`git diff --check` 通过。
 - 状态边界：本次只修复认证输入、哈希兼容和错误提示，不改变默认密码、不在启动时覆盖已有用户密码；Task 1–4 及 Task 5–14 状态保持原计划口径，未生成平台级验收结论。
 - 剩余风险：真实部署数据库若已有自定义管理员密码，仍应使用该密码或通过受控管理员重置流程恢复；标注员门户账号与主平台账号保持独立，不能用主平台管理员凭据登录门户。
 

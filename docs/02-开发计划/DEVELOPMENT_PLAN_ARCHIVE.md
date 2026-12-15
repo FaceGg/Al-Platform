@@ -1,5 +1,7 @@
 # 当前开发计划
 
+> ⚠️ **快照副本**（docs/02-开发计划 归档）：权威版本在仓库根 [../../DEVELOPMENT_PLAN_ARCHIVE.md](../../DEVELOPMENT_PLAN_ARCHIVE.md)。本文相对链接按归档前位置书写，仅供追溯。
+>
 > 更新时间：2026-09-30。本文档是当前状态台账；完整历史执行记录已保存到 [2026-09-24 归档快照](DEVELOPMENT_PLAN.history-2026-09-24.md)。最近开发重点是 Week 13–17，详细实施步骤见 [Week 13–17 云原生与数据探索开发计划](ml-platform/docs/superpowers/plans/2026-09-24-week13-17-development.md)。
 
 ## 1. 状态口径
@@ -635,7 +637,7 @@ PR #30 的台账收口提交合并产生主分支 SHA `74be1ce9aee0c5b61c7ed0960
 
 ### 2026-09-28 门户 HTTP 登录会话丢失：Secure cookie 硬编码（r12）
 
-- 现象：外网（非 localhost）通过 `http://10.12.18.6:8443` 登录门户，接口返回 200 但会话立即丢失——服务器日志呈 `POST /portal/auth/login 200 OK` 紧跟 `GET /portal/auth/me 401` 循环；本地 localhost 登录正常。
+- 现象：外网（非 localhost）通过 `http://198.51.100.10:8443` 登录门户，接口返回 200 但会话立即丢失——服务器日志呈 `POST /portal/auth/login 200 OK` 紧跟 `GET /portal/auth/me 401` 循环；本地 localhost 登录正常。
 - 根因：`ml-platform/annotator/backend` 的 `cookie_options()` 与 logout 硬编码 `secure=True`。浏览器按规范丢弃经非安全传输（非 localhost 的 HTTP）下发的 Secure cookie，导致登录成功但浏览器未保存会话。
 - 修复：新增 `ANNOTATOR_COOKIE_SECURE` 配置（默认 `true`），`cookie_options()` 与 logout 删除 cookie 统一走该开关；`docker-compose.yml` 的 annotator 服务注入该变量；`install-ubuntu.sh` 对新装与升级部署都写入 `ANNOTATOR_COOKIE_SECURE=false`（Ubuntu 安装包按纯 HTTP 部署设计），HTTPS 反代场景可改回 `true`（提交 `248a1b3`）。
 - 验证：annotator backend `31 passed`（新增回归：`ANNOTATOR_COOKIE_SECURE=false` 时 cookie 不带 Secure 仍带 HttpOnly/SameSite）；`bash -n` 语法检查通过（仓库 blob 为 LF）。
@@ -682,16 +684,16 @@ PR #30 的台账收口提交合并产生主分支 SHA `74be1ce9aee0c5b61c7ed0960
 
 ### 2026-10-13 r14 热修：r13 安装脚本 PUBLIC_ORIGIN 前导字符误删，所有合法 origin 被校验拒绝
 
-- 现象：用户在目标服务器（10.12.18.6）以 `PUBLIC_ORIGIN=http://10.12.18.6:5175 ./packaging/install-ubuntu.sh` 安装 r13，命令语法正确仍报 `[ERROR] PUBLIC_ORIGIN must be an origin such as http://SERVER_PUBLIC_IP:5175 (without a path).`（前两轮为用户误用反引号致变量为空，末轮命令正确后仍报错才定位到脚本缺陷）。
-- 根因：`9579f53`（r13 当日加入的复制粘贴容错修剪）中前导空白剥离误用 `${PUBLIC_ORIGIN#*[![:space:]]}`——该写法的最短匹配会连第一个非空白字符一起吃掉（`http://10.12.18.6:5175` → `ttp://...`），随后正则 `^https?://` 必然失配，所有合法 origin 全部被拒。容错代码未做真实值测试即入包。
+- 现象：用户在目标服务器（198.51.100.10）以 `PUBLIC_ORIGIN=http://198.51.100.10:5175 ./packaging/install-ubuntu.sh` 安装 r13，命令语法正确仍报 `[ERROR] PUBLIC_ORIGIN must be an origin such as http://SERVER_PUBLIC_IP:5175 (without a path).`（前两轮为用户误用反引号致变量为空，末轮命令正确后仍报错才定位到脚本缺陷）。
+- 根因：`9579f53`（r13 当日加入的复制粘贴容错修剪）中前导空白剥离误用 `${PUBLIC_ORIGIN#*[![:space:]]}`——该写法的最短匹配会连第一个非空白字符一起吃掉（`http://198.51.100.10:5175` → `ttp://...`），随后正则 `^https?://` 必然失配，所有合法 origin 全部被拒。容错代码未做真实值测试即入包。
 - 修复：`packaging/install-ubuntu.sh` 前导修剪改为纯空白前缀剥离 `${PUBLIC_ORIGIN#"${PUBLIC_ORIGIN%%[![:space:]]*}"}`，并留注释说明两种写法差异与本次教训。验证：从修复后脚本提取修剪+校验块跑 7 用例矩阵（正常值/首尾空白/CR/尾部斜杠/空值/含路径拒绝/ftp 拒绝）全部符合预期；`bash -n` 语法通过；README 中的服务器端 sed 一行修复命令在 r13 归档原脚本上实测生效（第 133 行替换后语法与校验双过）。
-- 发布记录（2026-10-13）：安装包 `output/linkraft-ubuntu-20261013-r14.tar.gz`（r13 已在现场暴露缺陷，升版区分；r13 归档及 SHA 作废），manifest 绑定 HEAD `1e8c44e`，SHA-256 `3d92c0053ed9d88891accc11bd5c9ae785a8ad2ffd83136b189d3210f5efa2a5`，`sha256sum -c` 通过；归档内实测校验块 `http://10.12.18.6:5175` PASS。`README-UBUNTU.md` 升为 r14（含 r13 就地 sed 修复指引与 r14 变更条目）。
+- 发布记录（2026-10-13）：安装包 `output/linkraft-ubuntu-20261013-r14.tar.gz`（r13 已在现场暴露缺陷，升版区分；r13 归档及 SHA 作废），manifest 绑定 HEAD `1e8c44e`，SHA-256 `3d92c0053ed9d88891accc11bd5c9ae785a8ad2ffd83136b189d3210f5efa2a5`，`sha256sum -c` 通过；归档内实测校验块 `http://198.51.100.10:5175` PASS。`README-UBUNTU.md` 升为 r14（含 r13 就地 sed 修复指引与 r14 变更条目）。
 - 服务器现场两条路：① 直接改用 r14 包重传；② 已解压的 r13 执行 `sed -i '133s|.*|PUBLIC_ORIGIN="${PUBLIC_ORIGIN#"${PUBLIC_ORIGIN%%[![:space:]]*}"}"|' packaging/install-ubuntu.sh` 后继续安装。
 
 ### 2026-10-13 常规重打包：纳入 r12 后全部主线改动（r13）
 
 - 背景：r12（2026-09-28）之后主线新增大量已验证改动——Week 14 Kubernetes 执行器、Week 15 Notebook/镜像目录/GPU、Week 16 多集群治理（迁移 head 推进至 `20261010_68`）、闭环演示/编排服务图工作台/资源监控 HUD、时间显示 8 小时偏差修复、项目删除级联重建、csv_import 数据集制品下拉回归修复（`1e8c44e`）、`PUBLIC_ORIGIN` 复制粘贴容错修剪（`9579f53`）等；用户要求按既有格式重新打包最新 Ubuntu 安装包。
-- 发布记录（2026-10-13）：安装包 `output/linkraft-ubuntu-20261013-r13.tar.gz`，manifest 绑定 HEAD `1e8c44e`，SHA-256 `8cbfc54f989a6ebc56d7ba6ac3ff74d4ed653dae22ae7c767e490d061049fcbd`，`sha256sum -c` 通过。首个 r13 归档（SHA-256 `bd3b6134...41bd`）因安装文档未更新而作废重建；中途一版曾将 README 的 `SERVER_PUBLIC_IP` 占位替换为固定 IP `10.12.18.6`，按用户指示恢复占位符（用户部署时自行传参），均未部署、无现场影响。归档抽查确认：门户 cookie `path=/portal` 收紧、`ANNOTATOR_COOKIE_SECURE` 默认声明（`set -u` 安全）、csv_import 下拉修复与 `PUBLIC_ORIGIN` 修剪均已包含；`packaging/README-UBUNTU.md` 已更新到 r13（安装/升级示例、r12→r13 变更说明、迁移推进到 `20261010_68`、门户旧 cookie 一次性清除指引）；排除项复核干净（无 `.env`/secrets/wheelhouse(901MB)/node_modules/数据库/.git）；`docker-compose.override.yml` 未混入（仅 `.disabled`）；全部打包 shell 脚本为 LF 行尾。
+- 发布记录（2026-10-13）：安装包 `output/linkraft-ubuntu-20261013-r13.tar.gz`，manifest 绑定 HEAD `1e8c44e`，SHA-256 `8cbfc54f989a6ebc56d7ba6ac3ff74d4ed653dae22ae7c767e490d061049fcbd`，`sha256sum -c` 通过。首个 r13 归档（SHA-256 `bd3b6134...41bd`）因安装文档未更新而作废重建；中途一版曾将 README 的 `SERVER_PUBLIC_IP` 占位替换为固定 IP `198.51.100.10`，按用户指示恢复占位符（用户部署时自行传参），均未部署、无现场影响。归档抽查确认：门户 cookie `path=/portal` 收紧、`ANNOTATOR_COOKIE_SECURE` 默认声明（`set -u` 安全）、csv_import 下拉修复与 `PUBLIC_ORIGIN` 修剪均已包含；`packaging/README-UBUNTU.md` 已更新到 r13（安装/升级示例、r12→r13 变更说明、迁移推进到 `20261010_68`、门户旧 cookie 一次性清除指引）；排除项复核干净（无 `.env`/secrets/wheelhouse(901MB)/node_modules/数据库/.git）；`docker-compose.override.yml` 未混入（仅 `.disabled`）；全部打包 shell 脚本为 LF 行尾。
 - 环境注记：Windows 工作区的 `build-package.sh` 本身带 CRLF，WSL 直接 `bash packaging/build-package.sh` 报 `set: pipefail: invalid option name`（与 r12 首归档的 install-ubuntu.sh CRLF 问题同类）；本次以 `sed 's/\r$//'` 生成 `.git/` 内临时 LF 副本执行（不进归档、不动工作树）。历史小勘误：r12 最终归档 manifest 实际绑定 `df46ba4`（CRLF 归一化提交之后），非台账原记的 `1f4d87f`。
 - 待完成：目标服务器部署 r13 的端到端验收（升级路径含 alembic 迁移至 `20261010_68`，需确认 migrate 容器自动执行成功后再验收业务功能；r12 升级后需一次性清除旧门户 cookie）。
 
@@ -1052,7 +1054,7 @@ PR #30 的台账收口提交合并产生主分支 SHA `74be1ce9aee0c5b61c7ed0960
 - 根因（DB 复盘）：项目删除是硬删除（projects.py 只级联清理 TrainingJob/Experiment/Dataset/OrchestrationApp，**不处理 GenericAnnotationTask**），这些任务的 project_id 指向已不存在的项目成为孤儿任务；主平台任务列表要求 `project_id ∈ 可访问项目`（annotation_task_state.list_annotation_tasks L494-503），孤儿任务永远不显示；而管理员门户列表（annotator_internal.internal_admin_tasks）只过滤 `owner_id == admin AND archived_at IS NULL`，不校验项目存在，孤儿任务全部列出且项目列显示"—"（如 d4731b02/b0c52048/a8d4772a/9ab26fdc，均为 9/14-9/15 创建、项目已删）。
 - 实现（backend annotator_internal.py）：internal_admin_tasks 查询增加 `GenericAnnotationTask.project_id.in_(select(Project.id))`，与主平台口径一致——项目已删除的孤儿任务不再返回（total 同步减少）。sqlalchemy 导入增加 select。
 - 测试：test_portal_admin_review.py 新增 `test_admin_task_list_excludes_tasks_of_deleted_projects`（构造 project_id 指向不存在项目的任务 → 列表不含该任务且其余任务不受影响）。
-- 验证：test_portal_admin_review.py **24/24**；回归 `-k "portal or return or annotator or concurrency or assignment"` **240 passed / 6 skipped**；本地后端 --reload 自动生效，网关 8444 实测 admin/admin123 登录后 GET /portal/admin/tasks 已不含 4 个孤儿任务（列表 6 条均带真实项目名）。
+- 验证：test_portal_admin_review.py **24/24**；回归 `-k "portal or return or annotator or concurrency or assignment"` **240 passed / 6 skipped**；本地后端 --reload 自动生效，网关 8444 实测 admin/<初始口令> 登录后 GET /portal/admin/tasks 已不含 4 个孤儿任务（列表 6 条均带真实项目名）。
 - 说明/限制：仅过滤列表展示，孤儿任务数据未删除（若未来做项目删除级联需另行评估）；任务详情/样本/批注等单任务端点未加项目存在性校验（深链不可达，风险低）。
 
 ### 2026-09-20 向导蓝框标签 schema 编辑器简化：去「用途」、默认列 label-1/标签-1、必填固定、约束方式按类型限定
@@ -1900,7 +1902,7 @@ Task 1–14 的业务实现、迁移、测试和远程 required jobs 已完成�
 - 问题现象：管理员使用默认凭据登录时，前端统一显示“用户名或密码错误”；在多次尝试后，服务端实际可能返回 429，损坏或历史格式密码哈希也可能被错误归类为认证失败。
 - 根因：登录查询未处理复制粘贴空格和大小写差异；密码校验对未知哈希格式缺少 fail-closed 处理；前端未区分 401、429 和其他服务错误。测试还共享进程级限流状态，测试顺序可能制造非业务 429。
 - 解决方法：后端登录名按大小写不敏感标识查询并去除首尾空格；未知/损坏哈希统一返回 401，成功登录时按当前策略自动升级哈希；前端对限流返回明确提示，对服务异常保留结构化错误；认证测试在每个用例前清理进程级限流器。
-- 验证方式：`ml-platform/backend` 执行 `python -m pytest tests/test_api_users.py -q`，结果 **15 passed、2 warnings**；`ml-platform/frontend` 执行 `npm test -- --run src/pages/LoginPage.test.tsx src/api/auth.test.ts`，结果 **2 files、4 tests passed**；当前运行服务直接提交 `admin/admin123` 返回 HTTP 200；`git diff --check` 通过。
+- 验证方式：`ml-platform/backend` 执行 `python -m pytest tests/test_api_users.py -q`，结果 **15 passed、2 warnings**；`ml-platform/frontend` 执行 `npm test -- --run src/pages/LoginPage.test.tsx src/api/auth.test.ts`，结果 **2 files、4 tests passed**；当前运行服务直接提交 `admin/<初始口令>` 返回 HTTP 200；`git diff --check` 通过。
 - 状态边界：本次只修复认证输入、哈希兼容和错误提示，不改变默认密码、不在启动时覆盖已有用户密码；Task 1–4 及 Task 5–14 状态保持原计划口径，未生成平台级验收结论。
 - 剩余风险：真实部署数据库若已有自定义管理员密码，仍应使用该密码或通过受控管理员重置流程恢复；标注员门户账号与主平台账号保持独立，不能用主平台管理员凭据登录门户。
 

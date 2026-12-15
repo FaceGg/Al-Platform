@@ -1,7 +1,7 @@
 # 智能体任务全链 E2E 操作手册（点焊实例 · API + 大屏 + 本地 Python 验证）
 
 > 适用版本：2026-11-09 之后（commit faa57379 含五项缺陷修复 + agent 模板大屏准入）。
-> 与《智能体任务一键部署操作指南》（纯页面向导）互补：本手册记录一条**可复现的全链操作路径**——从新建智能体任务到部署 API/闭环自动化/应用编排三件套，再到大屏验证与本地 Python 调 API 验证，每一步给出真实请求与实测结果。
+> 与《智能体任务一键部署操作手册》（纯页面向导，2026-11-10 全链实测版；原《操作指南》已归档至 docs/archive/）互补：本手册记录一条**可复现的全链操作路径**——从新建智能体任务到部署 API/闭环自动化/应用编排三件套，再到大屏验证与本地 Python 调 API 验证，每一步给出真实请求与实测结果。
 > 实例链路证据链：run `af96f7c6` → 配方 `7d90306f` v1 → 铸造 job `fbe7ec1e` → 部署 `b7f06a6b`（running）→ 闭环 loop `f8b0d721` → 编排 API v4 `87e5c0c6`（版本端点 `f92de32d`）。
 
 ---
@@ -11,7 +11,7 @@
 | 项 | 要求 | 本例现状 |
 |---|---|---|
 | 平台服务 | `docker compose up -d` 全栈运行，`http://localhost` 可访问 | backend/frontend/nginx/postgres/worker/inference-runtime |
-| 账号 | admin（或项目成员账号） | admin / admin123 |
+| 账号 | 管理员分配的平台账号 | 口令见部署交付说明（手册不落口令） |
 | 数据集 | 项目内已上传训练数据 | 点焊项目 `train_v2__full.csv`（2180 行 × 91 列，目标列 `fault`），artifact id `28a82512-8b66-490f-b306-1b42bce9c9fd` |
 | 大模型档案 | 至少一个已配 Key 的档案（S4 评审用） | DeepSeek 档案 `9c49153c-...`，连通 OK |
 | 测试数据 | 本地测试 CSV | `C:\Users\17723\Desktop\点焊数据\train_v2_test.csv`（5000 行） |
@@ -20,7 +20,7 @@
 > **注意**：登录接口限流 15 分钟 5 次/IP。脚本批量操作务必复用 token（登录一次保存到文件）。
 >
 > ```bash
-> curl -s -X POST http://localhost/api/auth/login -d 'username=admin&password=admin123'
+> curl -s -X POST http://localhost/api/auth/login -d 'username=<账号>&password=<密码>'
 > # 响应中的 access_token 存文件复用，后续请求带 Authorization: Bearer <token>
 > ```
 

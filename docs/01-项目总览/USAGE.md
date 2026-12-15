@@ -109,7 +109,7 @@ npm run dev
 
 | 用户名 | 密码 | 角色 |
 |--------|------|------|
-| admin | admin123 | 管理员 |
+| admin | <初始口令，见部署交付说明> | 管理员 |
 
 系统首次启动时自动创建admin用户。
 
@@ -161,7 +161,7 @@ graph TB
 
 ### 3.2 后端API路由一览
 
-默认账号admin/admin123。启动后访问 **http://localhost:8000/docs** 查看Swagger交互式文档。
+默认账号admin/<初始口令，见部署交付说明>。启动后访问 **http://localhost:8000/docs** 查看Swagger交互式文档。
 
 | 前缀 | 模块 | 需要认证 |
 |------|------|---------|
@@ -404,7 +404,7 @@ curl "http://localhost:8000/api/monitor/history?limit=60"
 ```bash
 # 登录获取令牌
 curl -X POST "http://localhost:8000/api/auth/login" \
-  -d "username=admin&password=admin123"
+  -d "username=admin&password=<初始口令，见部署交付说明>"
 
 # 注册新用户
 curl -X POST "http://localhost:8000/api/auth/register" \
@@ -518,7 +518,7 @@ npx playwright test --project=chromium
 
 ### Q: 启动后无法登录？
 
-确保后端已启动。默认账号 admin / admin123。系统首次运行时自动创建。
+确保后端已启动。默认账号 admin / <初始口令，见部署交付说明>。系统首次运行时自动创建。
 
 ### Q: 数据库在哪？
 
