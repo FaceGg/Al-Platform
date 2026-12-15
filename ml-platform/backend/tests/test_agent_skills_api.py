@@ -22,7 +22,7 @@ from app.api.agent_skills import (
     parse_frontmatter,
     validate_skill_text,
 )
-from app.api.agent_skills_seed import REPOSITORY_CATALOG
+from app.api.agent_skills_seed import REPOSITORY_CATALOG, REPOSITORY_NAME
 from app.api.auth import get_current_user
 from app.database import Base, get_db
 from app.main import app
@@ -875,6 +875,225 @@ class TestRuntimeUsage(AgentSkillsApiCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
+
+
+class TestCustomRepositories(AgentSkillsApiCase):
+    """自建技能仓库（2026-12-15 四期）：建仓 / 发布条目 / 删条目 / 删仓库。
+
+    关键语义：写操作仅管理员；内置仓库（播种创建）禁发布、禁删条目、禁删仓
+    （删了会被播种逻辑重建并复活种子技能）；同名再发布 = 按新版本覆盖；
+    已安装技能在仓库删除后内容保留、repo_id 置空。
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.repo_name = f"自建仓库-{self.case_key}"
+        response = self.client.post(
+            "/api/agent-skills/repositories",
+            json={"name": self.repo_name, "description": "端到端测试仓库", "provider": "测试组"},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.repo_id = response.json()["id"]
+
+    def _md(self, name: str, version: str = "v1.0.0") -> bytes:
+        return (
+            f"---\nname: {name}\ndescription: 发布测试技能\nversion: {version}\n---\n# 发布"
+        ).encode("utf-8")
+
+    def publish(self, repo_id: str, name: str, entries, **form):
+        return self.client.post(
+            f"/api/agent-skills/repositories/{repo_id}/catalog",
+            files=[("files", (path.split("/")[-1], content, kind)) for path, content, kind in entries],
+            data={"paths": [path for path, _, _ in entries], "name": name, **form},
+        )
+
+    def builtin_repo(self) -> dict:
+        repos = self.client.get("/api/agent-skills/repositories").json()
+        return next(item for item in repos if item["is_builtin"])
+
+    def test_create_list_and_builtin_flag(self):
+        repos = self.client.get("/api/agent-skills/repositories").json()
+        mine = next(item for item in repos if item["id"] == self.repo_id)
+        self.assertEqual(mine["name"], self.repo_name)
+        self.assertFalse(mine["is_builtin"])
+        self.assertEqual(mine["catalog_size"], 0)
+        builtin = self.builtin_repo()
+        self.assertEqual(builtin["name"], REPOSITORY_NAME)
+        self.assertTrue(builtin["is_builtin"])
+
+    def test_create_requires_admin(self):
+        self.act_as(self.engineer)
+        response = self.client.post(
+            "/api/agent-skills/repositories", json={"name": f"eng-{self.case_key}"}
+        )
+        self.assertEqual(response.status_code, 403)
+        response = self.client.delete(f"/api/agent-skills/repositories/{self.repo_id}")
+        self.assertEqual(response.status_code, 403)
+
+    def test_create_duplicate_name_conflict(self):
+        response = self.client.post(
+            "/api/agent-skills/repositories", json={"name": self.repo_name}
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"]["code"], "SKILL_REPOSITORY_NAME_CONFLICT")
+        # 与内置仓库名冲突同样 409
+        response = self.client.post(
+            "/api/agent-skills/repositories", json={"name": REPOSITORY_NAME}
+        )
+        self.assertEqual(response.status_code, 409)
+
+    def test_create_empty_name_422(self):
+        response = self.client.post("/api/agent-skills/repositories", json={"name": "  "})
+        self.assertEqual(response.status_code, 422)
+
+    def test_publish_install_update_cycle(self):
+        name = f"pub-skill-{self.case_key}"
+        # 首次发布：新条目
+        response = self.publish(
+            self.repo_id, name,
+            [("SKILL.md", self._md(name), "text/markdown"),
+             ("references/a.md", b"# a", "text/markdown")],
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        body = response.json()
+        self.assertFalse(body["replaced"])
+        self.assertEqual(body["version"], "v1.0.0")
+        self.assertEqual(body["catalog_size"], 1)
+        # 目录可见（未安装）
+        catalog = self.client.get(f"/api/agent-skills/repositories/{self.repo_id}/catalog").json()
+        self.assertEqual(catalog[0]["name"], name)
+        self.assertFalse(catalog[0]["installed"])
+        # 从自建仓库安装
+        response = self.client.post(
+            f"/api/agent-skills/repositories/{self.repo_id}/install", json={"name": name}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        skill = response.json()
+        self.assertEqual(skill["source_type"], "repo")
+        self.assertEqual(skill["source_detail"], f"仓库 · {self.repo_name}")
+        self.assertEqual(skill["version"], "v1.0.0")
+        # 同名再发布 v1.1.0 = 覆盖（版本管理），不新增条目
+        response = self.publish(
+            self.repo_id, name, [("SKILL.md", self._md(name, "v1.1.0"), "text/markdown")]
+        )
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        self.assertTrue(body["replaced"])
+        self.assertEqual(body["version"], "v1.1.0")
+        self.assertEqual(body["catalog_size"], 1)
+        # 再安装 = 幂等升级到新版本
+        response = self.client.post(
+            f"/api/agent-skills/repositories/{self.repo_id}/install", json={"name": name}
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["version"], "v1.1.0")
+        # 目录安装态
+        catalog = self.client.get(f"/api/agent-skills/repositories/{self.repo_id}/catalog").json()
+        self.assertTrue(catalog[0]["installed"])
+
+    def test_publish_requires_admin(self):
+        self.act_as(self.engineer)
+        name = f"pub-eng-{self.case_key}"
+        response = self.publish(
+            self.repo_id, name, [("SKILL.md", self._md(name), "text/markdown")]
+        )
+        self.assertEqual(response.status_code, 403)
+        response = self.client.delete(
+            f"/api/agent-skills/repositories/{self.repo_id}/catalog/whatever"
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_publish_to_builtin_conflict(self):
+        builtin_id = self.builtin_repo()["id"]
+        name = f"pub-builtin-{self.case_key}"
+        response = self.publish(
+            builtin_id, name, [("SKILL.md", self._md(name), "text/markdown")]
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"]["code"], "SKILL_REPOSITORY_BUILTIN")
+
+    def test_publish_without_skill_md_422(self):
+        name = f"pub-nomd-{self.case_key}"
+        response = self.publish(
+            self.repo_id, name, [("references/x.md", b"# x", "text/markdown")]
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"]["code"], "SKILL_PUBLISH_NEEDS_SKILL_MD")
+
+    def test_publish_invalid_name_422(self):
+        response = self.publish(
+            self.repo_id, "Bad Name", [("SKILL.md", b"---\nname: x\n---\n# x", "text/markdown")]
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_publish_unwraps_folder_and_reports_skipped(self):
+        name = f"pub-wrap-{self.case_key}"
+        response = self.publish(
+            self.repo_id, name,
+            [
+                (f"{name}/SKILL.md", self._md(name), "text/markdown"),
+                (f"{name}/references/表.md", "# 表\n".encode("utf-8"), "text/markdown"),
+                (".DS_Store", b"junk", "application/octet-stream"),
+            ],
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertFalse(response.json()["replaced"])
+        # 包裹目录剥离、杂项跳过——安装后文件树验证
+        self.client.post(
+            f"/api/agent-skills/repositories/{self.repo_id}/install", json={"name": name}
+        )
+        skills = self.list_skills()
+        skill = next(item for item in skills if item["name"] == name)
+        tree = self.client.get(f"/api/agent-skills/{skill['id']}/files").json()
+        self.assertEqual(
+            [entry["path"] for entry in tree], ["SKILL.md", "references/表.md"]
+        )
+
+    def test_delete_entry(self):
+        name = f"pub-del-{self.case_key}"
+        self.publish(self.repo_id, name, [("SKILL.md", self._md(name), "text/markdown")])
+        response = self.client.delete(
+            f"/api/agent-skills/repositories/{self.repo_id}/catalog/{name}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["catalog_size"], 0)
+        # 目录已空 → 安装 404
+        response = self.client.post(
+            f"/api/agent-skills/repositories/{self.repo_id}/install", json={"name": name}
+        )
+        self.assertEqual(response.status_code, 404)
+        # 再删同一条目 → 404；内置仓库删条目 → 409
+        response = self.client.delete(
+            f"/api/agent-skills/repositories/{self.repo_id}/catalog/{name}"
+        )
+        self.assertEqual(response.status_code, 404)
+        response = self.client.delete(
+            f"/api/agent-skills/repositories/{self.builtin_repo()['id']}/catalog/agent-skill-authoring"
+        )
+        self.assertEqual(response.status_code, 409)
+
+    def test_delete_custom_repository(self):
+        name = f"pub-repo-del-{self.case_key}"
+        self.publish(self.repo_id, name, [("SKILL.md", self._md(name), "text/markdown")])
+        self.client.post(
+            f"/api/agent-skills/repositories/{self.repo_id}/install", json={"name": name}
+        )
+        response = self.client.delete(f"/api/agent-skills/repositories/{self.repo_id}")
+        self.assertEqual(response.status_code, 204)
+        repos = self.client.get("/api/agent-skills/repositories").json()
+        self.assertFalse(any(item["id"] == self.repo_id for item in repos))
+        # 仓库没了 → 目录 404
+        response = self.client.get(f"/api/agent-skills/repositories/{self.repo_id}/catalog")
+        self.assertEqual(response.status_code, 404)
+        # 已安装技能内容保留，repo_id 置空
+        skills = self.list_skills()
+        skill = next(item for item in skills if item["name"] == name)
+        self.assertIsNone(skill["repo_id"])
+        # 内置仓库不可删
+        response = self.client.delete(
+            f"/api/agent-skills/repositories/{self.builtin_repo()['id']}"
+        )
+        self.assertEqual(response.status_code, 409)
 
 
 if __name__ == "__main__":

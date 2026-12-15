@@ -39,6 +39,8 @@ export interface SkillRepository {
   description: string;
   provider: string;
   catalog_size: number;
+  /** 内置仓库（播种创建）随平台版本发布：界面据此隐藏发布/删除入口 */
+  is_builtin: boolean;
 }
 
 export interface CatalogEntry {
@@ -154,6 +156,52 @@ export async function listRepositoryCatalog(repoId: string): Promise<CatalogEntr
 export async function installFromRepository(repoId: string, name: string): Promise<AgentSkill> {
   const res = await apiClient.post(`/agent-skills/repositories/${repoId}/install`, { name });
   return res.data;
+}
+
+/** 发布结果：同名再发布 replaced=true（仓库条目的版本管理） */
+export interface RepositoryPublishResult {
+  name: string;
+  version: string;
+  replaced: boolean;
+  catalog_size: number;
+  skipped: { path: string; reason: "binary" | "too_large" | "ignored" }[];
+}
+
+export async function createRepository(payload: {
+  name: string;
+  description?: string;
+  provider?: string;
+}): Promise<SkillRepository> {
+  const res = await apiClient.post("/agent-skills/repositories", payload);
+  return res.data;
+}
+
+/** 发布技能包到自建仓库目录：与 uploadSkillFiles 同一套 multipart（路径+文件）。 */
+export async function publishRepositoryEntry(
+  repoId: string,
+  name: string,
+  description: string,
+  items: { path: string; file: File }[],
+): Promise<RepositoryPublishResult> {
+  const form = new FormData();
+  form.append("name", name);
+  form.append("description", description);
+  for (const item of items) {
+    form.append("paths", item.path);
+    form.append("files", item.file, item.path.split("/").pop() || item.file.name);
+  }
+  const res = await apiClient.post(`/agent-skills/repositories/${repoId}/catalog`, form, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return res.data;
+}
+
+export async function deleteRepositoryEntry(repoId: string, name: string): Promise<void> {
+  await apiClient.delete(`/agent-skills/repositories/${repoId}/catalog/${name}`);
+}
+
+export async function deleteRepository(repoId: string): Promise<void> {
+  await apiClient.delete(`/agent-skills/repositories/${repoId}`);
 }
 
 export async function listFiles(id: string): Promise<FileEntry[]> {

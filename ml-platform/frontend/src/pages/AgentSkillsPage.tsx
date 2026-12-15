@@ -25,6 +25,7 @@ import {
   FileMarkdownOutlined,
   FileOutlined,
   FileTextOutlined,
+  FolderAddOutlined,
   FolderOpenOutlined,
   FolderOutlined,
   FullscreenExitOutlined,
@@ -65,7 +66,10 @@ import { useNavigate } from "react-router-dom";
 import AppLayout from "../components/AppLayout";
 import V2PageFrame from "../components/V2PageFrame";
 import {
+  createRepository,
   createSkill,
+  deleteRepository,
+  deleteRepositoryEntry,
   exportSkillsZip,
   getDependencyGraph,
   installFromRepository,
@@ -73,6 +77,7 @@ import {
   listRepositories,
   listRepositoryCatalog,
   listSkills,
+  publishRepositoryEntry,
   readFile,
   saveFile,
   setFavorite,
@@ -221,6 +226,30 @@ interface SkillsCopy {
   registerUpdateConfirm: string;
   registerOk: (name: string, version: string) => string;
   registerLoadFailed: string;
+  /** 自建仓库（2026-12-15 四期） */
+  newRepo: string;
+  newRepoTitle: string;
+  repoNameLabel: string;
+  repoNamePlaceholder: string;
+  repoDescLabel: string;
+  repoProviderLabel: string;
+  createRepoOk: string;
+  repoCreated: string;
+  uploadDest: string;
+  uploadInstallTarget: string;
+  uploadPublishTarget: string;
+  uploadPublishRepo: string;
+  uploadPublishNeedMd: string;
+  uploadPublishNoRepo: string;
+  publishOk: (name: string, version: string) => string;
+  publishReplaced: (name: string, version: string) => string;
+  repoDelete: string;
+  repoDeleteConfirm: string;
+  repoDeleted: string;
+  entryDelete: string;
+  entryDeleteConfirm: string;
+  entryDeleted: string;
+  repoBuiltinTag: string;
   newFilePlaceholder: string;
   newFileOk: string;
   newFileExists: string;
@@ -344,6 +373,30 @@ const ZH_COPY: SkillsCopy = {
   registerUpdateConfirm: "用仓库版本覆盖该技能的本地修改？",
   registerOk: (name, version) => `已注册 ${name}${version ? ` ${version}` : ""}`,
   registerLoadFailed: "仓库目录操作失败",
+  // 自建仓库（2026-12-15 四期）：建仓 / 发布条目 / 仓库管理
+  newRepo: "新建仓库",
+  newRepoTitle: "新建技能仓库",
+  repoNameLabel: "仓库名称（唯一）",
+  repoNamePlaceholder: "2026-工业智能体",
+  repoDescLabel: "仓库描述",
+  repoProviderLabel: "提供方",
+  createRepoOk: "创建",
+  repoCreated: "仓库已创建，可通过「上传技能 → 发布到仓库」把技能包放进目录",
+  uploadInstallTarget: "安装到平台",
+  uploadPublishTarget: "发布到仓库",
+  uploadDest: "上传目标",
+  uploadPublishRepo: "目标仓库",
+  uploadPublishNeedMd: "发布到仓库的技能包必须包含 SKILL.md（包一层文件夹也可以，会自动剥离）",
+  uploadPublishNoRepo: "还没有自建仓库：请先点工具条「新建仓库」",
+  publishOk: (name, version) => `已发布 ${name} ${version} 到仓库`,
+  publishReplaced: (name, version) => `已更新 ${name} → ${version}（覆盖同名条目）`,
+  repoDelete: "删除仓库",
+  repoDeleteConfirm: "删除该仓库及其全部目录条目？已安装的技能不受影响。",
+  repoDeleted: "仓库已删除",
+  entryDelete: "删除",
+  entryDeleteConfirm: "从仓库目录移除该条目？已安装的技能不受影响。",
+  entryDeleted: "条目已从目录移除",
+  repoBuiltinTag: "内置",
   newFilePlaceholder: "references/新文件.md",
   newFileOk: "文件已创建",
   newFileExists: "同名文件已存在",
@@ -466,6 +519,29 @@ const EN_COPY: SkillsCopy = {
   registerUpdateConfirm: "Overwrite this skill's local edits with the repository version?",
   registerOk: (name, version) => `Registered ${name}${version ? ` ${version}` : ""}`,
   registerLoadFailed: "Repository operation failed",
+  newRepo: "New repository",
+  newRepoTitle: "New skill repository",
+  repoNameLabel: "Repository name (unique)",
+  repoNamePlaceholder: "2026-industrial-agents",
+  repoDescLabel: "Description",
+  repoProviderLabel: "Provider",
+  createRepoOk: "Create",
+  repoCreated: "Repository created; use Upload skill → Publish to repository to add packages",
+  uploadInstallTarget: "Install to platform",
+  uploadPublishTarget: "Publish to repository",
+  uploadDest: "Upload target",
+  uploadPublishRepo: "Target repository",
+  uploadPublishNeedMd: "A published package must contain SKILL.md (a single wrapping folder is fine; it is stripped automatically)",
+  uploadPublishNoRepo: "No custom repository yet: click New repository in the toolbar first",
+  publishOk: (name, version) => `Published ${name} ${version} to repository`,
+  publishReplaced: (name, version) => `Updated ${name} → ${version} (replaced the existing entry)`,
+  repoDelete: "Delete repository",
+  repoDeleteConfirm: "Delete this repository and all its catalog entries? Installed skills are unaffected.",
+  repoDeleted: "Repository deleted",
+  entryDelete: "Remove",
+  entryDeleteConfirm: "Remove this entry from the catalog? Installed skills are unaffected.",
+  entryDeleted: "Entry removed from the catalog",
+  repoBuiltinTag: "Built-in",
   newFilePlaceholder: "references/new-file.md",
   newFileOk: "File created",
   newFileExists: "A file with this path already exists",
@@ -711,6 +787,15 @@ export default function AgentSkillsPage() {
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [installing, setInstalling] = useState<string | null>(null);
+  // 自建仓库（2026-12-15 四期）：新建仓库弹窗 + 上传弹窗的「发布到仓库」目标
+  const [createRepoOpen, setCreateRepoOpen] = useState(false);
+  const [repoFormName, setRepoFormName] = useState("");
+  const [repoFormDesc, setRepoFormDesc] = useState("");
+  const [repoFormProvider, setRepoFormProvider] = useState("");
+  const [createRepoBusy, setCreateRepoBusy] = useState(false);
+  const [uploadPublish, setUploadPublish] = useState(false);
+  const [uploadRepoId, setUploadRepoId] = useState("");
+  const [repoBusy, setRepoBusy] = useState(false);
   const [validateOpen, setValidateOpen] = useState(false);
   const [validateResults, setValidateResults] = useState<ValidationResult[]>([]);
   const [validateBusy, setValidateBusy] = useState(false);
@@ -1024,6 +1109,7 @@ export default function AgentSkillsPage() {
     setUploadDesc("");
     setUploadNameTouched(false);
     setUploadTarget(mode === "merge" && current ? current.name : "");
+    setUploadPublish(false); // 每次打开回到默认「安装到平台」
     setUploadOpen(true);
   };
 
@@ -1057,6 +1143,16 @@ export default function AgentSkillsPage() {
     if (!name || staged.items.length === 0) return;
     setUploadBusy(true);
     try {
+      // 发布到仓库（2026-12-15 四期）：同一套暂存文件走仓库目录端点（同名覆盖）
+      if (uploadPublish) {
+        const published = await publishRepositoryEntry(uploadRepoId, name, uploadDesc, staged.items);
+        if (published.skipped.length > 0) message.warning(copy.uploadSkipped(published.skipped.length));
+        if (published.replaced) message.success(copy.publishReplaced(published.name, published.version));
+        else message.success(copy.publishOk(published.name, published.version));
+        setUploadOpen(false);
+        await load();
+        return;
+      }
       const result = await uploadSkillFiles(name, uploadDesc, staged.items);
       if (result.skipped.length > 0) message.warning(copy.uploadSkipped(result.skipped.length));
       message.success(copy.uploadOk(result.file_count));
@@ -1074,6 +1170,61 @@ export default function AgentSkillsPage() {
       reportError(error);
     } finally {
       setUploadBusy(false);
+    }
+  };
+
+  // 自建仓库：建仓 / 删仓 / 删目录条目（2026-12-15 四期）
+  const customRepos = repos.filter((repo) => !repo.is_builtin);
+  const registerRepo = repos.find((item) => item.id === registerRepoId) ?? null;
+  const stagedHasSkillMd = staged.items.some((item) => stagedPath(item.path) === "SKILL.md");
+  const submitCreateRepo = async () => {
+    const name = repoFormName.trim();
+    if (!name) return;
+    setCreateRepoBusy(true);
+    try {
+      await createRepository({ name, description: repoFormDesc.trim(), provider: repoFormProvider.trim() });
+      message.success(copy.repoCreated);
+      setCreateRepoOpen(false);
+      setRepoFormName("");
+      setRepoFormDesc("");
+      setRepoFormProvider("");
+      await load();
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setCreateRepoBusy(false);
+    }
+  };
+
+  const submitDeleteRepo = async (repoId: string) => {
+    setRepoBusy(true);
+    try {
+      await deleteRepository(repoId);
+      message.success(copy.repoDeleted);
+      if (repoFilter === repoId) setRepoFilter(ALL_REPOS);
+      if (registerRepoId === repoId) {
+        setRegisterRepoId("");
+        setCatalog([]);
+      }
+      await load();
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setRepoBusy(false);
+    }
+  };
+
+  const submitDeleteEntry = async (repoId: string, name: string) => {
+    setRepoBusy(true);
+    try {
+      await deleteRepositoryEntry(repoId, name);
+      message.success(copy.entryDeleted);
+      if (registerRepoId === repoId) setCatalog(await listRepositoryCatalog(repoId));
+      await load();
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setRepoBusy(false);
     }
   };
 
@@ -1257,6 +1408,7 @@ export default function AgentSkillsPage() {
               data-testid="agent-skills-repo-select"
             />
             <Button icon={<ReloadOutlined />} onClick={() => void load()}>{copy.refresh}</Button>
+            {isAdmin && <Button icon={<FolderAddOutlined />} onClick={() => setCreateRepoOpen(true)} data-testid="agent-skills-new-repo">{copy.newRepo}</Button>}
             {isAdmin && <Button icon={<CloudUploadOutlined />} onClick={() => openUpload("new")}>{copy.uploadSkill}</Button>}
             {isAdmin && <Button icon={<ApiOutlined />} onClick={() => void openRegister()}>{copy.register}</Button>}
             {isAdmin && (
@@ -1699,16 +1851,56 @@ export default function AgentSkillsPage() {
           open={uploadOpen}
           onOk={() => void submitUpload()}
           onCancel={() => setUploadOpen(false)}
-          okText={copy.uploadSubmit}
+          okText={uploadPublish ? copy.uploadPublishTarget : copy.uploadSubmit}
           cancelText={copy.cancel}
           okButtonProps={{
-            disabled: !isSkillNameValid(uploadTarget.trim()) || staged.items.length === 0,
+            disabled:
+              !isSkillNameValid(uploadTarget.trim()) ||
+              staged.items.length === 0 ||
+              (uploadPublish && (!uploadRepoId || !stagedHasSkillMd)),
             loading: uploadBusy,
           }}
           width={580}
           destroyOnHidden
         >
           <div className="agent-skills-form">
+            {uploadMode === "new" && isAdmin ? (
+              <>
+                <label>{copy.uploadDest}</label>
+                <Segmented
+                  value={uploadPublish ? "publish" : "install"}
+                  onChange={(value) => {
+                    const publish = value === "publish";
+                    setUploadPublish(publish);
+                    if (publish && !uploadRepoId) setUploadRepoId(customRepos[0]?.id ?? "");
+                  }}
+                  options={[
+                    { value: "install", label: copy.uploadInstallTarget },
+                    { value: "publish", label: copy.uploadPublishTarget },
+                  ]}
+                  data-testid="agent-skills-upload-dest"
+                />
+                {uploadPublish ? (
+                  customRepos.length ? (
+                    <>
+                      <label>{copy.uploadPublishRepo}</label>
+                      <Select
+                        value={uploadRepoId || undefined}
+                        onChange={(value: string) => setUploadRepoId(value)}
+                        options={customRepos.map((repo) => ({ value: repo.id, label: repo.name }))}
+                        style={{ width: "100%" }}
+                        data-testid="agent-skills-upload-repo"
+                      />
+                      {stagedHasSkillMd ? null : (
+                        <div className="agent-skills-hint agent-skills-error">{copy.uploadPublishNeedMd}</div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="agent-skills-hint agent-skills-error">{copy.uploadPublishNoRepo}</div>
+                  )
+                ) : null}
+              </>
+            ) : null}
             <label>{copy.uploadTarget}</label>
             <Input
               value={uploadTarget}
@@ -1784,6 +1976,22 @@ export default function AgentSkillsPage() {
             }}
             options={repos.map((repo) => ({ value: repo.id, label: repo.name }))}
           />
+          {/* 自建仓库管理（2026-12-15 四期）：删仓 + 删目录条目；内置仓库无入口 */}
+          {registerRepo && !registerRepo.is_builtin ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10 }}>
+              <Popconfirm
+                title={copy.repoDeleteConfirm}
+                okText={copy.repoDelete}
+                cancelText={copy.cancel}
+                onConfirm={() => void submitDeleteRepo(registerRepo.id)}
+              >
+                <Button size="small" danger icon={<DeleteOutlined />} loading={repoBusy} data-testid="agent-skills-repo-delete">
+                  {copy.repoDelete}
+                </Button>
+              </Popconfirm>
+              <span className="agent-skills-hint">{`${copy.repoDescLabel}：${registerRepo.description || "—"}`}</span>
+            </div>
+          ) : null}
           <Spin spinning={catalogLoading}>
             <div className="agent-skills-catalog" data-testid="agent-skills-catalog">
               {catalog.map((entry) => (
@@ -1817,11 +2025,50 @@ export default function AgentSkillsPage() {
                       {copy.registerInstall}
                     </Button>
                   )}
+                  {registerRepo && !registerRepo.is_builtin ? (
+                    <Popconfirm
+                      title={copy.entryDeleteConfirm}
+                      okText={copy.entryDelete}
+                      cancelText={copy.cancel}
+                      onConfirm={() => void submitDeleteEntry(registerRepoId, entry.name)}
+                    >
+                      <Button size="small" icon={<DeleteOutlined />} loading={repoBusy} data-testid={`agent-skills-catalog-del-${entry.name}`}>
+                        {copy.entryDelete}
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
                 </div>
               ))}
               {!catalogLoading && catalog.length === 0 ? <Empty /> : null}
             </div>
           </Spin>
+        </Modal>
+
+        {/* 新建技能仓库（2026-12-15 四期） */}
+        <Modal
+          title={copy.newRepoTitle}
+          open={createRepoOpen}
+          onOk={() => void submitCreateRepo()}
+          onCancel={() => setCreateRepoOpen(false)}
+          okText={copy.createRepoOk}
+          cancelText={copy.cancel}
+          okButtonProps={{ disabled: !repoFormName.trim(), loading: createRepoBusy }}
+          width={480}
+          destroyOnHidden
+        >
+          <div className="agent-skills-form">
+            <label>{copy.repoNameLabel}</label>
+            <Input
+              value={repoFormName}
+              onChange={(event) => setRepoFormName(event.target.value)}
+              placeholder={copy.repoNamePlaceholder}
+              data-testid="agent-skills-repo-name"
+            />
+            <label>{copy.repoDescLabel}</label>
+            <Input value={repoFormDesc} onChange={(event) => setRepoFormDesc(event.target.value)} data-testid="agent-skills-repo-desc" />
+            <label>{copy.repoProviderLabel}</label>
+            <Input value={repoFormProvider} onChange={(event) => setRepoFormProvider(event.target.value)} data-testid="agent-skills-repo-provider" />
+          </div>
         </Modal>
 
         {/* 规范校验结果 */}

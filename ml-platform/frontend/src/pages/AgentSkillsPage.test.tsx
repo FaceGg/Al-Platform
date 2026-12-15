@@ -20,6 +20,10 @@ const apiMocks = vi.hoisted(() => ({
   exportSkillsZip: vi.fn(),
   getDependencyGraph: vi.fn(),
   uploadSkillFiles: vi.fn(),
+  createRepository: vi.fn(),
+  publishRepositoryEntry: vi.fn(),
+  deleteRepositoryEntry: vi.fn(),
+  deleteRepository: vi.fn(),
 }));
 
 vi.mock("../api/agentSkills", () => apiMocks);
@@ -144,7 +148,7 @@ describe("AgentSkillsPage", () => {
     localStorage.setItem("role", "admin");
     apiMocks.listSkills.mockReset().mockResolvedValue([skillA, skillB, skillC]);
     apiMocks.listRepositories.mockReset().mockResolvedValue([
-      { id: "repo-1", name: "2026K-04 工业技能库", description: "", provider: "中汽智造", catalog_size: 10 },
+      { id: "repo-1", name: "2026K-04 工业技能库", description: "", provider: "中汽智造", catalog_size: 10, is_builtin: true },
     ]);
     apiMocks.listRepositoryCatalog.mockReset().mockResolvedValue([
       {
@@ -196,6 +200,15 @@ describe("AgentSkillsPage", () => {
       skipped: [{ path: "assets/logo.png", reason: "binary" }],
       wrapper: null,
     });
+    // 自建仓库（2026-12-15 四期）
+    apiMocks.createRepository.mockReset().mockResolvedValue({
+      id: "repo-2", name: "2026-工业智能体", description: "", provider: "", catalog_size: 0, is_builtin: false,
+    });
+    apiMocks.publishRepositoryEntry.mockReset().mockResolvedValue({
+      name: "my-repo-skill", version: "v1.0.0", replaced: false, catalog_size: 1, skipped: [],
+    });
+    apiMocks.deleteRepositoryEntry.mockReset().mockResolvedValue(undefined);
+    apiMocks.deleteRepository.mockReset().mockResolvedValue(undefined);
   });
 
   it("renders heading, three panels, file tree with folders and sanitized markdown preview", async () => {
@@ -666,5 +679,119 @@ describe("AgentSkillsPage", () => {
     fireEvent.click(screen.getByTestId(`agent-skill-card-${skillA.name}-more`));
     fireEvent.click(await screen.findByText("在 AI 对话中使用"));
     await waitFor(() => expect(screen.getByText("CHAT-TARGET")).toBeInTheDocument());
+  });
+
+  it("creates a custom repository from the toolbar", async () => {
+    // 自建仓库（2026-12-15 四期）：工具条「新建仓库」→ 弹窗 → createRepository
+    renderPage();
+    await waitCards();
+    fireEvent.click(screen.getByTestId("agent-skills-new-repo"));
+    fireEvent.change(await screen.findByTestId("agent-skills-repo-name"), { target: { value: "2026-工业智能体" } });
+    fireEvent.change(screen.getByTestId("agent-skills-repo-desc"), { target: { value: "自建测试仓库" } });
+    fireEvent.change(screen.getByTestId("agent-skills-repo-provider"), { target: { value: "车间一组" } });
+    // antd 对两个汉字的按钮文案自动插空格（「创建」→「创 建」），断言用正则
+    fireEvent.click(screen.getByRole("button", { name: /创\s*建/ }));
+    await waitFor(() => expect(apiMocks.createRepository).toHaveBeenCalledTimes(1));
+    expect(apiMocks.createRepository.mock.calls[0][0]).toEqual({
+      name: "2026-工业智能体", description: "自建测试仓库", provider: "车间一组",
+    });
+  });
+
+  it("publishes staged files into a custom repository via the upload dialog", async () => {
+    apiMocks.listRepositories.mockResolvedValue([
+      { id: "repo-1", name: "2026K-04 工业技能库", description: "", provider: "", catalog_size: 10, is_builtin: true },
+      { id: "repo-2", name: "2026-工业智能体", description: "自建", provider: "", catalog_size: 0, is_builtin: false },
+    ]);
+    renderPage();
+    await waitCards();
+    fireEvent.click(screen.getByRole("button", { name: /上传技能/ }));
+    const folderInput = () => document.querySelector(".agent-skills-pickers .ant-upload input[type=file]") as HTMLInputElement;
+    fireEvent.change(folderInput(), { target: { files: [makeFile("SKILL.md", "SKILL.md", "---\nname: my-repo-skill\n---\n")] } });
+    await screen.findByTestId("agent-skills-staged-SKILL.md");
+    fireEvent.change(screen.getByTestId("agent-skills-upload-target"), { target: { value: "my-repo-skill" } });
+    // 切到「发布到仓库」：自动选中第一个自建仓库（无需与 jsdom 不稳定的下拉交互）
+    fireEvent.click(screen.getByTestId("agent-skills-upload-dest").querySelector(".ant-segmented-item:nth-child(2) .ant-segmented-item-input")!);
+    await waitFor(() => expect(screen.getByTestId("agent-skills-upload-repo")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "发布到仓库" }));
+    await waitFor(() => expect(apiMocks.publishRepositoryEntry).toHaveBeenCalledTimes(1));
+    const [repoId, name, description] = apiMocks.publishRepositoryEntry.mock.calls[0];
+    expect(repoId).toBe("repo-2");
+    expect(name).toBe("my-repo-skill");
+    expect(description).toBe("");
+    expect(apiMocks.uploadSkillFiles).not.toHaveBeenCalled();
+  });
+
+  it("blocks publishing when there is no custom repository or no SKILL.md", async () => {
+    const stage = async () => {
+      fireEvent.click(screen.getByRole("button", { name: /上传技能/ }));
+      const folderInput = () => document.querySelector(".agent-skills-pickers .ant-upload input[type=file]") as HTMLInputElement;
+      fireEvent.change(folderInput(), { target: { files: [makeFile("references/x.md", "references/x.md")] } });
+      await screen.findByTestId("agent-skills-staged-references/x.md");
+      fireEvent.change(screen.getByTestId("agent-skills-upload-target"), { target: { value: "some-skill" } });
+      fireEvent.click(screen.getByTestId("agent-skills-upload-dest").querySelector(".ant-segmented-item:nth-child(2) .ant-segmented-item-input")!);
+    };
+    // 阶段一：只有内置仓库 → 提示先建仓，发布按钮禁用
+    const view = renderPage();
+    await waitCards();
+    await stage();
+    expect(await screen.findByText(/还没有自建仓库/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "发布到仓库" })).toBeDisabled();
+    view.unmount();
+    // 阶段二：有自建仓库但包里没有 SKILL.md → 提示 + 禁用（页面须重挂载才会重新拉仓库清单）
+    apiMocks.listRepositories.mockResolvedValue([
+      { id: "repo-2", name: "2026-工业智能体", description: "", provider: "", catalog_size: 0, is_builtin: false },
+    ]);
+    renderPage();
+    await waitCards();
+    await stage();
+    expect(await screen.findByText(/必须包含 SKILL\.md/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "发布到仓库" })).toBeDisabled();
+  });
+
+  it("offers repository and catalog-entry deletion only for custom repositories", async () => {
+    // 从仓库注册弹窗：自建仓库有「删除仓库」与逐条目「删除」；内置仓库无入口。
+    // Popconfirm 的确认键在 portal 弹层里，用 .ant-popover 作用域查找，避开同名触发按钮
+    const popoverConfirm = async (name: RegExp) => {
+      // Popconfirm 弹层常驻 DOM（隐藏态带 ant-popover-hidden），取「可见且含目标按钮」的那一个
+      const popover = await waitFor(() => {
+        const el = [...document.querySelectorAll(".ant-popover")].find(
+          (node) => !node.classList.contains("ant-popover-hidden") && within(node as HTMLElement).queryByRole("button", { name }),
+        );
+        expect(el).toBeTruthy();
+        return el as HTMLElement;
+      });
+      fireEvent.click(within(popover).getByRole("button", { name }));
+    };
+    // 内置仓库断言放首挂载（首挂载打开注册弹窗的链路已被既有用例证明稳定）
+    const firstView = renderPage();
+    await waitCards();
+    fireEvent.click(screen.getByRole("button", { name: /从仓库注册/ }));
+    await screen.findByTestId("agent-skills-catalog-agent-skill-authoring");
+    expect(screen.queryByTestId("agent-skills-repo-delete")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-skills-catalog-del-agent-skill-authoring")).not.toBeInTheDocument();
+    firstView.unmount();
+    // 自建仓库：删除入口出现（卸载上一棵渲染树，避免重复匹配）
+    apiMocks.listRepositories.mockResolvedValue([
+      { id: "repo-2", name: "2026-工业智能体", description: "自建", provider: "", catalog_size: 1, is_builtin: false },
+    ]);
+    apiMocks.listRepositoryCatalog.mockResolvedValue([
+      { name: "my-repo-skill", description: "已发布", version: "v1.0.0", safety_level: "L1-辅助", category: "通用", tags: [], installed: false },
+    ]);
+    const view = renderPage();
+    await waitCards();
+    fireEvent.click(screen.getByRole("button", { name: /从仓库注册/ }));
+    // openRegister 默认选第一个仓库 = 自建仓库
+    await screen.findByTestId("agent-skills-catalog-my-repo-skill");
+    expect(screen.getByTestId("agent-skills-repo-delete")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-skills-catalog-del-my-repo-skill")).toBeInTheDocument();
+    // 删条目：确认后调用接口并刷新目录
+    fireEvent.click(screen.getByTestId("agent-skills-catalog-del-my-repo-skill"));
+    await popoverConfirm(/^删\s*除$/);
+    await waitFor(() => expect(apiMocks.deleteRepositoryEntry).toHaveBeenCalledWith("repo-2", "my-repo-skill"));
+    // 删仓库
+    fireEvent.click(screen.getByTestId("agent-skills-repo-delete"));
+    await popoverConfirm(/删\s*除\s*仓\s*库/);
+    await waitFor(() => expect(apiMocks.deleteRepository).toHaveBeenCalledWith("repo-2"));
+    view.unmount();
   });
 });

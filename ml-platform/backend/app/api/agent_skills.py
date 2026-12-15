@@ -33,9 +33,10 @@ from typing import Any, NoReturn
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.agent_skills_seed import ensure_default_repository
+from app.api.agent_skills_seed import REPOSITORY_NAME, ensure_default_repository
 from app.api.auth import get_current_user
 from app.api.users import get_current_admin
 from app.database import get_db
@@ -363,9 +364,65 @@ class SkillRecommendRequest(BaseModel):
     limit: int = Field(default=5, ge=1, le=10)
 
 
+class RepositoryCreate(BaseModel):
+    """自建技能仓库（2026-12-15 四期）：界面/接口建仓的载荷。"""
+
+    name: str = Field(min_length=1, max_length=128)
+    description: str = Field(default="", max_length=500)
+    provider: str = Field(default="", max_length=128)
+
+
 # ---------------------------------------------------------------------------
 # 端点：仓库与列表
 # ---------------------------------------------------------------------------
+
+def _repo_out(repo: AgentSkillRepository) -> dict[str, Any]:
+    return {
+        "id": str(repo.id),
+        "name": repo.name,
+        "description": repo.description,
+        "provider": repo.provider,
+        "catalog_size": len(repo.catalog or []),
+        # 内置仓库（播种创建，seeded_version>0）随平台版本发布，界面据此隐藏
+        # 「删除仓库 / 发布条目」入口
+        "is_builtin": int(repo.seeded_version or 0) > 0,
+    }
+
+
+def _get_repo_or_404(db: Session, repo_id: str) -> AgentSkillRepository:
+    try:
+        repo_uuid = uuid.UUID(str(repo_id))
+    except (TypeError, ValueError, AttributeError):
+        _fail(404, "SKILL_REPOSITORY_NOT_FOUND", "技能仓库不存在")
+    repo = db.query(AgentSkillRepository).filter(AgentSkillRepository.id == repo_uuid).first()
+    if repo is None:
+        _fail(404, "SKILL_REPOSITORY_NOT_FOUND", "技能仓库不存在")
+    return repo
+
+
+def _normalize_uploads(
+    files: list[UploadFile], paths: list[str]
+) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
+    """multipart 文件包 → [(路径, 文本内容)] + 跳过清单（系统杂项/超限/二进制）。"""
+    normalized: list[tuple[str, str]] = []
+    skipped: list[dict[str, str]] = []
+    for upload, raw_path in zip(files, paths):
+        path = _clean_path(raw_path)
+        if _is_junk(path):
+            skipped.append({"path": path, "reason": "ignored"})
+            continue
+        raw = _read_upload(upload)
+        if raw is None:
+            skipped.append({"path": path, "reason": "too_large"})
+            continue
+        try:
+            content = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            skipped.append({"path": path, "reason": "binary"})
+            continue
+        normalized.append((path, content))
+    return normalized, skipped
+
 
 @router.get("/repositories")
 def list_repositories(
@@ -374,16 +431,7 @@ def list_repositories(
 ):
     ensure_default_repository(db)
     repos = db.query(AgentSkillRepository).order_by(AgentSkillRepository.created_at).all()
-    return [
-        {
-            "id": str(repo.id),
-            "name": repo.name,
-            "description": repo.description,
-            "provider": repo.provider,
-            "catalog_size": len(repo.catalog or []),
-        }
-        for repo in repos
-    ]
+    return [_repo_out(repo) for repo in repos]
 
 
 @router.get("/repositories/{repo_id}/catalog")
@@ -496,6 +544,152 @@ def install_from_repository(
 
 
 # ---------------------------------------------------------------------------
+# 端点：自建仓库（2026-12-15 四期）——建仓 / 发布目录条目 / 删条目 / 删仓库。
+# 授权与技能写一致（仅管理员）；内置仓库（播种创建）的目录随平台版本发布，
+# 不接受手动发布、不可删除（删了会被播种逻辑重建并复活种子技能）。
+# ---------------------------------------------------------------------------
+
+@router.post("/repositories", status_code=201)
+def create_repository(
+    payload: RepositoryCreate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+):
+    name = payload.name.strip()
+    if not name:
+        _fail(422, "SKILL_REPOSITORY_NAME_REQUIRED", "仓库名称不能为空")
+    if name == REPOSITORY_NAME:
+        # 内置仓库按名惰性播种：允许占用这个名字会让首访播种撞唯一键后
+        # 把自建仓库当内置库接管、灌入种子技能——必须显式保留
+        _fail(409, "SKILL_REPOSITORY_NAME_CONFLICT", "该名称为平台内置仓库保留名")
+    repo = AgentSkillRepository(
+        name=name,
+        description=payload.description.strip(),
+        provider=payload.provider.strip(),
+        catalog=[],
+        seeded_version=0,
+    )
+    db.add(repo)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        _fail(409, "SKILL_REPOSITORY_NAME_CONFLICT", "同名技能仓库已存在")
+    db.refresh(repo)
+    return _repo_out(repo)
+
+
+@router.post("/repositories/{repo_id}/catalog", status_code=201)
+def publish_repository_entry(
+    repo_id: str,
+    files: list[UploadFile] = File(...),
+    paths: list[str] = Form(...),
+    name: str = Form(...),
+    description: str = Form(""),
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """发布技能包到仓库目录（自建仓库）。
+
+    与 /upload 同一套解析（包裹目录剥离、系统杂项/超限/二进制跳过并在
+    ``skipped`` 回报）；元数据以 SKILL.md frontmatter 为准（同上传口径）。
+    同名条目再发布 = 按新版本覆盖（``replaced: true``），即仓库条目的
+    版本管理；已安装技能经「从仓库注册 → 更新」对齐到新版本。
+    """
+    repo = _get_repo_or_404(db, repo_id)
+    if int(repo.seeded_version or 0) > 0:
+        _fail(409, "SKILL_REPOSITORY_BUILTIN", "内置仓库目录随平台版本发布，不能手动发布；请自建仓库")
+    skill_name = name.strip()
+    _require_valid_name(skill_name)
+    if not files or len(files) != len(paths):
+        _fail(422, "SKILL_FILE_UPLOAD_MISMATCH", "上传的文件与路径数量不一致")
+    if len(files) > MAX_FILES:
+        _fail(422, "SKILL_TOO_MANY_FILES", f"一次最多上传 {MAX_FILES} 个文件")
+    normalized, skipped = _normalize_uploads(files, paths)
+    if not normalized:
+        _fail(422, "SKILL_UPLOAD_EMPTY", "没有可导入的文件（全部被忽略或为不支持的二进制文件）")
+    unwrapped, _wrapper = _unwrap_single_folder([path for path, _ in normalized])
+    if _wrapper:
+        normalized = list(zip(unwrapped, [content for _, content in normalized]))
+    skill_md = next((content for path, content in normalized if path == "SKILL.md"), "")
+    if not skill_md:
+        _fail(422, "SKILL_PUBLISH_NEEDS_SKILL_MD", "发布的技能包必须包含 SKILL.md")
+    entry_files = {path: content for path, content in normalized if path != "SKILL.md"}
+    _check_capacity(skill_md, entry_files)
+    metadata = frontmatter_metadata(skill_md)
+    entry = {
+        "name": skill_name,
+        "description": description.strip() or metadata.get("description") or f"技能 {skill_name}",
+        "version": metadata.get("version", "v1.0.0"),
+        "safety_level": metadata.get("safety_level", "L1-辅助"),
+        "category": metadata.get("category", "通用"),
+        "tags": [str(tag)[:32] for tag in (metadata.get("tags") or [])][:20],
+        "author": metadata.get("author", ""),
+        "provider": metadata.get("provider", ""),
+        "skill_md": skill_md,
+        "files": entry_files,
+    }
+    catalog = list(repo.catalog or [])
+    replaced = False
+    for index, item in enumerate(catalog):
+        if item.get("name") == skill_name:
+            catalog[index] = entry
+            replaced = True
+            break
+    else:
+        catalog.append(entry)
+    # JSON 列整体重建赋值（共享内层原地改写会被 ORM 判等省略 UPDATE）
+    repo.catalog = catalog
+    db.commit()
+    return {
+        "name": entry["name"],
+        "version": entry["version"],
+        "replaced": replaced,
+        "catalog_size": len(catalog),
+        "skipped": skipped,
+    }
+
+
+@router.delete("/repositories/{repo_id}/catalog/{name}")
+def delete_repository_entry(
+    repo_id: str,
+    name: str,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+):
+    """从自建仓库目录移除条目（已安装的技能不受影响，内容在技能表里）。"""
+    repo = _get_repo_or_404(db, repo_id)
+    if int(repo.seeded_version or 0) > 0:
+        _fail(409, "SKILL_REPOSITORY_BUILTIN", "内置仓库目录随平台版本发布，不能手动增删")
+    catalog = list(repo.catalog or [])
+    remaining = [item for item in catalog if item.get("name") != name]
+    if len(remaining) == len(catalog):
+        _fail(404, "SKILL_CATALOG_ENTRY_NOT_FOUND", "仓库目录中没有该技能")
+    repo.catalog = remaining
+    db.commit()
+    return {"name": name, "catalog_size": len(remaining)}
+
+
+@router.delete("/repositories/{repo_id}", status_code=204)
+def delete_repository(
+    repo_id: str,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+):
+    """删除自建仓库（空目录与目录条目一并删除；已安装技能内容保留，
+    repo_id 显式置空，不依赖数据库是否启用外键约束）。内置仓库不可删。"""
+    repo = _get_repo_or_404(db, repo_id)
+    if int(repo.seeded_version or 0) > 0:
+        _fail(409, "SKILL_REPOSITORY_BUILTIN", "内置仓库随平台发布，不能删除")
+    db.query(AgentSkill).filter(AgentSkill.repo_id == repo.id).update(
+        {AgentSkill.repo_id: None}, synchronize_session=False
+    )
+    db.delete(repo)
+    db.commit()
+    return None
+
+
+# ---------------------------------------------------------------------------
 # 端点：新建 / 上传 / 编辑 / 卸载
 # ---------------------------------------------------------------------------
 
@@ -573,23 +767,7 @@ def upload_skill(
     if existing is None:
         _require_valid_name(skill_name)
 
-    normalized: list[tuple[str, str]] = []
-    skipped: list[dict[str, str]] = []
-    for upload, raw_path in zip(files, paths):
-        path = _clean_path(raw_path)
-        if _is_junk(path):
-            skipped.append({"path": path, "reason": "ignored"})
-            continue
-        raw = _read_upload(upload)
-        if raw is None:
-            skipped.append({"path": path, "reason": "too_large"})
-            continue
-        try:
-            content = raw.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            skipped.append({"path": path, "reason": "binary"})
-            continue
-        normalized.append((path, content))
+    normalized, skipped = _normalize_uploads(files, paths)
     if not normalized:
         _fail(422, "SKILL_UPLOAD_EMPTY", "没有可导入的文件（全部被忽略或为不支持的二进制文件）")
 
