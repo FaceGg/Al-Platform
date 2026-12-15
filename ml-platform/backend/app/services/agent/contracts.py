@@ -214,6 +214,31 @@ class UserGuidance(BaseModel):
     # 知识中心知识库按用户多选检索相关块进 S1。检索失败静默降级。
     use_platform_experience: bool = Field(default=True)
     knowledge_base_ids: list[str] = Field(default_factory=list)
+    # 已安装技能（2026-12-15 运行时接入）：用户主动选用的技能 id（≤5，UUID）。
+    # 依赖按 frontmatter 自动补齐；缺失/停用记入任务档案说明，不阻断建模。
+    # 随 guidance 固化，配方复用天然带上；不参与 is_empty() 判定（与
+    # knowledge_base_ids 一致——技能注入是增益，不改变「全自动零引导」语义）。
+    skill_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("skill_ids")
+    @classmethod
+    def _validate_skill_ids(cls, value: list[str]) -> list[str]:
+        import uuid as _uuid
+
+        if len(value) > 5:
+            raise ValueError("skill_ids supports at most 5 skills")
+        cleaned: list[str] = []
+        for item in value:
+            text = str(item).strip()
+            if not text:
+                continue
+            try:
+                parsed = str(_uuid.UUID(text))
+            except ValueError as error:
+                raise ValueError(f"skill_ids entries must be valid ids: {text!r}") from error
+            if parsed not in cleaned:
+                cleaned.append(parsed)
+        return cleaned
     # 平台经验注入参数（向导可配）：注入条数与最低置信度；entry_ids 非空时
     # 按用户勾选的具体条目注入（跳过检索 top-k，仍校验 active+置信度）。
     experience_top_k: int = Field(default=5, ge=3, le=5)

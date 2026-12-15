@@ -92,4 +92,37 @@ describe("AgentRunDetailPage", () => {
 
     expect(await screen.findByText(/档案加载失败/)).toBeInTheDocument();
   });
+
+  it("renders the injected skills panel when the run carries skills", async () => {
+    // 已安装技能运行时接入（2026-12-15）：名称/版本/字符数/截断/依赖补齐 +
+    // 未注入清单；无技能的任务不渲染该面板
+    mocks.getAgentRun.mockResolvedValue({
+      ...detailFixture,
+      memory_json: {
+        ...detailFixture.memory_json,
+        injected_skills: [
+          { id: "sk-1", name: "dep-base", version: "v1.0.0", chars: 1200, truncated: false, source: "dependency" },
+          { id: "sk-2", name: "tightening-spec", version: "v2.0.0", chars: 4000, truncated: true, source: "selected" },
+          { id: "sk-3", name: "oversized", version: "v1.1.0", source: "selected", skipped: "total_budget" },
+        ],
+        injected_skills_missing: ["ghost-skill"],
+      },
+    });
+    renderAt(`/agent/task/${RUN_ID}`);
+
+    expect(await screen.findByTestId("injected-skills-panel")).toBeInTheDocument();
+    expect(screen.getByText(/dep-base/)).toBeInTheDocument();
+    expect(screen.getByText(/v2\.0\.0/)).toBeInTheDocument();
+    expect(screen.getByText(/4000 字符，已截断/)).toBeInTheDocument();
+    expect(screen.getByText(/依赖补齐/)).toBeInTheDocument();
+    expect(screen.getByText(/超出合计预算未注入/)).toBeInTheDocument();
+    expect(screen.getByText(/未注入：/)).toBeInTheDocument();
+    expect(screen.getByText(/ghost-skill/)).toBeInTheDocument();
+  });
+
+  it("hides the injected skills panel when the run has no skills", async () => {
+    renderAt(`/agent/task/${RUN_ID}`);
+    expect(await screen.findByText(/fault/)).toBeInTheDocument();
+    expect(screen.queryByTestId("injected-skills-panel")).toBeNull();
+  });
 });

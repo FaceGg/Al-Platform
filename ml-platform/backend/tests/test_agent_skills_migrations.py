@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""智能体技能管理迁移合同（_121 两表 / _122 收藏表 + 仓库种子版本列）。
+"""智能体技能管理迁移合同（_121 两表 / _122 收藏表 / _123 使用统计两列）。
 
 - 单头线性链；
 - fresh upgrade 建出三表，约束/索引/主键/外键与模型一致（alembic check 零漂移）；
+- _123：agent_skills 增 use_count（非空默认 0）与 last_used_at（可空）；
+  降到 _122 两列移除，既有技能行原样保留；
 - 降到 _121：收藏表与 seeded_version 列移除，既有技能行原样保留；再升级时
   seeded_version 回填为 1（_121 期代码整目录播种的口径）；
 - 降到技能功能之前：三表全部移除。
@@ -29,6 +31,7 @@ ALEMBIC_INI = BACKEND_ROOT / "alembic.ini"
 PRE_SKILLS_REVISION = "20261211_120"
 SKILLS_REVISION = "20261214_121"
 FAVORITES_REVISION = "20261214_122"
+USAGE_REVISION = "20261214_123"
 SKILL_TABLES = ("agent_skill_repositories", "agent_skills", "agent_skill_favorites")
 
 
@@ -84,12 +87,19 @@ class TestAgentSkillsMigrations(unittest.TestCase):
         by_id = {revision.revision: revision for revision in script.walk_revisions()}
         self.assertEqual(by_id[SKILLS_REVISION].down_revision, PRE_SKILLS_REVISION)
         self.assertEqual(by_id[FAVORITES_REVISION].down_revision, SKILLS_REVISION)
+        self.assertEqual(by_id[USAGE_REVISION].down_revision, FAVORITES_REVISION)
 
     def test_fresh_upgrade_creates_tables_and_matches_models(self):
         command.upgrade(self.config, "head")
         inspector = sa.inspect(self.engine)
         self.assertTrue(set(SKILL_TABLES).issubset(self._table_names()))
         self.assertIn("seeded_version", self._column_names("agent_skill_repositories"))
+        # _123 使用统计两列与模型一致
+        skill_columns = {column["name"]: column for column in inspector.get_columns("agent_skills")}
+        self.assertIn("use_count", skill_columns)
+        self.assertIn("last_used_at", skill_columns)
+        self.assertFalse(skill_columns["use_count"]["nullable"])
+        self.assertTrue(skill_columns["last_used_at"]["nullable"])
         self.assertIn(
             "uq_agent_skill_repositories_name",
             {constraint["name"] for constraint in inspector.get_unique_constraints("agent_skill_repositories")},
@@ -110,6 +120,24 @@ class TestAgentSkillsMigrations(unittest.TestCase):
         )
         # 模型与迁移零漂移
         command.check(self.config)
+
+    def test_downgrade_to_122_drops_usage_columns_and_keeps_rows(self):
+        command.upgrade(self.config, "head")
+        self._seed_rows()
+        command.downgrade(self.config, FAVORITES_REVISION)
+        columns = self._column_names("agent_skills")
+        self.assertNotIn("use_count", columns)
+        self.assertNotIn("last_used_at", columns)
+        with self.engine.connect() as connection:
+            kept = connection.execute(
+                sa.select(AgentSkill.__table__.c.description, AgentSkill.__table__.c.source_type)
+            ).all()
+        self.assertEqual([tuple(row) for row in kept], [("迁移合同行", "repo")])
+        command.upgrade(self.config, "head")
+        command.check(self.config)
+        columns = self._column_names("agent_skills")
+        self.assertIn("use_count", columns)
+        self.assertIn("last_used_at", columns)
 
     def test_downgrade_to_121_keeps_skills_and_reupgrade_backfills_seed_version(self):
         command.upgrade(self.config, "head")

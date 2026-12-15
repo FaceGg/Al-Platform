@@ -308,6 +308,36 @@ class TestCreateAgentRun(AgentCenterHarness, unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()["detail"]["code"], "AGENT_RUN_GUIDANCE_INVALID")
 
+    def test_skill_ids_persisted_in_guidance_json(self):
+        """已安装技能（2026-12-15 运行时接入）：skill_ids 随 guidance 固化，
+        配方复用与重放天然带上；审计记录附带技能数量由 audit_chain 承载。"""
+        payload = {
+            "dataset_artifact_id": str(uuid4()),
+            "target_column": "fault",
+            "guidance": {"skill_ids": [str(uuid4()), str(uuid4())]},
+        }
+        response = client.post("/api/agent/runs", json=payload, headers=self.h)
+        self.assertEqual(response.status_code, 201, response.text)
+        detail = response.json()
+        # 合法 id 归一化后原样保存（配方复用/重放走同一 guidance_json）
+        self.assertEqual(
+            detail["guidance_json"]["skill_ids"], payload["guidance"]["skill_ids"]
+        )
+
+    def test_invalid_skill_ids_rejected_with_contract_errors(self):
+        for bad_guidance in (
+            {"skill_ids": ["not-a-uuid"]},
+            {"skill_ids": [str(uuid4()) for _ in range(6)]},
+        ):
+            payload = {
+                "dataset_artifact_id": str(uuid4()),
+                "target_column": "fault",
+                "guidance": bad_guidance,
+            }
+            response = client.post("/api/agent/runs", json=payload, headers=self.h)
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(response.json()["detail"]["code"], "AGENT_RUN_GUIDANCE_INVALID")
+
 
 class TestRecipeListing(AgentCenterHarness, unittest.TestCase):
     def test_lists_recipes_with_current_version_metadata(self):

@@ -809,5 +809,73 @@ class TestFavorites(AgentSkillsApiCase):
         self.assertEqual(response.status_code, 404)
 
 
+class TestRuntimeUsage(AgentSkillsApiCase):
+    """运行时接入（2026-12-15）：列表使用统计字段 + /recommend 推荐。"""
+
+    def test_list_includes_usage_fields(self):
+        skill = self.seeded_skill("agent-skill-authoring")
+        row = self.db.query(AgentSkill).filter(AgentSkill.name == skill["name"]).first()
+        row.use_count = 3
+        from datetime import datetime
+
+        row.last_used_at = datetime(2026, 12, 15, 8, 0, 0)
+        self.db.commit()
+        item = next(i for i in self.list_skills() if i["id"] == skill["id"])
+        self.assertEqual(item["use_count"], 3)
+        self.assertEqual(item["last_used_at"], "2026-12-15T08:00:00")
+        # 新建技能默认 0/null
+        created = self.create_skill()
+        self.assertEqual(created["use_count"], 0)
+        self.assertIsNone(created["last_used_at"])
+
+    def test_recommend_ranks_and_filters_disabled(self):
+        # 种子库：authoring 是多数技能的依赖且名称/分类词丰富
+        ranked = self.client.post(
+            "/api/agent-skills/recommend",
+            json={"text": "技能编排 编写 skill 的方法规范", "limit": 5},
+        )
+        self.assertEqual(ranked.status_code, 200, ranked.text)
+        items = ranked.json()
+        self.assertTrue(1 <= len(items) <= 5)
+        for item in items:
+            self.assertIn("skill_id", item)
+            self.assertIn("score", item)
+            self.assertIn("matched", item)
+            self.assertGreaterEqual(item["score"], 1.0)
+        scores = [item["score"] for item in items]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        # 停用技能不出现在推荐里
+        skill = self.seeded_skill("agent-skill-authoring")
+        self.client.patch(
+            f"/api/agent-skills/{skill['id']}", json={"enabled": False}
+        )
+        ranked_after = self.client.post(
+            "/api/agent-skills/recommend",
+            json={"text": "技能编排 编写 skill 的方法规范", "limit": 10},
+        )
+        self.assertNotIn(
+            skill["id"], [item["skill_id"] for item in ranked_after.json()]
+        )
+        self.client.patch(f"/api/agent-skills/{skill['id']}", json={"enabled": True})
+
+    def test_recommend_validates_payload(self):
+        # text 超长 422
+        response = self.client.post(
+            "/api/agent-skills/recommend", json={"text": "x" * 4001}
+        )
+        self.assertEqual(response.status_code, 422)
+        # limit 越界 422
+        response = self.client.post(
+            "/api/agent-skills/recommend", json={"text": "拧紧", "limit": 11}
+        )
+        self.assertEqual(response.status_code, 422)
+        # 纯常见词 → 空推荐（不报错）
+        response = self.client.post(
+            "/api/agent-skills/recommend", json={"text": "的 和 与"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

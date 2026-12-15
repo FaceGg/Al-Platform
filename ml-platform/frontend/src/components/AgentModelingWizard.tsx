@@ -5,6 +5,7 @@ import { getDatasetPreview, listDatasets } from "../api/datasets";
 import { fetchDatasetProfile } from "../api/agentCenter";
 import apiClient from "../api/client";
 import { createAgentRun, listAgentRuns, getAgentRun } from "../api/agentCenter";
+import { listSkills, recommendSkills, type AgentSkill, type SkillRecommendation } from "../api/agentSkills";
 import { AUTOML_ALGORITHM_OPTIONS, AUTOML_ANOMALY_ALGORITHM_OPTIONS } from "../pages/AutoMLPage";
 import { useI18n } from "../i18n";
 
@@ -116,6 +117,11 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
   useEffect(() => {
     setExpSelected(experienceCandidates.map((e) => e.id));
   }, [experienceCandidates]);
+  // 已安装技能（2026-12-15 运行时接入）：用户主动选用 ≤5；推荐项标「推荐」
+  // 不默认勾选（范围假设 A2——推荐错了没有副作用）
+  const [skillOptions, setSkillOptions] = useState<AgentSkill[]>([]);
+  const [skillIds, setSkillIds] = useState<string[]>([]);
+  const [skillRecs, setSkillRecs] = useState<SkillRecommendation[]>([]);
   // 全量数据训练（真实实验合同，默认开）：关=超大数据集保护性抽样上限
   const [fullData, setFullData] = useState(true);
 
@@ -247,8 +253,35 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
         setKbOptions(bases.slice(0, 12));
       })
       .catch(() => { if (!cancelled) setKbOptions([]); });
+    // 已安装技能清单（只列已启用；加载失败静默降级为空清单）
+    listSkills()
+      .then((items) => { if (!cancelled) setSkillOptions(items.filter((s) => s.enabled)); })
+      .catch(() => { if (!cancelled) setSkillOptions([]); });
     return () => { cancelled = true; };
   }, []);
+
+  // 技能推荐：数据集名 + 目标列 + 分析提示词，输入变化防抖调用推荐接口
+  useEffect(() => {
+    const text = [
+      datasets.find((d) => d.id === datasetId)?.name ?? "",
+      targetColumn,
+      analysisPrompt,
+    ].filter(Boolean).join(" ").trim();
+    if (!text) { setSkillRecs([]); return; }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      recommendSkills(text, 3)
+        .then((recs) => { if (!cancelled) setSkillRecs(recs); })
+        .catch(() => { if (!cancelled) setSkillRecs([]); });
+    }, 500);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [datasetId, datasets, targetColumn, analysisPrompt]);
+
+  const applyRecommendedSkills = () => {
+    const recommended = skillRecs.map((r) => r.skill_id);
+    if (!recommended.length) return;
+    setSkillIds((cur) => Array.from(new Set([...cur, ...recommended])).slice(0, 5));
+  };
 
   // sp-2 脚本预览数据源：本项目最近一次 Agent 运行的定稿脚本
   useEffect(() => {
@@ -405,6 +438,7 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
           auto_servitize: servitize,
           use_platform_experience: useExperience,
           knowledge_base_ids: kbIds,
+          skill_ids: skillIds,
           experience_top_k: expTopK,
           experience_min_confidence: expMinConf,
           experience_entry_ids: expSelected,
@@ -659,6 +693,47 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
                 </label>
               ))}
             </div>
+            {/* 已安装技能（2026-12-15 运行时接入）：推荐标「推荐」不默认勾选；
+                依赖由后端按 frontmatter 自动补齐；上限 5 个 */}
+            <div style={{ marginTop: 10, fontSize: 12.5, color: "var(--v2-sub)", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span>{zh ? "已安装技能（S1/S2 注入方法规范，最多 5 个）：" : "Installed skills (method specs for S1/S2, max 5):"}</span>
+              {skillRecs.length > 0 && (
+                <button type="button" className="v2-btn ghost" style={{ fontSize: 12, padding: "2px 10px" }}
+                  onClick={applyRecommendedSkills}>
+                  {zh ? `选用推荐项（${skillRecs.length}）` : `Use recommended (${skillRecs.length})`}
+                </button>
+              )}
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", margin: "6px 0 0 24px" }}>
+              {skillOptions.length === 0 ? (
+                <span style={{ fontSize: 12, color: "var(--v2-dim)" }}>
+                  {zh ? "（暂无已安装技能——到智能体中心 / 已安装技能 安装）" : "(no installed skills)"}
+                </span>
+              ) : skillOptions.map((skill) => {
+                const recommended = skillRecs.some((r) => r.skill_id === skill.id);
+                return (
+                  <label key={skill.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, cursor: "pointer" }}>
+                    <input type="checkbox" aria-label={`skill ${skill.name}`}
+                      checked={skillIds.includes(skill.id)}
+                      onChange={(e) => setSkillIds((cur) => (e.target.checked
+                        ? (cur.includes(skill.id) ? cur : [...cur, skill.id]).slice(0, 5)
+                        : cur.filter((x) => x !== skill.id)))} />
+                    {skill.name}
+                    {recommended && (
+                      <span data-testid="skill-recommended" style={{ fontSize: 11, color: "var(--v2-blue, #2f9bf5)", border: "1px solid currentColor", borderRadius: 6, padding: "0 4px" }}>
+                        {zh ? "推荐" : "recommended"}
+                      </span>
+                    )}
+                    <span style={{ color: "var(--v2-dim)", fontSize: 11.5 }}>{skill.version}</span>
+                  </label>
+                );
+              })}
+            </div>
+            {skillIds.length > 0 && (
+              <div style={{ margin: "4px 0 0 24px", fontSize: 11.5, color: "var(--v2-dim)" }}>
+                {zh ? "已选技能会增加每次模型调用的输入 token。" : "Selected skills increase input tokens per model call."}
+              </div>
+            )}
           </div>
         </>
       )}

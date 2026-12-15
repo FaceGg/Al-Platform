@@ -94,6 +94,10 @@ class AgentSkill(Base):
     skill_md = Column(Text, nullable=False, default="")
     files = Column(JSON, nullable=False, default=dict)
     enabled = Column(Boolean, nullable=False, default=True)
+    # 运行时使用统计（2026-12-15 运行时接入）：智能体任务/AI 对话每次实际
+    # 注入 +1；last_used_at 为 naive UTC（与 model_registry.last_used_at 同口径）
+    use_count = Column(Integer, nullable=False, default=0, server_default="0")
+    last_used_at = Column(DateTime, nullable=True)
     created_by = Column(String(128), nullable=False, default="")
     created_at = Column(DateTime, nullable=False, server_default=func.now())
     updated_at = Column(

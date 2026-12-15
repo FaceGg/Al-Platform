@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { LangProvider } from "../i18n";
 import AgentSkillsPage from "./AgentSkillsPage";
 
@@ -41,6 +41,8 @@ const skillA = {
   source_detail: "仓库 · 2026K-04 工业技能库",
   enabled: true,
   favorite: false,
+  use_count: 0,
+  last_used_at: null,
   file_count: 3,
   total_size: 4096,
   created_by: "admin",
@@ -630,5 +632,34 @@ describe("AgentSkillsPage", () => {
     expect(screen.getByTestId("agent-skills-export")).toBeInTheDocument();
     expect(screen.getByTestId("agent-skills-validate")).toBeInTheDocument();
     expect(screen.getByTestId("agent-skills-favorites-only")).toBeInTheDocument();
+  });
+
+  it("shows runtime usage stats and jumps to AI chat from the card menu", async () => {
+    // 运行时接入（2026-12-15）：元数据「使用次数/最近使用」行 + 卡片菜单
+    // 「在 AI 对话中使用」→ /chat?skill=<id>
+    apiMocks.listSkills.mockResolvedValue([
+      { ...skillA, use_count: 7, last_used_at: "2026-12-15T02:30:00" },
+      skillB,
+      skillC,
+    ]);
+    render(
+      <LangProvider>
+        <MemoryRouter initialEntries={["/agent/skills"]}>
+          <Routes>
+            <Route path="/agent/skills" element={<AgentSkillsPage />} />
+            <Route path="*" element={<div>CHAT-TARGET</div>} />
+          </Routes>
+        </MemoryRouter>
+      </LangProvider>,
+    );
+    await waitCards();
+    expect(screen.getByText("使用次数")).toBeInTheDocument();
+    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.getByText("最近使用")).toBeInTheDocument();
+    // last_used_at 无时区后缀 → 按平台口径当 UTC 解析（本机 +8 显示 10:30）
+    expect(screen.getByText(/2026\/12\/15/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId(`agent-skill-card-${skillA.name}-more`));
+    fireEvent.click(await screen.findByText("在 AI 对话中使用"));
+    await waitFor(() => expect(screen.getByText("CHAT-TARGET")).toBeInTheDocument());
   });
 });

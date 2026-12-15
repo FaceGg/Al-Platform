@@ -215,5 +215,191 @@ class TestAssembleMessagesAttachments(unittest.TestCase):
         self.assertEqual(messages[-1]["content"], "问题")
 
 
+class TestAssembleMessagesSkills(unittest.TestCase):
+    """_assemble_messages 技能块（2026-12-15 运行时接入，实施计划 §4.3）。"""
+
+    def _assemble(self, attachments=None, skill_block=None, system_prompt=""):
+        from app.api.chat import _assemble_messages
+
+        return _assemble_messages(
+            system_prompt, "问题", None, None, attachments, skill_block
+        )
+
+    def test_no_skill_block_unchanged(self):
+        plain = self._assemble()
+        with_none = self._assemble(skill_block=None)
+        self.assertEqual(plain, with_none)
+        # 空 system 且无技能 → 不发 system 消息（既有口径）
+        self.assertEqual(plain, [{"role": "user", "content": "问题"}])
+
+    def test_skill_block_appended_to_system_end(self):
+        messages = self._assemble(system_prompt="你是助手", skill_block="【已安装技能开始】X【已安装技能结束】")
+        self.assertEqual(messages[0]["role"], "system")
+        content = messages[0]["content"]
+        self.assertIn("你是助手", content)
+        # 技能块排在 system 末尾
+        self.assertGreater(content.index("【已安装技能开始】"), content.index("你是助手"))
+
+    def test_skill_block_alone_creates_system_message(self):
+        """空系统提示词 + 技能：system 只含技能块（仍发 system 消息）。"""
+        messages = self._assemble(skill_block="【已安装技能开始】X【已安装技能结束】")
+        self.assertEqual(messages[0]["role"], "system")
+        self.assertIn("已安装技能", messages[0]["content"])
+        self.assertEqual(messages[1]["role"], "user")
+
+    def test_skill_block_after_rag_appendix(self):
+        from app.api.chat import _assemble_messages
+
+        messages = _assemble_messages(
+            "sys", "问题", "参考内容", None, None, "【已安装技能开始】X【已安装技能结束】"
+        )
+        system = messages[0]["content"]
+        self.assertLess(system.index("参考资料附录" if "参考资料附录" in system else "sys"),
+                        system.index("【已安装技能开始】"))
+
+
+class TestChatSkillInjection(unittest.TestCase):
+    """端点级技能注入：/api/chat skills 回传、use_count 递增、缺省零变化。"""
+
+    @classmethod
+    def setUpClass(cls):
+        ensure_admin()
+        cls.h = login()
+
+    def setUp(self):
+        from uuid import uuid4
+
+        from app.database import SessionLocal
+        from app.models.agent_skill import AgentSkill
+
+        self._db = SessionLocal()
+        suffix = uuid4().hex[:6]
+        self.base = AgentSkill(
+            name=f"chat-dep-base-{suffix}",
+            description="对话测试依赖技能",
+            version="v1.0.0",
+            skill_md="---\nname: base\nversion: v1.0.0\n---\n\n依赖基础正文",
+        )
+        self.child = AgentSkill(
+            name=f"chat-dep-child-{suffix}",
+            description="对话测试子技能",
+            version="v2.0.0",
+            skill_md=(
+                f"---\nname: child\nversion: v2.0.0\ndependencies:\n  - {self.base.name}\n---\n\n子技能正文"
+            ),
+        )
+        self._db.add_all([self.base, self.child])
+        self._db.commit()
+        self.addCleanup(self._cleanup)
+
+    def _cleanup(self):
+        from app.models.agent_skill import AgentSkill
+
+        self._db.query(AgentSkill).filter(
+            AgentSkill.id.in_([self.base.id, self.child.id])
+        ).delete(synchronize_session=False)
+        self._db.commit()
+        self._db.close()
+
+    def _post_chat(self, payload, headers):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        captured = {}
+
+        def fake_completion(db, *, config, messages, **kwargs):
+            captured["messages"] = messages
+            return ("测试回复", {"prompt_tokens": 1, "completion_tokens": 1}, None)
+
+        profile = SimpleNamespace(
+            api_key="sk-test", api_url="https://example.com/v1",
+            model_id="test-model", provider="openai_compatible",
+            timeout_seconds=30, profile_id="p1", profile_name="chat-skill-test",
+        )
+        with mock.patch("app.api.chat.resolve_profile", return_value=profile), mock.patch(
+            "app.api.chat.chat_completion", side_effect=fake_completion
+        ):
+            response = client.post("/api/chat", json=payload, headers=headers)
+        return response, captured
+
+    def test_skill_ids_inject_block_and_report_skills(self):
+        from app.models.agent_skill import AgentSkill
+
+        response, captured = self._post_chat(
+            {"message": "解释一下", "skill_ids": [str(self.child.id)]}, self.h
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["type"], "success")
+        skills = data.get("skills") or []
+        self.assertEqual([s["name"] for s in skills], [self.base.name, self.child.name])
+        sources = {s["name"]: s["source"] for s in skills}
+        self.assertEqual(sources[self.child.name], "selected")
+        self.assertEqual(sources[self.base.name], "dependency")
+        self.assertEqual(skills[0]["version"], "v1.0.0")
+        # system 消息含技能引述块
+        system = captured["messages"][0]["content"]
+        self.assertIn("【已安装技能开始】", system)
+        self.assertIn(self.child.name, system)
+        # 使用统计 +1
+        self._db.expire_all()
+        row = self._db.get(AgentSkill, self.child.id)
+        self.assertGreaterEqual(row.use_count, 1)
+
+    def test_bogus_skill_id_yields_no_skills_key(self):
+        response, captured = self._post_chat(
+            {"message": "解释一下", "skill_ids": ["00000000-0000-0000-0000-000000000000"]},
+            self.h,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("skills", response.json())
+        self.assertNotIn("【已安装技能开始】", captured["messages"][0]["content"])
+
+    def test_skill_auto_matches_by_message(self):
+        response, captured = self._post_chat(
+            {"message": f"请讲讲 {self.child.name} 怎么用", "skill_auto": True}, self.h
+        )
+        self.assertEqual(response.status_code, 200)
+        skills = response.json().get("skills") or []
+        self.assertTrue(any(s["name"] == self.child.name for s in skills))
+        self.assertTrue(any(s["source"] == "auto" for s in skills))
+        self.assertIn("【已安装技能开始】", captured["messages"][0]["content"])
+
+    def test_no_skill_params_keeps_response_unchanged(self):
+        """缺省（无 skill_ids/skill_auto）→ 响应无 skills 键（契约零变化）。"""
+        response, captured = self._post_chat({"message": "纯聊天"}, self.h)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("skills", response.json())
+        self.assertNotIn("【已安装技能开始】", captured["messages"][0]["content"])
+
+    def test_tool_orchestration_branch_skips_skills(self):
+        """工具编排分支：答复是工具结果汇报——不注入、不回传技能。"""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from app.services.chat_tool_orchestrator import ToolOrchestration
+
+        outcome = ToolOrchestration(
+            "done", "工具结果", {"tool": "list_datasets", "status": "done", "ok": True},
+        )
+        profile = SimpleNamespace(
+            api_key="sk-test", api_url="https://example.com/v1",
+            model_id="test-model", provider="openai_compatible",
+            timeout_seconds=30, profile_id="p1", profile_name="chat-skill-test",
+        )
+        with mock.patch(
+            "app.services.chat_tool_orchestrator.orchestrate", return_value=outcome,
+        ), mock.patch("app.api.chat.resolve_profile", return_value=profile):
+            response = client.post(
+                "/api/chat",
+                json={"message": "查一下数据集", "skill_ids": [str(self.child.id)]},
+                headers=self.h,
+            )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "success")
+        self.assertNotIn("skills", data)
+
+
 if __name__ == "__main__":
     unittest.main()

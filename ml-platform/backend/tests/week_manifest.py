@@ -94,8 +94,11 @@ WEEK_TEST_MODULES: dict[int, list[str]] = {
         # 智能体技能管理（智能体中心 / 已安装技能，2026-12-14）：种子/CRUD/文件/
         # 上传/规范校验/导出/仓库注册/收藏/依赖编排 全端点级
         "test_agent_skills_api",
-        # 智能体技能管理迁移合同 _121/_122：链路/零漂移/降级保留技能行/再升级回填
+        # 智能体技能管理迁移合同 _121/_122/_123：链路/零漂移/降级保留技能行/再升级回填
         "test_agent_skills_migrations",
+        # 已安装技能运行时接入（2026-12-15）：解析搬移回归/依赖补齐/排序阈值/
+        # 预算截断/脚本不入块/使用统计
+        "test_agent_skill_runtime",
         "test_agents",
         "test_api_annotations",
         "test_schemas_validation",

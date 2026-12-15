@@ -73,6 +73,19 @@ export interface AgentRunDetail extends AgentRunItem {
     gate_warnings?: string[];
     resume?: Record<string, unknown>;
     injected_experience?: Array<{ entry?: string; lesson?: string; action?: string; confidence?: number; origin?: string; domain?: string }>;
+    // 已安装技能注入（2026-12-15 运行时接入）：runner 轮次循环前解析一次落档
+    injected_skills?: Array<{
+      id: string;
+      name: string;
+      version: string;
+      sha256?: string;
+      chars?: number;
+      truncated?: boolean;
+      references?: string[];
+      source: "selected" | "dependency" | "auto";
+      skipped?: string;
+    }>;
+    injected_skills_missing?: string[];
     escalation?: { code?: string; detail?: string | null; round?: number; resolved?: { decision?: string; note?: string | null; actor?: string; at?: string } };
   };
   guidance_json: {
@@ -173,6 +186,8 @@ export interface AgentRunCreatePayload {
     auto_servitize?: boolean;
     use_platform_experience?: boolean;
     knowledge_base_ids?: string[];
+    // 已安装技能（2026-12-15 运行时接入）：用户选用 ≤5，依赖自动补齐
+    skill_ids?: string[];
     experience_top_k?: number;
     experience_min_confidence?: number;
     experience_entry_ids?: string[];

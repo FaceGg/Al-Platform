@@ -20,6 +20,9 @@ export interface AgentSkill {
   enabled: boolean;
   /** 当前用户是否收藏（★，按用户隔离） */
   favorite: boolean;
+  /** 运行时使用统计（2026-12-15 运行时接入）：智能体任务/AI 对话注入次数 */
+  use_count: number;
+  last_used_at: string | null;
   file_count: number;
   total_size: number;
   created_by: string;
@@ -46,6 +49,23 @@ export interface CatalogEntry {
   category: string;
   tags: string[];
   installed: boolean;
+}
+
+export interface SkillRecommendation {
+  skill_id: string;
+  name: string;
+  version: string;
+  category: string;
+  safety_level: string;
+  score: number;
+  /** 命中的检索词（推荐理由展示） */
+  matched: string[];
+}
+
+/** 词法相关度推荐（只推荐不默认选用，向导第一步/对话选用弹层共用） */
+export async function recommendSkills(text: string, limit = 5): Promise<SkillRecommendation[]> {
+  const res = await apiClient.post("/agent-skills/recommend", { text, limit });
+  return res.data;
 }
 
 export interface FileEntry {

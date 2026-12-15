@@ -1,22 +1,26 @@
 import { useState, useRef, useEffect } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Card, Input, Button, Typography, Space, Spin, Tag, Empty, Divider, Modal, Select, Collapse, Popover, Upload, Slider, message as antdMessage, Dropdown } from "antd";
 import {
   SendOutlined, RobotOutlined, UserOutlined,
   FileTextOutlined, DownOutlined, PlusOutlined,
   EditOutlined, DeleteOutlined, PaperClipOutlined, DatabaseOutlined, ToolOutlined, FileImageOutlined,
-  EllipsisOutlined, CopyOutlined, PushpinOutlined, PushpinFilled,
+  EllipsisOutlined, CopyOutlined, PushpinOutlined, PushpinFilled, ApiOutlined,
 } from "@ant-design/icons";
 import AppLayout from "../components/AppLayout";
 import PageHeading from "../components/PageHeading";
 import ChatToolsModal from "../components/ChatToolsPanel";
 import apiClient from "../api/client";
+import { listSkills } from "../api/agentSkills";
 import { useI18n } from "../i18n";
 import { effectiveModelConfig, fmtContextTokens, INPUT_TYPE_LABELS } from "../utils/llmModelConfig";
 
 const { Text } = Typography;
 
 interface ChatSource { index: number; chunk_id: string; doc_id: string; filename: string; score: number; }
-interface ChatMsg { role: "user" | "assistant" | "system"; content: string; time: string; sources?: ChatSource[]; attachments?: { name: string; kind: "image" | "text" | "pdf"; thumb?: string }[]; }
+/** 本轮实际注入的技能（响应 skills / 流式 skills 事件回传） */
+interface ChatSkillRef { id: string; name: string; version: string; source: "selected" | "dependency" | "auto"; }
+interface ChatMsg { role: "user" | "assistant" | "system"; content: string; time: string; sources?: ChatSource[]; skills?: ChatSkillRef[]; attachments?: { name: string; kind: "image" | "text" | "pdf"; thumb?: string }[]; }
 interface ChatSession { id: string; title: string; messages: ChatMsg[]; created_at?: string; updated_at?: string; pinned?: boolean; }
 /** 本轮附件：图片/PDF 走多模态 content，文本以引述拼进问题（发送后清空） */
 interface ChatAttachment { uid: string; name: string; kind: "image" | "text" | "pdf"; data: string; thumb?: string; }
@@ -24,6 +28,8 @@ interface ChatAttachment { uid: string; name: string; kind: "image" | "text" | "
 export default function AIChatPage() {
   const { t, lang } = useI18n();
   const zh = lang === "zh";
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const text = zh ? {
     systemPrompt: "系统提示词",
     start: "开始对话", thinking: "正在思考...",
@@ -39,6 +45,13 @@ export default function AIChatPage() {
     attachTextTooLarge: "文本文件超过 512KB 上限",
     attachNotText: "不是可读文本文件",
     kbBound: "知识库",
+    skills: "技能",
+    skillsHint: "选用已安装技能后，其方法规范（SKILL.md 与 references/）注入 system 消息；脚本文件永不注入。最多 5 个。",
+    skillsAuto: "自动匹配相关技能",
+    skillsAutoHint: "按问题关键词自动推荐已启用技能（预算收紧：最多 3 个）",
+    noSkills: "不使用技能",
+    skillsBadge: "技能",
+    usedSkills: "参考技能",
   } : {
     systemPrompt: "System prompt",
     start: "Start a conversation", thinking: "Thinking...",
@@ -54,12 +67,32 @@ export default function AIChatPage() {
     attachTextTooLarge: "Text file exceeds the 512KB limit",
     attachNotText: "Not a readable text file",
     kbBound: "KB",
+    skills: "Skills",
+    skillsHint: "Selected installed skills inject their method spec (SKILL.md and references/) into the system message; script files are never injected. Max 5.",
+    skillsAuto: "Auto-match relevant skills",
+    skillsAutoHint: "Recommend enabled skills by keywords in your question (tighter budget: max 3)",
+    noSkills: "No skills",
+    skillsBadge: "Skills",
+    usedSkills: "Referenced skills",
   };
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   // 「+」菜单弹窗：附件 / 知识库 / 系统提示词 / 白名单工具管理（各自独立弹窗）
-  const [modal, setModal] = useState<"attach" | "kb" | "prompt" | "tools" | null>(null);
+  const [modal, setModal] = useState<"attach" | "kb" | "prompt" | "tools" | "skills" | null>(null);
+  // 已安装技能（2026-12-15 运行时接入）：选用存 localStorage（与知识库/系统
+  // 提示词同一做法）；skillAuto 自动匹配默认关（范围假设 A2）
+  const [skillIds, setSkillIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("chat.skillIds");
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string").slice(0, 5) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [skillAuto, setSkillAuto] = useState(() => localStorage.getItem("chat.skillAuto") === "1");
+  const [skillOptions, setSkillOptions] = useState<{ id: string; name: string; version: string }[]>([]);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   // 白名单工具编排往返：助手追问/确认期间保存 tool_call，下轮作为
   // tool_context 带回（后端合并参数或确认执行）；取消按钮清空即放弃
@@ -127,6 +160,24 @@ export default function AIChatPage() {
   const fetchKbs = () => {
     apiClient.get("/knowledge/bases").then(r => setKbs(Array.isArray(r.data) ? r.data : [])).catch(() => setKbs([]));
   };
+
+  const fetchSkills = () => {
+    listSkills()
+      .then(items => setSkillOptions(
+        items.filter(s => s.enabled).map(s => ({ id: s.id, name: s.name, version: s.version })),
+      ))
+      .catch(() => setSkillOptions([]));
+  };
+
+  // /chat?skill=<id> 直达（技能页「在 AI 对话中使用」跳转）：启用该技能后
+  // 立即清掉参数，避免刷新重复添加
+  useEffect(() => {
+    const skillParam = searchParams.get("skill");
+    if (!skillParam) return;
+    setSkillIds(cur => (cur.includes(skillParam) || cur.length >= 5 ? cur : [...cur, skillParam]));
+    setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, setSearchParams]);
 
   // 消息变化时同步到当前会话（防抖交由调用时机：发送完成/清空/切换时手动保存）
   const saveActive = (msgs: ChatMsg[]) => {
@@ -321,6 +372,9 @@ export default function AIChatPage() {
       // profile_id 指向已停用/已删除档案时不传 → 后端默认解析（仅启用档案）
       profile_id: (profiles.find(p => p.id === profileId && p.enabled !== false)?.id) || undefined,
       kb_id: kbId || undefined,
+      // 已安装技能（2026-12-15 运行时接入）：两者都空时缺省即旧行为
+      skill_ids: skillIds.length ? skillIds : undefined,
+      skill_auto: skillAuto || undefined,
       attachments: attachments.map(({ name, kind, data }) => ({ name, kind, data })),
       tool_context: pendingToolCall ?? undefined,
     };
@@ -339,6 +393,7 @@ export default function AIChatPage() {
     abortRef.current = controller;
     let grew = "";          // 已累计的回答文本
     let answerSources: ChatSource[] | undefined = kbId ? [] : undefined;
+    let answerSkills: ChatSkillRef[] | undefined = (skillIds.length || skillAuto) ? [] : undefined;
     let toolCall: { tool: string; params?: Record<string, unknown>; status: string } | null = null;
     let failed = "";
     try {
@@ -376,6 +431,10 @@ export default function AIChatPage() {
           } else if (event.type === "sources" && Array.isArray(event.sources)) {
             answerSources = event.sources as ChatSource[];
             patchAnswer({ sources: answerSources });
+          } else if (event.type === "skills" && Array.isArray(event.skills)) {
+            // 技能注入回传（首个 delta 前）：气泡下方渲染「参考技能」标签
+            answerSkills = event.skills as ChatSkillRef[];
+            patchAnswer({ skills: answerSkills });
           } else if (event.type === "done") {
             const cache = event.cache;
             if (cache && cache.prompt > 0) {
@@ -399,7 +458,7 @@ export default function AIChatPage() {
       else answer = stoppedFlag.current ? "（已停止，未生成内容）" : "（无返回内容）";
       const finalBase: ChatMsg[] = [
         ...next.slice(0, answerIndex),
-        { role: "assistant", content: answer, time: new Date().toLocaleTimeString(), sources: answerSources },
+        { role: "assistant", content: answer, time: new Date().toLocaleTimeString(), sources: answerSources, skills: answerSkills },
       ];
       let final = finalBase;
       if (failed) {
@@ -592,6 +651,23 @@ export default function AIChatPage() {
                     <Text type="secondary" style={{ fontSize: 11, marginTop: 4, display: "block" }}>{text.noCitations}</Text>
                   )
                 )}
+                {/* 参考技能（2026-12-15 运行时接入）：本轮实际注入的技能，点击到技能页 */}
+                {msg.role === "assistant" && msg.skills && msg.skills.length > 0 && (
+                  <div style={{ marginTop: 6, display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" }} data-testid="used-skills">
+                    <Text type="secondary" style={{ fontSize: 11 }}>{text.usedSkills}：</Text>
+                    {msg.skills.map(skill => (
+                      <Tag
+                        key={skill.id}
+                        icon={<ApiOutlined />}
+                        style={{ fontSize: 11.5, cursor: "pointer", color: "#f5a623", borderColor: "rgba(245,166,35,.55)", marginRight: 0 }}
+                        onClick={() => navigate("/agent/skills")}
+                        title={`${skill.name} · ${skill.version} · ${skill.source === "auto" ? (zh ? "自动匹配" : "auto") : skill.source === "dependency" ? (zh ? "依赖补齐" : "dependency") : (zh ? "选用" : "selected")}`}
+                      >
+                        {skill.name}
+                      </Tag>
+                    ))}
+                  </div>
+                )}
                 <Text type="secondary" style={{ fontSize: 11, marginTop: 2, display: "block", textAlign: msg.role === "user" ? "right" : "left" }}>{msg.time}</Text>
               </div>
             </div>
@@ -629,8 +705,8 @@ export default function AIChatPage() {
                 background: "var(--v2-panel2, rgba(22,34,58,.35))",
                 padding: "10px 12px 8px", transition: "border-color .15s",
               }}>
-                {/* 待发送附件 chips（图片/文本，可移除；发送后清空） */}
-                {attachments.length > 0 && (
+                {/* 待发送附件 chips（图片/文本，可移除；发送后清空）+ 技能徽标 */}
+                {(attachments.length > 0 || skillIds.length > 0 || skillAuto) && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
                     {attachments.map(a => (
                       <Tag
@@ -643,6 +719,27 @@ export default function AIChatPage() {
                         <span style={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.name}</span>
                       </Tag>
                     ))}
+                    {skillIds.length > 0 && (
+                      <Tag
+                        closable={false}
+                        icon={<ApiOutlined />}
+                        onClick={() => { fetchSkills(); setModal("skills"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, padding: "2px 8px", borderRadius: 8, cursor: "pointer", color: "#f5a623", borderColor: "rgba(245,166,35,.55)" }}
+                        data-testid="chat-skill-badge"
+                      >
+                        {`${text.skillsBadge} ×${skillIds.length}${skillAuto ? (zh ? " +自动" : " +auto") : ""}`}
+                      </Tag>
+                    )}
+                    {skillIds.length === 0 && skillAuto && (
+                      <Tag
+                        icon={<ApiOutlined />}
+                        onClick={() => { fetchSkills(); setModal("skills"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, padding: "2px 8px", borderRadius: 8, cursor: "pointer", color: "#f5a623", borderColor: "rgba(245,166,35,.55)" }}
+                        data-testid="chat-skill-badge"
+                      >
+                        {zh ? "自动匹配技能" : "Auto-match skills"}
+                      </Tag>
+                    )}
                   </div>
                 )}
                 {/* 原生 textarea：彻底去掉 antd 白底圆角嵌套块，融入容器 */}
@@ -670,12 +767,14 @@ export default function AIChatPage() {
                       items: [
                         { key: "attach", icon: <PaperClipOutlined />, label: text.attach },
                         { key: "kb", icon: <DatabaseOutlined />, label: text.knowledgeBase },
+                        { key: "skills", icon: <ApiOutlined />, label: text.skills },
                         { key: "system", icon: <EditOutlined />, label: text.systemPrompt },
                         { key: "tools", icon: <ToolOutlined />, label: zh ? "白名单工具管理" : "Whitelist tools" },
                       ],
                       onClick: ({ key }) => {
                         if (key === "attach") setModal("attach");
                         if (key === "kb") { fetchKbs(); setModal("kb"); }
+                        if (key === "skills") { fetchSkills(); setModal("skills"); }
                         if (key === "system") setModal("prompt");
                         if (key === "tools") setModal("tools");
                       },
@@ -689,9 +788,14 @@ export default function AIChatPage() {
                     content={(() => {
                       const sysTokens = Math.ceil(systemPrompt.length / 4);
                       const kbTokens = kbId ? 1200 : 0;
+                      // 技能预算估算：选用=单技能 4000 字符（§4.1 预算表）/自动=1000
+                      const skillTokens = skillAuto
+                        ? (skillIds.length ? 4000 : 1000)
+                        : skillIds.length * 4000;
                       const rows: Array<[string, number, string]> = [
                         [zh ? "消息" : "Messages", usedTokens, "#2f9bf5"],
                         [zh ? "知识库RAG" : "KB RAG", kbTokens, "#47c3a0"],
+                        [zh ? "技能" : "Skills", skillTokens, "#f5a623"],
                         [zh ? "系统提示词" : "System prompt", sysTokens, "#9b7bff"],
                       ];
                       const rowTotal = Math.max(1, rows.reduce((s, [, v]) => s + v, 0));
@@ -1011,6 +1115,47 @@ export default function AIChatPage() {
         <Input.TextArea autoComplete="off" value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} rows={6} />
         <Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 10 }}>
           {zh ? "每轮对话开头注入的角色设定；保存后下次发送生效。" : "Injected at the start of every turn; applies from the next message."}
+        </Text>
+      </Modal>
+      {/* 技能弹窗（2026-12-15 运行时接入）：选用已安装技能 + 自动匹配开关 */}
+      <Modal
+        title={text.skills}
+        open={modal === "skills"}
+        onCancel={() => setModal(null)}
+        okText={text.save}
+        onOk={() => {
+          localStorage.setItem("chat.skillIds", JSON.stringify(skillIds));
+          localStorage.setItem("chat.skillAuto", skillAuto ? "1" : "0");
+          setModal(null);
+        }}
+        width={520}
+      >
+        <Select
+          mode="multiple"
+          value={skillIds}
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          placeholder={text.noSkills}
+          onChange={(value) => setSkillIds((value as string[]).slice(0, 5))}
+          style={{ width: "100%" }}
+          options={skillOptions.map(s => ({ value: s.id, label: `${s.name}（${s.version}）` }))}
+          data-testid="chat-skill-select"
+        />
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, fontSize: 12.5, cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            data-testid="chat-skill-auto"
+            checked={skillAuto}
+            onChange={(e) => setSkillAuto(e.target.checked)}
+          />
+          {text.skillsAuto}
+        </label>
+        <Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 8 }}>
+          {text.skillsHint}
+        </Text>
+        <Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 4 }}>
+          {text.skillsAutoHint}
         </Text>
       </Modal>
       {/* 白名单工具管理弹窗（全局启停配置；对话内调用走自然语言编排） */}

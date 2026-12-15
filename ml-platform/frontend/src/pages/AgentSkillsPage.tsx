@@ -61,6 +61,7 @@ import {
 import type { MenuProps, UploadFile } from "antd";
 import { marked } from "marked";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import AppLayout from "../components/AppLayout";
 import V2PageFrame from "../components/V2PageFrame";
 import {
@@ -226,6 +227,10 @@ interface SkillsCopy {
   copyName: string;
   copied: string;
   uninstallOne: string;
+  /** 运行时使用统计（2026-12-15）：元数据行与「在 AI 对话中使用」入口 */
+  useCountLabel: string;
+  lastUsedLabel: string;
+  useInChat: string;
   discardTitle: string;
   discardContent: string;
   discardOk: string;
@@ -345,6 +350,9 @@ const ZH_COPY: SkillsCopy = {
   copyName: "复制技能名",
   copied: "已复制技能名",
   uninstallOne: "卸载",
+  useCountLabel: "使用次数",
+  lastUsedLabel: "最近使用",
+  useInChat: "在 AI 对话中使用",
   discardTitle: "放弃未保存的修改？",
   discardContent: "当前文件有未保存的修改，离开后将丢失。",
   discardOk: "放弃修改",
@@ -464,6 +472,9 @@ const EN_COPY: SkillsCopy = {
   copyName: "Copy skill name",
   copied: "Skill name copied",
   uninstallOne: "Uninstall",
+  useCountLabel: "Used",
+  lastUsedLabel: "Last used",
+  useInChat: "Use in AI chat",
   discardTitle: "Discard unsaved changes?",
   discardContent: "This file has unsaved edits that will be lost.",
   discardOk: "Discard",
@@ -471,9 +482,16 @@ const EN_COPY: SkillsCopy = {
   overwriteContent: "These files already exist and will be overwritten:",
 };
 
+/** 使用统计时间展示：ISO（UTC）→ 本地短格式；空值返回空串（渲染为 —）。 */
+function formatUsageTime(value: string | null | undefined): string {
+  if (!value) return "";
+  const parsed = new Date(value.endsWith("Z") || value.includes("+") ? value : value + "Z");
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleString();
+}
+
 /** 全部走主题变量：平台默认深色主题，写死浅色会在深色下变成白块。 */
-const STYLES = `
-.agent-skills-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; }
+const STYLES = `.agent-skills-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; }
 .agent-skills-stats { margin-left: auto; display: flex; gap: 18px; color: var(--v2-sub); font-size: 13px; white-space: nowrap; }
 .agent-skills-stats b { color: var(--v2-txt); margin-left: 4px; }
 .agent-skills-panels { display: flex; gap: 14px; align-items: stretch; }
@@ -669,6 +687,7 @@ export default function AgentSkillsPage() {
   const [repoFilter, setRepoFilter] = useState(ALL_REPOS);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
+  const navigate = useNavigate();
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(() => new Set());
@@ -998,6 +1017,9 @@ export default function AgentSkillsPage() {
         () => message.success(copy.copied),
         () => message.warning(skill.name),
       );
+    } else if (key === "chat") {
+      // 在 AI 对话中使用（2026-12-15 运行时接入）：/chat?skill=<id> 直达启用
+      navigate(`/chat?skill=${skill.id}`);
     } else if (key === "uninstall") {
       confirmUninstall([skill.id]);
     }
@@ -1392,6 +1414,7 @@ export default function AgentSkillsPage() {
                         trigger={["click"]}
                         menu={{
                           items: [
+                            { key: "chat", icon: <ApiOutlined />, label: copy.useInChat },
                             { key: "export", icon: <DownloadOutlined />, label: copy.exportOne },
                             { key: "copy", icon: <CopyOutlined />, label: copy.copyName },
                             ...(isAdmin ? [{ key: "uninstall", icon: <DeleteOutlined />, label: copy.uninstallOne, danger: true }] : []),
@@ -1517,6 +1540,9 @@ export default function AgentSkillsPage() {
                       [copy.safetyLevel, current.safety_level],
                       [copy.categoryLabel, current.category],
                       [copy.sourceWay, current.source_detail],
+                      // 运行时使用统计（2026-12-15）：任务/对话注入次数与最近使用时间
+                      [copy.useCountLabel, String(current.use_count ?? 0)],
+                      [copy.lastUsedLabel, formatUsageTime(current.last_used_at)],
                     ] as [string, string][]).map(([label, value]) => (
                       <div key={label} className="agent-skills-meta-row">
                         <span>{label}</span>

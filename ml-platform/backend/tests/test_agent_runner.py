@@ -736,3 +736,164 @@ class TestAgentRunnerAnomaly(RunnerHarness, unittest.TestCase):
         self.assertEqual(result.status, "waiting_escalate")
         hints = result.memory_json["rounds"][0]["hints"]
         self.assertTrue(any("normal_fpr" in hint for hint in hints))
+
+
+class TestAgentRunnerSkills(RunnerHarness, unittest.TestCase):
+    """已安装技能运行时接入（2026-12-15，实施计划 §4.2）。
+
+    注入通道接线：S1/S2 引述块透传、落档 injected_skills（版本+指纹）、
+    停用/缺失跳过并记 injected_skills_missing、无技能时行为与之前逐字节一致。
+    """
+
+    def _make_skills(self, db):
+        from app.models.agent_skill import AgentSkill
+
+        base = AgentSkill(
+            name=f"runner-dep-base-{uuid4().hex[:6]}",
+            description="依赖基础技能",
+            version="v1.0.0",
+            skill_md=(
+                "---\nname: base\nversion: v1.0.0\n---\n\n"
+                "# base\n分析方法：先做工况分片。"
+            ),
+        )
+        child = AgentSkill(
+            name=f"runner-dep-child-{uuid4().hex[:6]}",
+            description="依赖基础技能的子技能",
+            version="v2.0.0",
+            skill_md=(
+                f"---\nname: child\nversion: v2.0.0\ndependencies:\n  - {base.name}\n---\n\n"
+                "# child\n检查清单：偏差特征优先。"
+            ),
+        )
+        db.add_all([base, child])
+        db.commit()
+        ids = [base.id, child.id]
+        self.addCleanup(self._delete_skills, ids)
+        return base, child
+
+    @staticmethod
+    def _delete_skills(ids):
+        from app.database import SessionLocal
+        from app.models.agent_skill import AgentSkill
+
+        with SessionLocal() as cleanup_db:
+            cleanup_db.query(AgentSkill).filter(AgentSkill.id.in_(ids)).delete(
+                synchronize_session=False
+            )
+            cleanup_db.commit()
+
+    def test_skill_injected_into_s1_s2_and_archived(self):
+        with SessionLocal() as db:
+            base, child = self._make_skills(db)
+        captured: dict = {}
+
+        def fake_s1(db, **kwargs):
+            captured["s1_skill"] = kwargs.get("skill_references")
+            return _REPORT, None, {"total_tokens": 100}
+
+        def fake_s2(db, **kwargs):
+            captured["s2_skill"] = kwargs.get("skill_references")
+            return _SCRIPT_OK, None, {"total_tokens": 100}
+
+        def fake_s4(db, **kwargs):
+            return _verdict("pass"), None, {"total_tokens": 50}
+
+        runner, db, run_id = self.build(
+            {"run_s1": fake_s1, "run_s2": fake_s2, "run_s4": fake_s4},
+            guidance={"skill_ids": [str(child.id)]},
+        )
+        result = runner.run_to_completion()
+        self.assertEqual(result.status, "accepted")
+        # S1 与 S2 都拿到同一个技能引述块；被依赖者排前
+        block = captured["s1_skill"]
+        self.assertIsNotNone(block)
+        self.assertIn("【已安装技能开始】", block)
+        self.assertIn(base.name, block)
+        self.assertIn(child.name, block)
+        self.assertLess(block.index(base.name), block.index(child.name))
+        self.assertEqual(captured["s2_skill"], block)
+        # 落档：版本 + 内容指纹 + 来源（selected/dependency）
+        memory = db.get(AgentRun, uuid.UUID(str(run_id))).memory_json
+        records = memory.get("injected_skills") or []
+        self.assertEqual(len(records), 2)
+        by_name = {record["name"]: record for record in records}
+        self.assertIn(base.name, by_name)
+        self.assertEqual(by_name[child.name]["source"], "selected")
+        self.assertEqual(by_name[base.name]["source"], "dependency")
+        self.assertEqual(by_name[child.name]["version"], "v2.0.0")
+        self.assertTrue(by_name[child.name].get("sha256"))
+        self.assertFalse(by_name[child.name].get("truncated"))
+        self.assertNotIn("injected_skills_missing", memory)
+        # 使用统计：两个技能各 +1
+        db.expire_all()
+        from app.models.agent_skill import AgentSkill
+
+        base_row = db.get(AgentSkill, base.id)
+        child_row = db.get(AgentSkill, child.id)
+        self.assertEqual(base_row.use_count, 1)
+        self.assertEqual(child_row.use_count, 1)
+        self.assertIsNotNone(child_row.last_used_at)
+
+    def test_skill_missing_and_disabled_recorded_not_blocking(self):
+        with SessionLocal() as db:
+            from app.models.agent_skill import AgentSkill
+
+            off = AgentSkill(
+                name=f"runner-off-{uuid4().hex[:6]}",
+                description="已停用技能",
+                enabled=False,
+                skill_md="---\nname: off\n---\n停用正文",
+            )
+            db.add(off)
+            db.commit()
+            off_id = str(off.id)
+            off_name = off.name
+            self.addCleanup(self._delete_skills, [off.id])
+        bogus = str(uuid4())
+        captured: dict = {}
+
+        def fake_s1(db, **kwargs):
+            captured["skill"] = kwargs.get("skill_references")
+            return _REPORT, None, {"total_tokens": 100}
+
+        runner, db, run_id = self.build(
+            {
+                "run_s1": fake_s1,
+                "run_s2": lambda db, **kw: (_SCRIPT_OK, None, {"total_tokens": 100}),
+                "run_s4": lambda db, **kw: (_verdict("pass"), None, {"total_tokens": 50}),
+            },
+            guidance={"skill_ids": [bogus, off_id]},
+        )
+        result = runner.run_to_completion()
+        self.assertEqual(result.status, "accepted")  # 停用/缺失不阻断建模
+        self.assertIsNone(captured["skill"])  # 无可用技能 → 无注入块
+        memory = db.get(AgentRun, uuid.UUID(str(run_id))).memory_json
+        missing = memory.get("injected_skills_missing") or []
+        self.assertIn(bogus, missing)  # 缺失按请求 id 记
+        self.assertIn(off_name, missing)  # 停用按名称记（人可读）
+        self.assertNotIn("injected_skills", memory)
+
+    def test_no_skills_keeps_prompt_path_unchanged(self):
+        captured: dict = {}
+
+        def fake_s1(db, **kwargs):
+            captured["skill"] = kwargs.get("skill_references")
+            return _REPORT, None, {"total_tokens": 100}
+
+        runner, db, run_id = self.build(
+            {
+                "run_s1": fake_s1,
+                "run_s2": lambda db, **kw: (_SCRIPT_OK, None, {"total_tokens": 100}),
+                "run_s4": lambda db, **kw: (_verdict("pass"), None, {"total_tokens": 50}),
+            },
+            guidance={"analysis": {"prompts": ["只看扭矩通道"]}},
+        )
+        result = runner.run_to_completion()
+        self.assertEqual(result.status, "accepted")
+        self.assertIsNone(captured["skill"])
+        memory = db.get(AgentRun, uuid.UUID(str(run_id))).memory_json
+        self.assertNotIn("injected_skills", memory)
+        self.assertNotIn("injected_skills_missing", memory)
+        # 引述块通道没开：memory 里也不应有任何技能残留
+        self.assertNotIn("injected_skills_notes", memory)

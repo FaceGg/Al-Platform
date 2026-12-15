@@ -281,7 +281,8 @@ def create_agent_run(
     _audit_agent_action(
         db, request, current_user, run.project_id, "agent_run.create",
         str(run.id), {"target_column": run.target_column,
-                      "project_id": str(run.project_id) if run.project_id else None},
+                      "project_id": str(run.project_id) if run.project_id else None,
+                      "skill_count": len(guidance_data.get("skill_ids") or [])},
     )
     db.commit()
     # 执行链接线（P0）：提交即启动后台执行；状态全程落 run 行，前端轮询可见。

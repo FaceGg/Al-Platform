@@ -8,6 +8,7 @@ import {
   listRepositoryCatalog,
   listSkills,
   readFile,
+  recommendSkills,
   saveFile,
   setFavorite,
   uninstallSkill,
@@ -17,6 +18,16 @@ import {
 
 describe("agentSkills API", () => {
   beforeEach(() => vi.restoreAllMocks());
+
+  it("recommends skills by lexical relevance", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({
+      data: [{ skill_id: "s1", name: "tightening-spec", version: "v1.0.0", category: "工艺", safety_level: "L1-辅助", score: 9, matched: ["拧紧"] }],
+    });
+    const items = await recommendSkills("拧紧 质量分析", 3);
+    expect(post).toHaveBeenCalledWith("/agent-skills/recommend", { text: "拧紧 质量分析", limit: 3 });
+    expect(items).toHaveLength(1);
+    expect(items[0].matched).toEqual(["拧紧"]);
+  });
 
   it("lists installed skills", async () => {
     const get = vi.spyOn(apiClient, "get").mockResolvedValue({ data: [{ id: "s1", name: "demo" }] });

@@ -313,6 +313,38 @@ export default function AgentRunArchivePanel({ runId, archive, archiveError, zh,
             )}
           </div>
         </div>
+        {/* 注入的技能（2026-12-15 运行时接入）：名称/版本/字符数/截断/来源；
+            与「注入的经验」并列，仅在任务带技能时出现 */}
+        {(archive.memory_json?.injected_skills as Array<{
+          id: string; name: string; version: string; chars?: number;
+          truncated?: boolean; source?: string; skipped?: string;
+        }> | undefined)?.length ? (
+          <div className="v2-panel" style={{ marginTop: 14 }} data-testid="injected-skills-panel">
+            <h4><span className="bar" />{zh ? "注入的技能（已安装技能库）" : "Injected skills"}</h4>
+            {(archive.memory_json.injected_skills as Array<{
+              id: string; name: string; version: string; chars?: number;
+              truncated?: boolean; source?: string; skipped?: string;
+            }>).map((skill, index) => (
+              <div key={skill.id ?? index} style={{ fontSize: 12, lineHeight: 1.8, color: "var(--v2-sub)" }}>
+                · <span className="tt">{skill.name}</span>
+                <span style={{ color: "var(--v2-dim)" }}> {skill.version}</span>
+                {skill.skipped ? (
+                  <span style={{ color: "var(--v2-dim)" }}>（{zh ? "超出合计预算未注入" : "skipped: total budget"}）</span>
+                ) : (
+                  <>
+                    {skill.chars != null ? <span style={{ color: "var(--v2-dim)" }}>（{skill.chars} 字符{skill.truncated ? (zh ? "，已截断" : ", truncated") : ""}）</span> : null}
+                    {skill.source === "dependency" ? <span style={{ color: "var(--v2-dim)" }}> · {zh ? "依赖补齐" : "dependency"}</span> : null}
+                  </>
+                )}
+              </div>
+            ))}
+            {(archive.memory_json?.injected_skills_missing as string[] | undefined)?.length ? (
+              <div style={{ marginTop: 6, fontSize: 12, color: "var(--v2-dim)" }}>
+                {zh ? "未注入：" : "Missing: "}{(archive.memory_json.injected_skills_missing as string[]).join("、")}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {archive.status === "accepted" ? (
           <ServitizeActions
             runId={archive.id}

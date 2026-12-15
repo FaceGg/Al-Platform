@@ -398,4 +398,51 @@ describe("AgentModelingWizard (design five-step agent wizard)", () => {
     expect(payload.guidance.task_type).toBe("anomaly");
     expect(payload.guidance.modeling.contamination).toBe(0.02);
   });
+
+  it("lists installed skills, marks recommendations and sends skill_ids in guidance", async () => {
+    // 已安装技能运行时接入（2026-12-15）：只列已启用；推荐标「推荐」不默认
+    // 勾选；防抖调用 /agent-skills/recommend；提交载荷带 skill_ids
+    clientGet.mockImplementation((url: string) => {
+      if (url === "/projects") return Promise.resolve({ data: { items: [{ id: "p1", name: "拧紧" }] } });
+      if (url === "/llm-profiles") {
+        return Promise.resolve({ data: [{ id: "prof-1", name: "内置默认档案", model_id: "m", is_default: true, enabled: true }] });
+      }
+      if (url === "/agent-skills") {
+        return Promise.resolve({ data: [
+          { id: "sk1", name: "tightening-spec", version: "v1.0.0", enabled: true },
+          { id: "sk2", name: "disabled-skill", version: "v1.0.0", enabled: false },
+        ] });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    clientPost.mockImplementation((url: string) => {
+      if (url === "/agent-skills/recommend") {
+        return Promise.resolve({ data: [
+          { skill_id: "sk1", name: "tightening-spec", version: "v1.0.0", category: "工艺", safety_level: "L1-辅助", score: 9, matched: ["拧紧"] },
+        ] });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    renderWizard();
+    // 只列已启用技能（停用的不出现）
+    fireEvent.change(await screen.findByLabelText("选择项目"), { target: { value: "p1" } });
+    fireEvent.change(await screen.findByLabelText("选择数据集"), { target: { value: "d1" } });
+    expect(await screen.findByLabelText("skill tightening-spec")).not.toBeChecked();
+    expect(screen.queryByLabelText("skill disabled-skill")).not.toBeInTheDocument();
+    // 推荐：数据集名 + 目标列（自动预填）进推荐文本，防抖后打「推荐」标
+    await screen.findByLabelText("skill tightening-spec");
+    await waitFor(() => expect(clientPost).toHaveBeenCalledWith("/agent-skills/recommend", expect.objectContaining({ limit: 3 })), { timeout: 3000 });
+    expect(await screen.findByTestId("skill-recommended")).toBeInTheDocument();
+    expect(screen.getByLabelText("skill tightening-spec")).not.toBeChecked(); // 推荐不默认勾选
+    // 一键选用推荐项
+    fireEvent.click(screen.getByRole("button", { name: /选用推荐项/ }));
+    expect(screen.getByLabelText("skill tightening-spec")).toBeChecked();
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(screen.getByRole("button", { name: /下一步/ }));
+    }
+    fireEvent.click(await screen.findByRole("button", { name: /^rocket 启动智能体$/ }));
+    await waitFor(() => expect(agentCenterMocks.createAgentRun).toHaveBeenCalledTimes(1));
+    const payload = agentCenterMocks.createAgentRun.mock.calls[0][0];
+    expect(payload.guidance.skill_ids).toEqual(["sk1"]);
+  });
 });

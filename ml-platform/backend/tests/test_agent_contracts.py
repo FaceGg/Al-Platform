@@ -15,11 +15,13 @@ from app.services.agent.contracts import (  # noqa: E402
     AnalysisReport,
     FeatureScript,
     ReviewVerdict,
+    UserGuidance,
     parse_llm_json,
     validate_contract,
 )
 from app.services.agent.llm_client import (  # noqa: E402
     build_s1_messages,
+    build_s2_messages,
     build_s4_messages,
     run_s1,
     run_s4,
@@ -365,3 +367,99 @@ class TestRunS1(unittest.TestCase):
             )
         self.assertIsNone(report)
         self.assertIn("contract_violation", error)
+
+
+class TestGuidanceSkillIds(unittest.TestCase):
+    """UserGuidance.skill_ids（2026-12-15 运行时接入）合同行为。"""
+
+    def test_default_empty_and_not_in_is_empty(self):
+        guidance = UserGuidance()
+        self.assertEqual(guidance.skill_ids, [])
+        # 与 knowledge_base_ids 同口径：技能注入是增益，不改变「全自动零引导」语义
+        self.assertTrue(guidance.is_empty())
+        with_skills = UserGuidance(skill_ids=[str(uuid4())])
+        self.assertTrue(with_skills.is_empty())
+
+    def test_accepts_up_to_five_and_normalizes(self):
+        ids = [str(uuid4()) for _ in range(4)]
+        guidance = UserGuidance(skill_ids=[" " + ids[0] + " ", ids[1].upper(), ids[0], ids[3]])
+        # 请求原始列表 ≤5；去重 + 归一化（strip + uuid 标准形态）后 3 个唯一 id
+        self.assertEqual(len(guidance.skill_ids), 3)
+        self.assertIn(guidance.skill_ids[0], ids)
+
+    def test_accepts_exactly_five_unique(self):
+        ids = [str(uuid4()) for _ in range(5)]
+        guidance = UserGuidance(skill_ids=ids)
+        self.assertEqual(guidance.skill_ids, ids)
+
+    def test_rejects_more_than_five(self):
+        ids = [str(uuid4()) for _ in range(6)]
+        with self.assertRaises(Exception):
+            UserGuidance(skill_ids=ids)
+
+    def test_rejects_invalid_id(self):
+        with self.assertRaises(Exception):
+            UserGuidance(skill_ids=["not-a-uuid"])
+        with self.assertRaises(Exception):
+            UserGuidance(skill_ids=[str(uuid4()), "12345"])
+
+
+class TestSkillPromptInjection(unittest.TestCase):
+    """S1/S2 技能引述块与系统提示补充（实施计划 §4.2）。"""
+
+    def test_s1_messages_without_skills_unchanged(self):
+        base = build_s1_messages({"row_count": 10})
+        base_with_none = build_s1_messages({"row_count": 10}, skill_references=None)
+        self.assertEqual(base, base_with_none)
+        self.assertNotIn("已安装技能", base[0]["content"])
+
+    def test_s1_messages_with_skills_block_and_system_suffix(self):
+        messages = build_s1_messages(
+            {"row_count": 10},
+            skill_references="【已安装技能开始】\n技能正文\n【已安装技能结束】",
+        )
+        system = messages[0]["content"]
+        user = messages[1]["content"]
+        self.assertIn("【已安装技能开始】", user)
+        self.assertIn("【已安装技能结束】", user)
+        self.assertIn("管理员审核安装的方法规范", system)
+        # 系统提示补充只在有技能时出现
+        self.assertNotIn(
+            "管理员审核安装的方法规范",
+            build_s1_messages({"row_count": 10})[0]["content"],
+        )
+
+    def test_s1_skill_block_sits_between_kb_and_guidance(self):
+        messages = build_s1_messages(
+            {"row_count": 10},
+            kb_references=[{"kb": "k", "doc": "d", "content": "c"}],
+            skill_references="【已安装技能开始】x【已安装技能结束】",
+            guidance={"prompts": ["g"]},
+        )
+        user = messages[1]["content"]
+        kb_pos = user.index("【领域知识参考开始】")
+        skill_pos = user.index("【已安装技能开始】")
+        guidance_pos = user.index("【用户引导开始】")
+        self.assertLess(kb_pos, skill_pos)
+        self.assertLess(skill_pos, guidance_pos)
+
+    def test_s2_messages_with_skills_block_and_system_suffix(self):
+        plain = build_s2_messages(
+            brief="b", columns=[], leakage_suspects=[], error_history=[]
+        )
+        self.assertNotIn("已安装技能", plain[0]["content"])
+        messages = build_s2_messages(
+            brief="b",
+            columns=[],
+            leakage_suspects=[],
+            error_history=[{"attempt": 1}],
+            guidance={"prompts": ["g"]},
+            skill_references="【已安装技能开始】x【已安装技能结束】",
+        )
+        user = messages[1]["content"]
+        guidance_pos = user.index("【用户引导开始】")
+        skill_pos = user.index("【已安装技能开始】")
+        error_pos = user.index("【历史报错摘要开始】")
+        self.assertLess(guidance_pos, skill_pos)
+        self.assertLess(skill_pos, error_pos)
+        self.assertIn("import 白名单", messages[0]["content"])
