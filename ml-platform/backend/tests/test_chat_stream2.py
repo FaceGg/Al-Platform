@@ -224,6 +224,114 @@ class TestChatStream2(unittest.TestCase):
         self.assertNotIn("skills", [e.get("type") for e in events])
         self.assertNotIn("delta", [e.get("type") for e in events])
 
+    @staticmethod
+    def _skill_use_count(skill_id: str) -> int:
+        import uuid as _uuid
+
+        from app.database import SessionLocal
+        from app.models.agent_skill import AgentSkill
+
+        with SessionLocal() as db:
+            return int(db.get(AgentSkill, _uuid.UUID(skill_id)).use_count or 0)
+
+    def _post_stream(self, payload, upstream):
+        from unittest import mock
+
+        profile = mock.MagicMock(
+            api_key="sk-test", provider="openai_compatible", timeout_seconds=30,
+            model_id="test-model", api_url="https://example.com/v1",
+            profile_id="p1", profile_name="stream-test", max_tokens=500,
+        )
+        with mock.patch(
+            "app.api.chat_stream.resolve_profile", return_value=profile,
+        ), mock.patch(
+            "app.api.chat_stream._HTTP_CLIENT.stream", return_value=upstream,
+        ):
+            return client.post("/api/chat/stream2", json=payload, headers=self.h)
+
+    def test_07_union_injects_selected_and_auto_and_counts_after_stream(self):
+        """复审 C1（取并集）+ C4（调用成功才计数）：skills 事件里手选与自动匹配都在，
+        流完整结束后两者各计一次使用。"""
+        import json as _json
+
+        selected = self._make_skill()
+        self.addCleanup(self._cleanup_skill, selected["id"])
+        auto = self._make_skill()
+        self.addCleanup(self._cleanup_skill, auto["id"])
+        upstream = self._FakeStream([
+            'data: ' + _json.dumps({"choices": [{"delta": {"content": "好"}}]}),
+            "data: [DONE]",
+        ])
+        r = self._post_stream(
+            {
+                "message": f"请讲讲 {auto['name']} 拧紧质量",
+                "skill_ids": [selected["id"]],
+                "skill_auto": True,
+            },
+            upstream,
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        events = parse_sse(r.text)
+        types = [e.get("type") for e in events]
+        skills_event = next(e for e in events if e.get("type") == "skills")
+        sources = {s["id"]: s["source"] for s in skills_event["skills"]}
+        self.assertEqual(sources.get(selected["id"]), "selected")
+        self.assertEqual(sources.get(auto["id"]), "auto")
+        self.assertNotIn("skills_warning", types)
+        self.assertEqual(self._skill_use_count(selected["id"]), 1)
+        self.assertEqual(self._skill_use_count(auto["id"]), 1)
+
+    def test_08_warning_event_precedes_first_delta(self):
+        """复审 C5：声明的依赖未安装 → skills_warning 事件紧随 skills、先于首个 delta。"""
+        import json as _json
+        from uuid import uuid4
+
+        from app.database import SessionLocal
+        from app.models.agent_skill import AgentSkill
+
+        db = SessionLocal()
+        orphan = AgentSkill(
+            name=f"stream-orphan-{uuid4().hex[:6]}",
+            description="流式解析告警测试技能",
+            version="v1.0.0",
+            skill_md=(
+                "---\nname: orphan\nversion: v1.0.0\ndependencies:\n"
+                "  - stream-not-installed-dep\n---\n\n正文"
+            ),
+        )
+        db.add(orphan)
+        db.commit()
+        orphan_id = str(orphan.id)
+        db.close()
+        self.addCleanup(self._cleanup_skill, orphan_id)
+        upstream = self._FakeStream([
+            'data: ' + _json.dumps({"choices": [{"delta": {"content": "好"}}]}),
+            "data: [DONE]",
+        ])
+        r = self._post_stream(
+            {"message": "解释一下", "skill_ids": [orphan_id]}, upstream
+        )
+        events = parse_sse(r.text)
+        types = [e.get("type") for e in events]
+        self.assertIn("skills_warning", types)
+        self.assertLess(types.index("skills"), types.index("skills_warning"))
+        self.assertLess(types.index("skills_warning"), types.index("delta"))
+        warning = next(e for e in events if e.get("type") == "skills_warning")
+        self.assertIn("stream-not-installed-dep", warning["message"])
+
+    def test_09_usage_not_counted_when_upstream_fails(self):
+        """复审 C4：上游报错（流没有完整结束）→ 使用次数不动。"""
+        skill = self._make_skill()
+        self.addCleanup(self._cleanup_skill, skill["id"])
+        upstream = self._FakeStream([])
+        upstream.status_code = 500
+        r = self._post_stream(
+            {"message": "解释拧紧质量", "skill_ids": [skill["id"]]}, upstream
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("error", [e.get("type") for e in parse_sse(r.text)])
+        self.assertEqual(self._skill_use_count(skill["id"]), 0)
+
 
 class TestExtractCache(unittest.TestCase):
     """三种供应商 usage 形态的缓存命中提取；anthropic 分母含缓存读+写。"""

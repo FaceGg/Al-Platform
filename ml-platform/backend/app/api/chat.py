@@ -110,46 +110,71 @@ _CHAT_SKILL_FORBIDDEN = (
 def _resolve_chat_skills(db, skill_ids, skill_auto: bool, message: str):
     """对话技能注入（2026-12-15 运行时接入，实施计划 §4.3）。
 
-    ``skill_ids``（用户选用，≤5）走 resolve_selected_skills（依赖自动补齐、
-    被依赖者排前）；``skill_auto``（自动匹配，默认关）走 rank_skills 词法
-    推荐（预算收紧：单技能 2000/合计 4000/≤3）。返回
-    ``(引述块文本或 None, skills 响应载荷)``；解析异常静默降级为空，
-    不阻断回答。命中白名单工具编排的分支不调用本函数（工具答复不注入技能）。
+    ``skill_ids``（用户选用，≤5）与 ``skill_auto``（自动匹配开关，默认关）取
+    **并集**：手选技能先注入（依赖自动补齐、被依赖者排前，按「对话·用户选用」
+    预算截断），自动匹配再按词法相关度补位（按收紧预算：单技能 2000/合计
+    4000/≤3）；同一技能不重复注入，合计最多 5 个。
+
+    返回 ``(引述块文本或 None, skills 响应载荷, 待计数的技能 id, 解析告警)``。
+    使用统计不在这里写：调用方在模型调用成功返回后拿待计数 id 调
+    ``_mark_chat_skills_used``（注入了但调用失败不算「用过」）。解析异常静默
+    降级为空，不阻断回答。命中白名单工具编排的分支不调用本函数（工具答复
+    不注入技能）。
     """
     if not skill_ids and not skill_auto:
-        return None, []
+        return None, [], [], None
     try:
         from app.models.agent_skill import AgentSkill
         from app.services.agent.skill_runtime import (
             BUDGETS,
+            MAX_SKILL_IDS,
             build_skill_context,
             format_skill_block,
-            mark_skills_used,
             rank_skills,
             resolve_selected_skills,
         )
 
+        warnings: list[str] = []
+        selected_pairs: list = []
+        if skill_ids:
+            resolved = resolve_selected_skills(db, list(skill_ids)[:MAX_SKILL_IDS])
+            selected_pairs = resolved["skills"]
+            warnings.extend(str(item) for item in resolved["warnings"])
+
+        auto_pairs: list = []
         if skill_auto:
             enabled = (
                 db.query(AgentSkill).filter(AgentSkill.enabled.is_(True)).all()
             )
-            ranked = rank_skills(enabled, message)[: BUDGETS["chat_auto"]["max_skills"]]
-            skills_with_source = [(skill, "auto") for skill, _score, _matched in ranked]
-        else:
-            resolved = resolve_selected_skills(db, list(skill_ids)[:5])
-            skills_with_source = resolved["skills"]
-        if not skills_with_source:
-            return None, []
-        budget = BUDGETS["chat_auto"] if skill_auto else BUDGETS["chat_selected"]
-        context, records = build_skill_context(skills_with_source, budget)
-        if not records:
-            return None, []
-        mark_skills_used(
-            db,
-            [skill for skill, _source in skills_with_source
-             if not any(rec.get("skipped") and rec["id"] == str(skill.id) for rec in records)],
-        )
-        block = format_skill_block(context, _CHAT_SKILL_FORBIDDEN)
+            taken_ids = {skill.id for skill, _source in selected_pairs}
+            taken_names = {skill.name for skill, _source in selected_pairs}
+            room = min(
+                max(0, MAX_SKILL_IDS - len(selected_pairs)),
+                BUDGETS["chat_auto"]["max_skills"],
+            )
+            for skill, _score, _matched in rank_skills(enabled, message):
+                if len(auto_pairs) >= room:
+                    break
+                if skill.id in taken_ids or skill.name in taken_names:
+                    continue  # 已被用户手选：不重复注入，来源保留 selected/dependency
+                auto_pairs.append((skill, "auto"))
+
+        # 两路各按自己的预算构造，再拼成一个引述块：手选在前、自动匹配在后
+        chunks: list[str] = []
+        records: list[dict] = []
+        for pairs, budget in (
+            (selected_pairs, BUDGETS["chat_selected"]),
+            (auto_pairs, BUDGETS["chat_auto"]),
+        ):
+            if not pairs:
+                continue
+            part, part_records = build_skill_context(pairs, budget)
+            if part:
+                chunks.append(part)
+            records.extend(part_records)
+        if not chunks:
+            return None, [], [], "；".join(warnings) or None
+        block = format_skill_block("\n\n".join(chunks), _CHAT_SKILL_FORBIDDEN)
         skills = [
             {
                 "id": record["id"],
@@ -160,9 +185,24 @@ def _resolve_chat_skills(db, skill_ids, skill_auto: bool, message: str):
             for record in records
             if not record.get("skipped")
         ]
-        return block, skills
+        mark_ids = [
+            record["id"] for record in records if not record.get("skipped")
+        ]
+        return block, skills, mark_ids, "；".join(warnings) or None
     except Exception:  # noqa: BLE001 - 技能注入失败不阻断回答
-        return None, []
+        return None, [], [], None
+
+
+def _mark_chat_skills_used(db, skill_ids: list) -> None:
+    """对话侧技能使用统计：模型调用成功返回后调用，每条回复对每个实际注入的技能记一次。"""
+    if not skill_ids:
+        return
+    try:
+        from app.services.agent.skill_runtime import mark_skills_used
+
+        mark_skills_used(db, skill_ids)
+    except Exception:  # noqa: BLE001 - 统计失败不影响回答
+        pass
 
 
 def _assemble_messages(
@@ -252,8 +292,8 @@ def chat(
     # 多模态 content，文本引述拼进问题（发送侧逐轮携带，不入 history）
     attachments: list[dict] = Body(default_factory=list, max_length=6),
     # 已安装技能（2026-12-15 运行时接入）：skill_ids=用户选用（≤5，依赖自动
-    # 补齐）；skill_auto=按问题词法自动匹配（默认关，预算收紧）。两者都空
-    # 时行为与之前完全一致。
+    # 补齐）；skill_auto=按问题词法自动匹配（默认关，预算收紧）。两者取并集
+    # （手选优先、自动匹配补位，合计最多 5 个）；两者都空时行为与之前完全一致。
     skill_ids: list[str] = Body(default_factory=list, max_length=5),
     skill_auto: bool = Body(default=False),
     # 白名单工具编排往返状态（上一轮 tool_call 为 clarify/confirm 时带回）
@@ -327,7 +367,10 @@ def chat(
             return payload
 
     # 已安装技能（实施计划 §4.3）：在编排分支之后解析——工具分支不注入。
-    skill_block, injected_skills = _resolve_chat_skills(db, skill_ids, skill_auto, message)
+    # skill_ids 与 skill_auto 取并集（手选优先、自动匹配补位）。
+    skill_block, injected_skills, skill_mark_ids, skills_warning = _resolve_chat_skills(
+        db, skill_ids, skill_auto, message
+    )
     try:
         reply, usage, _reasoning = chat_completion(
             db,
@@ -341,6 +384,8 @@ def chat(
             thinking_level=None if thinking_level == "off" else thinking_level,
         )
         db.commit()  # persist the gateway egress audit event
+        # 模型调用成功返回后才计使用次数（注入了但调用失败不算用过）
+        _mark_chat_skills_used(db, skill_mark_ids)
         payload = {
             "reply": reply or "",
             "type": "success" if reply else "error",
@@ -353,6 +398,8 @@ def chat(
             payload.update({"sources": sources, "kb": kb_info, "kb_warning": kb_warning})
         if injected_skills:
             payload["skills"] = injected_skills
+        if skills_warning:
+            payload["skills_warning"] = skills_warning
         return payload
     except Exception as e:
         payload = {"reply": f"LLM call failed: {str(e)}", "type": "error"}

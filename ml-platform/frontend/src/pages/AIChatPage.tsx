@@ -48,7 +48,8 @@ export default function AIChatPage() {
     skills: "技能",
     skillsHint: "选用已安装技能后，其方法规范（SKILL.md 与 references/）注入 system 消息；脚本文件永不注入。最多 5 个。",
     skillsAuto: "自动匹配相关技能",
-    skillsAutoHint: "按问题关键词自动推荐已启用技能（预算收紧：最多 3 个）",
+    skillsAutoHint: "开启后，在上方手选的技能之外，按问题关键词自动补充推荐已启用技能（自动补充最多 3 个，与手选合计最多 5 个）",
+    skillsWarning: "技能提示：",
     noSkills: "不使用技能",
     skillsBadge: "技能",
     usedSkills: "参考技能",
@@ -70,7 +71,8 @@ export default function AIChatPage() {
     skills: "Skills",
     skillsHint: "Selected installed skills inject their method spec (SKILL.md and references/) into the system message; script files are never injected. Max 5.",
     skillsAuto: "Auto-match relevant skills",
-    skillsAutoHint: "Recommend enabled skills by keywords in your question (tighter budget: max 3)",
+    skillsAutoHint: "Beyond the skills selected above, auto-add enabled skills that match your question by keywords (up to 3 auto-matched, 5 in total with selected)",
+    skillsWarning: "Skills: ",
     noSkills: "No skills",
     skillsBadge: "Skills",
     usedSkills: "Referenced skills",
@@ -92,6 +94,15 @@ export default function AIChatPage() {
     }
   });
   const [skillAuto, setSkillAuto] = useState(() => localStorage.getItem("chat.skillAuto") === "1");
+  // 生效选择的「最新值」引用：异步回调（技能清单加载）与路由参数副作用里读取，
+  // 避免拿到过期的闭包值
+  const skillIdsRef = useRef(skillIds);
+  skillIdsRef.current = skillIds;
+  const skillAutoRef = useRef(skillAuto);
+  skillAutoRef.current = skillAuto;
+  // 技能弹窗草稿：弹窗里改的是草稿，点「确定」才生效并保存；取消/关闭即丢弃
+  const [skillDraft, setSkillDraft] = useState<string[]>([]);
+  const [skillAutoDraft, setSkillAutoDraft] = useState(false);
   const [skillOptions, setSkillOptions] = useState<{ id: string; name: string; version: string }[]>([]);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   // 白名单工具编排往返：助手追问/确认期间保存 tool_call，下轮作为
@@ -161,20 +172,57 @@ export default function AIChatPage() {
     apiClient.get("/knowledge/bases").then(r => setKbs(Array.isArray(r.data) ? r.data : [])).catch(() => setKbs([]));
   };
 
+  // 技能选择持久化：生效的技能与自动匹配开关一并写入（与知识库、系统提示词同一做法）。
+  // 所有改变「生效选择」的路径都必须经过这里——弹窗确定、技能页直达、失效技能清理
+  const persistSkills = (ids: string[], auto: boolean) => {
+    try {
+      localStorage.setItem("chat.skillIds", JSON.stringify(ids));
+      localStorage.setItem("chat.skillAuto", auto ? "1" : "0");
+    } catch {
+      // 存储不可用：仅本次会话内生效
+    }
+  };
+
   const fetchSkills = () => {
     listSkills()
-      .then(items => setSkillOptions(
-        items.filter(s => s.enabled).map(s => ({ id: s.id, name: s.name, version: s.version })),
-      ))
+      .then((items) => {
+        const enabled = items.filter(s => s.enabled).map(s => ({ id: s.id, name: s.name, version: s.version }));
+        setSkillOptions(enabled);
+        // 已被卸载/停用的技能从生效选择里清掉，避免徽标里挂着一个不存在的技能
+        const cur = skillIdsRef.current;
+        const next = cur.filter((id) => enabled.some((s) => s.id === id));
+        if (next.length !== cur.length) {
+          persistSkills(next, skillAutoRef.current);
+          setSkillIds(next);
+        }
+      })
       .catch(() => setSkillOptions([]));
   };
 
-  // /chat?skill=<id> 直达（技能页「在 AI 对话中使用」跳转）：启用该技能后
-  // 立即清掉参数，避免刷新重复添加
+  // 进入对话页时对账一次（仅当已选技能）：卸载技能后切回对话页，徽标不再挂着它
+  useEffect(() => {
+    if (skillIdsRef.current.length > 0) fetchSkills();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openSkillModal = () => {
+    fetchSkills();
+    setSkillDraft(skillIds);
+    setSkillAutoDraft(skillAuto);
+    setModal("skills");
+  };
+
+  // /chat?skill=<id> 直达（技能页「在 AI 对话中使用」跳转）：启用该技能并立刻
+  // 持久化（刷新/切页后仍在），随即清掉参数，避免刷新重复添加
   useEffect(() => {
     const skillParam = searchParams.get("skill");
     if (!skillParam) return;
-    setSkillIds(cur => (cur.includes(skillParam) || cur.length >= 5 ? cur : [...cur, skillParam]));
+    const cur = skillIdsRef.current;
+    if (!cur.includes(skillParam) && cur.length < 5) {
+      const next = [...cur, skillParam];
+      persistSkills(next, skillAutoRef.current);
+      setSkillIds(next);
+    }
     setSearchParams({}, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, setSearchParams]);
@@ -396,6 +444,7 @@ export default function AIChatPage() {
     let answerSkills: ChatSkillRef[] | undefined = (skillIds.length || skillAuto) ? [] : undefined;
     let toolCall: { tool: string; params?: Record<string, unknown>; status: string } | null = null;
     let failed = "";
+    let skillsWarning = "";  // 技能解析告警（依赖未安装/超限被截断）
     try {
       const token = localStorage.getItem("token") || "";
       const res = await fetch("/api/chat/stream2", {
@@ -435,6 +484,9 @@ export default function AIChatPage() {
             // 技能注入回传（首个 delta 前）：气泡下方渲染「参考技能」标签
             answerSkills = event.skills as ChatSkillRef[];
             patchAnswer({ skills: answerSkills });
+          } else if (event.type === "skills_warning" && typeof event.message === "string") {
+            // 技能解析告警：回答结束后以系统提示告知「少注入了什么」
+            skillsWarning = event.message;
           } else if (event.type === "done") {
             const cache = event.cache;
             if (cache && cache.prompt > 0) {
@@ -465,6 +517,9 @@ export default function AIChatPage() {
         final = [...finalBase, { role: "system", content: "Error: " + failed, time: new Date().toLocaleTimeString() } as ChatMsg];
       } else if (kbId && answerSources && answerSources.length === 0 && grew) {
         final = [...finalBase, { role: "system", content: text.emptySources, time: new Date().toLocaleTimeString() } as ChatMsg];
+      }
+      if (!failed && skillsWarning) {
+        final = [...final, { role: "system", content: text.skillsWarning + skillsWarning, time: new Date().toLocaleTimeString() } as ChatMsg];
       }
       setMessages(final);
       saveActive(final);
@@ -723,7 +778,7 @@ export default function AIChatPage() {
                       <Tag
                         closable={false}
                         icon={<ApiOutlined />}
-                        onClick={() => { fetchSkills(); setModal("skills"); }}
+                        onClick={openSkillModal}
                         style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, padding: "2px 8px", borderRadius: 8, cursor: "pointer", color: "#f5a623", borderColor: "rgba(245,166,35,.55)" }}
                         data-testid="chat-skill-badge"
                       >
@@ -733,7 +788,7 @@ export default function AIChatPage() {
                     {skillIds.length === 0 && skillAuto && (
                       <Tag
                         icon={<ApiOutlined />}
-                        onClick={() => { fetchSkills(); setModal("skills"); }}
+                        onClick={openSkillModal}
                         style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, padding: "2px 8px", borderRadius: 8, cursor: "pointer", color: "#f5a623", borderColor: "rgba(245,166,35,.55)" }}
                         data-testid="chat-skill-badge"
                       >
@@ -774,7 +829,7 @@ export default function AIChatPage() {
                       onClick: ({ key }) => {
                         if (key === "attach") setModal("attach");
                         if (key === "kb") { fetchKbs(); setModal("kb"); }
-                        if (key === "skills") { fetchSkills(); setModal("skills"); }
+                        if (key === "skills") openSkillModal();
                         if (key === "system") setModal("prompt");
                         if (key === "tools") setModal("tools");
                       },
@@ -788,10 +843,9 @@ export default function AIChatPage() {
                     content={(() => {
                       const sysTokens = Math.ceil(systemPrompt.length / 4);
                       const kbTokens = kbId ? 1200 : 0;
-                      // 技能预算估算：选用=单技能 4000 字符（§4.1 预算表）/自动=1000
-                      const skillTokens = skillAuto
-                        ? (skillIds.length ? 4000 : 1000)
-                        : skillIds.length * 4000;
+                      // 技能预算估算（§4.1 预算表）：手选与自动匹配取并集——
+                      // 手选=每个 4000 字符，自动匹配=追加 1000（最多 3 个、收紧预算）
+                      const skillTokens = skillIds.length * 4000 + (skillAuto ? 1000 : 0);
                       const rows: Array<[string, number, string]> = [
                         [zh ? "消息" : "Messages", usedTokens, "#2f9bf5"],
                         [zh ? "知识库RAG" : "KB RAG", kbTokens, "#47c3a0"],
@@ -1117,27 +1171,30 @@ export default function AIChatPage() {
           {zh ? "每轮对话开头注入的角色设定；保存后下次发送生效。" : "Injected at the start of every turn; applies from the next message."}
         </Text>
       </Modal>
-      {/* 技能弹窗（2026-12-15 运行时接入）：选用已安装技能 + 自动匹配开关 */}
+      {/* 技能弹窗（2026-12-15 运行时接入）：选用已安装技能 + 自动匹配开关。
+          弹窗内改的是草稿，点「确定」才生效并保存；取消/关闭即丢弃 */}
       <Modal
         title={text.skills}
         open={modal === "skills"}
         onCancel={() => setModal(null)}
         okText={text.save}
         onOk={() => {
-          localStorage.setItem("chat.skillIds", JSON.stringify(skillIds));
-          localStorage.setItem("chat.skillAuto", skillAuto ? "1" : "0");
+          const committed = skillDraft.slice(0, 5);
+          persistSkills(committed, skillAutoDraft);
+          setSkillIds(committed);
+          setSkillAuto(skillAutoDraft);
           setModal(null);
         }}
         width={520}
       >
         <Select
           mode="multiple"
-          value={skillIds}
+          value={skillDraft}
           allowClear
           showSearch
           optionFilterProp="label"
           placeholder={text.noSkills}
-          onChange={(value) => setSkillIds((value as string[]).slice(0, 5))}
+          onChange={(value) => setSkillDraft((value as string[]).slice(0, 5))}
           style={{ width: "100%" }}
           options={skillOptions.map(s => ({ value: s.id, label: `${s.name}（${s.version}）` }))}
           data-testid="chat-skill-select"
@@ -1146,8 +1203,8 @@ export default function AIChatPage() {
           <input
             type="checkbox"
             data-testid="chat-skill-auto"
-            checked={skillAuto}
-            onChange={(e) => setSkillAuto(e.target.checked)}
+            checked={skillAutoDraft}
+            onChange={(e) => setSkillAutoDraft(e.target.checked)}
           />
           {text.skillsAuto}
         </label>

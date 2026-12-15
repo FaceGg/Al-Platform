@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { LangProvider } from "../i18n";
+import { formatLocalTime } from "../utils/time";
 import AgentSkillsPage from "./AgentSkillsPage";
 
 const apiMocks = vi.hoisted(() => ({
@@ -656,8 +657,12 @@ describe("AgentSkillsPage", () => {
     expect(screen.getByText("使用次数")).toBeInTheDocument();
     expect(screen.getByText("7")).toBeInTheDocument();
     expect(screen.getByText("最近使用")).toBeInTheDocument();
-    // last_used_at 无时区后缀 → 按平台口径当 UTC 解析（本机 +8 显示 10:30）
-    expect(screen.getByText(/2026\/12\/15/)).toBeInTheDocument();
+    // 最近使用时间走平台统一格式：期望值用同一个格式化函数算出，与运行环境的
+    // 区域设置、时区都无关（此前直接断言 2026/12/15，只在 zh-CN、东八区机器上成立，
+    // CI 的 en-US/UTC 环境必败）。后端给的是无时区后缀的 UTC 时间。
+    const expectedTime = formatLocalTime("2026-12-15T02:30:00", true);
+    expect(expectedTime).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    expect(screen.getByText(expectedTime)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId(`agent-skill-card-${skillA.name}-more`));
     fireEvent.click(await screen.findByText("在 AI 对话中使用"));
     await waitFor(() => expect(screen.getByText("CHAT-TARGET")).toBeInTheDocument());

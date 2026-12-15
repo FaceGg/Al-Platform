@@ -873,6 +873,103 @@ class TestAgentRunnerSkills(RunnerHarness, unittest.TestCase):
         self.assertIn(bogus, missing)  # 缺失按请求 id 记
         self.assertIn(off_name, missing)  # 停用按名称记（人可读）
         self.assertNotIn("injected_skills", memory)
+        # 未找到/已停用已在 injected_skills_missing 里，不重复进解析告警
+        self.assertNotIn("injected_skills_notes", memory)
+
+    def test_skill_usage_counted_only_after_s1_succeeds(self):
+        """使用次数在 S1 模型调用成功后才计：S1 网络失败的任务不计数（复审 C4）。"""
+        with SessionLocal() as db:
+            base, child = self._make_skills(db)
+
+        def failing_s1(db, **kwargs):
+            return None, "llm_call_failed: ReadTimeout: upstream timed out", {}
+
+        runner, db, run_id = self.build(
+            {"run_s1": failing_s1}, guidance={"skill_ids": [str(child.id)]}
+        )
+        result = runner.run_to_completion()
+        self.assertEqual(result.status, "waiting_escalate")
+        self.assertEqual(result.error_code, "AGENT_S1_LLM_FAILED")
+        # 注入记录仍在档案里（注入了），但使用次数不动（没被用上）
+        memory = db.get(AgentRun, uuid.UUID(str(run_id))).memory_json
+        self.assertEqual(len(memory.get("injected_skills") or []), 2)
+        db.expire_all()
+        from app.models.agent_skill import AgentSkill
+
+        self.assertEqual(db.get(AgentSkill, base.id).use_count, 0)
+        self.assertEqual(db.get(AgentSkill, child.id).use_count, 0)
+
+    def test_skill_dependency_missing_warning_archived(self):
+        """声明的依赖未安装：技能照常注入，「少注入了什么」随档案落库（复审 C5）。"""
+        with SessionLocal() as db:
+            from app.models.agent_skill import AgentSkill
+
+            orphan = AgentSkill(
+                name=f"runner-orphan-{uuid4().hex[:6]}",
+                description="依赖未安装的技能",
+                version="v1.0.0",
+                skill_md=(
+                    "---\nname: orphan\nversion: v1.0.0\ndependencies:\n"
+                    "  - runner-not-installed-dependency\n---\n\n# orphan\n检查清单：先看缺失。"
+                ),
+            )
+            db.add(orphan)
+            db.commit()
+            orphan_id = str(orphan.id)
+            orphan_name = orphan.name
+            self.addCleanup(self._delete_skills, [orphan.id])
+        runner, db, run_id = self.build(
+            {
+                "run_s1": lambda db, **kw: (_REPORT, None, {"total_tokens": 100}),
+                "run_s2": lambda db, **kw: (_SCRIPT_OK, None, {"total_tokens": 100}),
+                "run_s4": lambda db, **kw: (_verdict("pass"), None, {"total_tokens": 50}),
+            },
+            guidance={"skill_ids": [orphan_id]},
+        )
+        result = runner.run_to_completion()
+        self.assertEqual(result.status, "accepted")
+        memory = db.get(AgentRun, uuid.UUID(str(run_id))).memory_json
+        self.assertEqual(
+            [record["name"] for record in memory["injected_skills"]], [orphan_name]
+        )
+        notes = memory.get("injected_skills_notes") or []
+        self.assertEqual(len(notes), 1)
+        self.assertIn("runner-not-installed-dependency", notes[0])
+        self.assertNotIn("injected_skills_missing", memory)
+
+    def test_sandbox_runs_without_open_transaction(self):
+        """审计链锁修复：模型调用返回后、进入沙箱前已提交——不带着出口审计的
+        审计链行锁跨最长 180 秒的沙箱执行。"""
+        with SessionLocal() as db:
+            _base, child = self._make_skills(db)
+        real_sandbox = runner_module.run_sandbox
+        in_transaction_at_sandbox: list[bool] = []
+
+        def fake_s2(db, **kwargs):
+            # 模拟真实网关：调用结束时已在调用方会话上执行过语句（事务被打开、
+            # 出口审计未提交）。取连接即开启会话事务，不依赖具体语句。
+            db.connection()
+            return _SCRIPT_OK, None, {"total_tokens": 100}
+
+        def spy_sandbox(script, frame, *args, **kwargs):
+            in_transaction_at_sandbox.append(db.in_transaction())
+            return real_sandbox(script, frame, *args, **kwargs)
+
+        runner, db, run_id = self.build(
+            {
+                "run_s1": lambda db, **kw: (_REPORT, None, {"total_tokens": 100}),
+                "run_s2": fake_s2,
+                "run_s4": lambda db, **kw: (_verdict("pass"), None, {"total_tokens": 50}),
+                "run_sandbox": spy_sandbox,
+            },
+            guidance={"skill_ids": [str(child.id)]},
+        )
+        result = runner.run_to_completion()
+        self.assertEqual(result.status, "accepted")
+        self.assertGreaterEqual(len(in_transaction_at_sandbox), 2)  # S2 沙箱 + S3 全量重放
+        self.assertFalse(
+            in_transaction_at_sandbox[0], "进入 S2 沙箱时会话仍有未提交事务"
+        )
 
     def test_no_skills_keeps_prompt_path_unchanged(self):
         captured: dict = {}

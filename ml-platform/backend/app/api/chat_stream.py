@@ -9,6 +9,7 @@ tokens 提取（上下文容量弹层「平均缓存命中率」数据源）、e
 事件协议（SSE，data: JSON）：
 - {"type": "sources", "sources": [...]}      KB 命中时先行下发引用
 - {"type": "skills", "skills": [...]}        技能注入时在首个 delta 前下发
+- {"type": "skills_warning", "message": "..."} 技能解析有告警时（依赖未安装/超限截断）紧随 skills 下发
 - {"type": "delta", "text": "..."}           回答增量
 - {"type": "reply", "text": "...", "tool_call": {...}}  工具编排一次性答复
 - {"type": "done", "usage": {...}, "cache": {"hit", "prompt"}}  正常结束
@@ -28,6 +29,7 @@ from app.api.chat import (
     TOOL_HINT_KEYWORDS,
     _assemble_messages,
     _resolve_bound_kb,
+    _mark_chat_skills_used,
     _resolve_chat_skills,
     _retrieve_for_chat,
     _validate_attachments,
@@ -149,10 +151,19 @@ def chat_stream2(
                 return
 
         # 已安装技能（实施计划 §4.3）：编排分支之后解析；skills 事件在
-        # 首个 delta 之前下发，前端可先渲染「参考技能」标签。
-        skill_block, injected_skills = _resolve_chat_skills(db, skill_ids, skill_auto, message)
+        # 首个 delta 之前下发，前端可先渲染「参考技能」标签。skill_ids 与
+        # skill_auto 取并集（手选优先、自动匹配补位）。
+        (
+            skill_block,
+            injected_skills,
+            skill_mark_ids,
+            skills_warning,
+        ) = _resolve_chat_skills(db, skill_ids, skill_auto, message)
         if injected_skills:
             yield _sse({"type": "skills", "skills": injected_skills})
+        if skills_warning:
+            # 依赖未安装/超限被截断等解析告警：让用户知道「少注入了什么」
+            yield _sse({"type": "skills_warning", "message": skills_warning})
 
         thinking = None if thinking_level in (None, "off") else thinking_level
         messages = _assemble_messages(
@@ -164,6 +175,7 @@ def chat_stream2(
         usage: dict = {}
         cache: dict | None = None
         status_code = 0
+        stream_completed = False
         payload_chars = sum(len(str(m.get("content") or "")) if isinstance(m.get("content"), str) else 200 for m in messages)
         try:
             with _HTTP_CLIENT.stream(
@@ -205,6 +217,7 @@ def chat_stream2(
                     extracted = _extract_cache(raw_usage)
                     if extracted is not None:
                         cache = extracted
+            stream_completed = True
             yield _sse({"type": "done", "usage": usage, **({"cache": cache} if cache else {})})
         except Exception as error:  # noqa: BLE001 - 流中断以事件形式告知前端
             yield _sse({"type": "error", "message": str(error)[:300]})
@@ -216,6 +229,9 @@ def chat_stream2(
                model=config.model_id, chars=payload_chars, status_code=status_code,
                tokens=tokens)
         db.commit()
+        # 模型调用成功（流完整结束）后才计使用次数；流中断/上游错误不计
+        if stream_completed:
+            _mark_chat_skills_used(db, skill_mark_ids)
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

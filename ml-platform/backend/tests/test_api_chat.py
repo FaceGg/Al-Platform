@@ -290,13 +290,31 @@ class TestChatSkillInjection(unittest.TestCase):
         )
         self._db.add_all([self.base, self.child])
         self._db.commit()
+        self._extra_ids: list = []  # 单个用例临时建的技能，随 _cleanup 一并删除
         self.addCleanup(self._cleanup)
+
+    def _skill(self, tag: str, description: str):
+        """建一个独立技能（无依赖），登记到清理列表。"""
+        from uuid import uuid4
+
+        from app.models.agent_skill import AgentSkill
+
+        skill = AgentSkill(
+            name=f"chat-{tag}-{uuid4().hex[:6]}",
+            description=description,
+            version="v1.0.0",
+            skill_md=f"---\nname: {tag}\nversion: v1.0.0\n---\n\n{description}",
+        )
+        self._db.add(skill)
+        self._db.commit()
+        self._extra_ids.append(skill.id)
+        return skill
 
     def _cleanup(self):
         from app.models.agent_skill import AgentSkill
 
         self._db.query(AgentSkill).filter(
-            AgentSkill.id.in_([self.base.id, self.child.id])
+            AgentSkill.id.in_([self.base.id, self.child.id, *self._extra_ids])
         ).delete(synchronize_session=False)
         self._db.commit()
         self._db.close()
@@ -364,6 +382,126 @@ class TestChatSkillInjection(unittest.TestCase):
         self.assertTrue(any(s["name"] == self.child.name for s in skills))
         self.assertTrue(any(s["source"] == "auto" for s in skills))
         self.assertIn("【已安装技能开始】", captured["messages"][0]["content"])
+
+    def test_selected_and_auto_take_union(self):
+        """复审 C1（用户裁定取并集）：手选技能与自动匹配同时生效，手选在前。"""
+        response, captured = self._post_chat(
+            {
+                "message": f"请讲讲 {self.child.name} 怎么用",
+                "skill_ids": [str(self.base.id)],
+                "skill_auto": True,
+            },
+            self.h,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        skills = response.json().get("skills") or []
+        names = [s["name"] for s in skills]
+        sources = {s["name"]: s["source"] for s in skills}
+        self.assertIn(self.base.name, names)
+        self.assertIn(self.child.name, names)
+        self.assertEqual(sources[self.base.name], "selected")
+        self.assertEqual(sources[self.child.name], "auto")
+        # 手选在前、自动匹配在后：响应顺序与引述块内顺序一致
+        self.assertLess(names.index(self.base.name), names.index(self.child.name))
+        system = captured["messages"][0]["content"]
+        self.assertLess(system.index(self.base.name), system.index(self.child.name))
+
+    def test_union_does_not_duplicate_selected_skill(self):
+        """同一技能既是手选（或其依赖）又被自动匹配命中：只注入一次，来源保留手选侧。"""
+        response, _captured = self._post_chat(
+            {
+                "message": f"请讲讲 {self.child.name} 怎么用",
+                "skill_ids": [str(self.child.id)],
+                "skill_auto": True,
+            },
+            self.h,
+        )
+        skills = response.json().get("skills") or []
+        names = [s["name"] for s in skills]
+        self.assertEqual(names.count(self.child.name), 1)
+        self.assertEqual(names.count(self.base.name), 1)
+        sources = {s["name"]: s["source"] for s in skills}
+        self.assertEqual(sources[self.child.name], "selected")
+        self.assertEqual(sources[self.base.name], "dependency")
+
+    def test_union_caps_total_at_five(self):
+        """合计最多 5 个：手选闭包 3 个 → 自动匹配只补 2 个（自动匹配自身 ≤3）。"""
+        selected_extra = self._skill("sel", "手选的独立技能")
+        candidates = [self._skill(f"auto{i}", f"自动匹配候选 {i}") for i in range(4)]
+        message = "请讲讲 " + " ".join(skill.name for skill in candidates) + " 怎么用"
+        response, _captured = self._post_chat(
+            {
+                "message": message,
+                "skill_ids": [str(self.child.id), str(selected_extra.id)],
+                "skill_auto": True,
+            },
+            self.h,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        skills = response.json().get("skills") or []
+        sources = [s["source"] for s in skills]
+        self.assertEqual(len(skills), 5)
+        self.assertEqual(sources.count("selected"), 2)  # child + 手选的独立技能
+        self.assertEqual(sources.count("dependency"), 1)  # base（child 的依赖）
+        self.assertEqual(sources.count("auto"), 2)
+        self.assertNotIn("skills_warning", response.json())
+
+    def test_skill_usage_not_counted_when_llm_call_fails(self):
+        """使用次数在模型调用成功后才计：调用失败不计数（复审 C4）。"""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from app.models.agent_skill import AgentSkill
+
+        profile = SimpleNamespace(
+            api_key="sk-test", api_url="https://example.com/v1",
+            model_id="test-model", provider="openai_compatible",
+            timeout_seconds=30, profile_id="p1", profile_name="chat-skill-test",
+        )
+        with mock.patch("app.api.chat.resolve_profile", return_value=profile), mock.patch(
+            "app.api.chat.chat_completion", side_effect=RuntimeError("upstream down")
+        ):
+            response = client.post(
+                "/api/chat",
+                json={"message": "解释一下", "skill_ids": [str(self.child.id)]},
+                headers=self.h,
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["type"], "error")
+        self.assertNotIn("skills", response.json())
+        self._db.expire_all()
+        self.assertEqual(self._db.get(AgentSkill, self.child.id).use_count, 0)
+        self.assertEqual(self._db.get(AgentSkill, self.base.id).use_count, 0)
+
+    def test_skill_warning_returned_for_missing_dependency(self):
+        """声明的依赖未安装：技能照常注入，并回传「少注入了什么」（复审 C5）。"""
+        from uuid import uuid4
+
+        from app.models.agent_skill import AgentSkill
+
+        orphan = AgentSkill(
+            name=f"chat-orphan-{uuid4().hex[:6]}",
+            description="依赖未安装的对话技能",
+            version="v1.0.0",
+            skill_md=(
+                "---\nname: orphan\nversion: v1.0.0\ndependencies:\n"
+                "  - chat-not-installed-dep\n---\n\n正文"
+            ),
+        )
+        self._db.add(orphan)
+        self._db.commit()
+        self._extra_ids.append(orphan.id)
+        response, _captured = self._post_chat(
+            {"message": "解释一下", "skill_ids": [str(orphan.id)]}, self.h
+        )
+        data = response.json()
+        self.assertEqual([s["name"] for s in data["skills"]], [orphan.name])
+        self.assertIn("chat-not-installed-dep", data["skills_warning"])
+        # 没有告警的请求不带该键（契约零变化）
+        response2, _captured2 = self._post_chat(
+            {"message": "解释一下", "skill_ids": [str(self.child.id)]}, self.h
+        )
+        self.assertNotIn("skills_warning", response2.json())
 
     def test_no_skill_params_keeps_response_unchanged(self):
         """缺省（无 skill_ids/skill_auto）→ 响应无 skills 键（契约零变化）。"""

@@ -86,6 +86,8 @@ export interface AgentRunDetail extends AgentRunItem {
       skipped?: string;
     }>;
     injected_skills_missing?: string[];
+    /** 技能解析说明：超限被截断、声明的依赖未安装/已停用（有告警时才出现） */
+    injected_skills_notes?: string[];
     escalation?: { code?: string; detail?: string | null; round?: number; resolved?: { decision?: string; note?: string | null; actor?: string; at?: string } };
   };
   guidance_json: {
@@ -122,6 +124,8 @@ export interface AgentRunDetail extends AgentRunItem {
     auto_servitize?: boolean;
     use_platform_experience?: boolean;
     knowledge_base_ids?: string[];
+    // 已安装技能（2026-12-15 运行时接入）：任务请求里选用的技能 id（≤5）
+    skill_ids?: string[];
     experience_top_k?: number;
     experience_min_confidence?: number;
     pause_at_stages?: string[];

@@ -103,6 +103,7 @@ import {
   type UploadItem,
 } from "../utils/agentSkillFiles";
 import { sanitizeHtml } from "../utils/safeHtml";
+import { formatLocalTime } from "../utils/time";
 
 const SAFETY_OPTIONS = ["L1-辅助", "L2-平台治理", "L3-写操作（人工确认）", "L4-高危域"];
 /** 仓库筛选的「全部」哨兵值（空串；仓库 id 是 UUID 不会撞） */
@@ -481,14 +482,6 @@ const EN_COPY: SkillsCopy = {
   overwriteTitle: "Overwrite confirmation",
   overwriteContent: "These files already exist and will be overwritten:",
 };
-
-/** 使用统计时间展示：ISO（UTC）→ 本地短格式；空值返回空串（渲染为 —）。 */
-function formatUsageTime(value: string | null | undefined): string {
-  if (!value) return "";
-  const parsed = new Date(value.endsWith("Z") || value.includes("+") ? value : value + "Z");
-  if (Number.isNaN(parsed.getTime())) return "";
-  return parsed.toLocaleString();
-}
 
 /** 全部走主题变量：平台默认深色主题，写死浅色会在深色下变成白块。 */
 const STYLES = `.agent-skills-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; }
@@ -1540,9 +1533,10 @@ export default function AgentSkillsPage() {
                       [copy.safetyLevel, current.safety_level],
                       [copy.categoryLabel, current.category],
                       [copy.sourceWay, current.source_detail],
-                      // 运行时使用统计（2026-12-15）：任务/对话注入次数与最近使用时间
+                      // 运行时使用统计（2026-12-15）：任务/对话注入次数与最近使用时间。
+                      // 时间走平台统一格式（formatLocalTime），不随浏览器区域设置变化
                       [copy.useCountLabel, String(current.use_count ?? 0)],
-                      [copy.lastUsedLabel, formatUsageTime(current.last_used_at)],
+                      [copy.lastUsedLabel, current.last_used_at ? formatLocalTime(current.last_used_at, true) : ""],
                     ] as [string, string][]).map(([label, value]) => (
                       <div key={label} className="agent-skills-meta-row">
                         <span>{label}</span>

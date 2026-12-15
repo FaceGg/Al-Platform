@@ -106,6 +106,11 @@ describe("AgentRunDetailPage", () => {
           { id: "sk-3", name: "oversized", version: "v1.1.0", source: "selected", skipped: "total_budget" },
         ],
         injected_skills_missing: ["ghost-skill"],
+        // 解析说明（复审 C5）：超限截断、依赖未安装——用户据此知道「少注入了什么」
+        injected_skills_notes: [
+          "技能 tightening-spec 声明的依赖 missing-dep 未安装或已停用，已跳过",
+          "含依赖共 6 个技能超出 5 个上限，未注入：oversized",
+        ],
       },
     });
     renderAt(`/agent/task/${RUN_ID}`);
@@ -116,13 +121,62 @@ describe("AgentRunDetailPage", () => {
     expect(screen.getByText(/4000 字符，已截断/)).toBeInTheDocument();
     expect(screen.getByText(/依赖补齐/)).toBeInTheDocument();
     expect(screen.getByText(/超出合计预算未注入/)).toBeInTheDocument();
-    expect(screen.getByText(/未注入：/)).toBeInTheDocument();
-    expect(screen.getByText(/ghost-skill/)).toBeInTheDocument();
+    expect(screen.getByText(/未注入：ghost-skill/)).toBeInTheDocument();
+    const notes = screen.getByTestId("injected-skills-notes");
+    expect(notes).toHaveTextContent(/说明：/);
+    expect(notes).toHaveTextContent(/missing-dep 未安装或已停用/);
+    expect(notes).toHaveTextContent(/含依赖共 6 个技能超出 5 个上限/);
+  });
+
+  it("hides the injected skills notes when the run has none", async () => {
+    renderAt(`/agent/task/${RUN_ID}`);
+    await screen.findByText(/fault/);
+    expect(screen.queryByTestId("injected-skills-notes")).toBeNull();
   });
 
   it("hides the injected skills panel when the run has no skills", async () => {
     renderAt(`/agent/task/${RUN_ID}`);
     expect(await screen.findByText(/fault/)).toBeInTheDocument();
     expect(screen.queryByTestId("injected-skills-panel")).toBeNull();
+  });
+
+  it("lists the injected skills in the modeling-config knowledge row", async () => {
+    // 复审清理项：向导第一步「知识源」能选技能，档案「建模配置 → 知识源」行
+    // 此前只显示平台经验与知识库——补上实际注入的技能名（超预算跳过的并列出）
+    mocks.getAgentRun.mockResolvedValue({
+      ...detailFixture,
+      status: "accepted",
+      guidance_json: { skill_ids: ["sk-1", "sk-2", "sk-3"], max_rounds: 1 },
+      memory_json: {
+        injected_skills: [
+          { id: "sk-1", name: "dep-base", version: "v1.0.0", source: "dependency" },
+          { id: "sk-2", name: "tightening-spec", version: "v2.0.0", source: "selected" },
+          { id: "sk-3", name: "oversized", version: "v1.1.0", source: "selected", skipped: "total_budget" },
+        ],
+      },
+    });
+    renderAt(`/agent/task/${RUN_ID}`);
+    expect(await screen.findByTestId("config-skills")).toHaveTextContent("技能：dep-base、tightening-spec");
+    expect(screen.getByText(/平台经验：注入/)).toBeInTheDocument();
+  });
+
+  it("shows the requested skill count before the injection record exists", async () => {
+    mocks.getAgentRun.mockResolvedValue({
+      ...detailFixture,
+      status: "running",
+      guidance_json: { skill_ids: ["sk-1", "sk-2"] },
+    });
+    renderAt(`/agent/task/${RUN_ID}`);
+    expect(await screen.findByTestId("config-skills")).toHaveTextContent("技能：请求 2");
+  });
+
+  it("omits the skills line when the run requested no skill", async () => {
+    mocks.getAgentRun.mockResolvedValue({
+      ...detailFixture,
+      guidance_json: { max_rounds: 1 },
+    });
+    renderAt(`/agent/task/${RUN_ID}`);
+    expect(await screen.findByText(/平台经验：注入/)).toBeInTheDocument();
+    expect(screen.queryByTestId("config-skills")).toBeNull();
   });
 });

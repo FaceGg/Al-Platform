@@ -343,6 +343,13 @@ export default function AgentRunArchivePanel({ runId, archive, archiveError, zh,
                 {zh ? "未注入：" : "Missing: "}{(archive.memory_json.injected_skills_missing as string[]).join("、")}
               </div>
             ) : null}
+            {/* 解析说明（复审 C5）：超限被截断、声明的依赖未安装/已停用——
+                让用户知道「少注入了什么」 */}
+            {(archive.memory_json?.injected_skills_notes as string[] | undefined)?.length ? (
+              <div style={{ marginTop: 6, fontSize: 12, color: "var(--v2-sub)" }} data-testid="injected-skills-notes">
+                {zh ? "说明：" : "Notes: "}{(archive.memory_json.injected_skills_notes as string[]).join("；")}
+              </div>
+            ) : null}
           </div>
         ) : null}
         {archive.status === "accepted" ? (

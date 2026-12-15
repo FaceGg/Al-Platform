@@ -227,6 +227,29 @@ def _probe_egress(api_url: str) -> bool:
         return False
 
 
+def _settle_caller_transaction(db) -> None:
+    """模型调用返回后提交调用方会话，释放出口审计带出的审计链行锁。
+
+    网关把 ``llm_gateway.egress`` 出口审计写进调用方事务且不提交（事务归调用
+    方）。智能体 runner 的会话跨多次调用存活：调用失败进入重试、或 S1 契约修复
+    回路发起第二次调用时，上一条审计的审计链行锁会被原样带进下一次分钟级网络
+    调用——期间全平台所有写审计的请求都在锁后排队挂起（2026-12-01 任务
+    e0aa24ac、2026-12-15 复审实测持锁 26 分钟）。runner 在每次模型调用前都已
+    提交，这里提交的只有审计行；提交失败按回滚处理，不影响后续重试。"""
+    commit = getattr(db, "commit", None)
+    if commit is None:
+        return
+    try:
+        commit()
+    except Exception:  # noqa: BLE001
+        rollback = getattr(db, "rollback", None)
+        if rollback is not None:
+            try:
+                rollback()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def chat_completion_with_retry(
     db: Session,
     *,
@@ -302,6 +325,9 @@ def chat_completion_with_retry(
             form = type(error).__name__
             same_form_streak = same_form_streak + 1 if form == last_form else 1
             last_form = form
+        # 本次调用没能成功返回：网关已把出口审计写进调用方事务（审计链行锁随之
+        # 持有）。进入下一次重试前先提交，否则分钟级网络调用全程持锁。
+        _settle_caller_transaction(db)
         if on_retry is not None and attempt < attempts - 1:
             try:
                 on_retry(attempt + 1, attempts, last_error)
@@ -386,6 +412,9 @@ def _validate_with_repair(
             ),
         },
     ]
+    # 第一次调用已成功返回，其出口审计还在调用方事务里：发起修复调用前先提交，
+    # 不带审计链行锁进入第二次网络调用（口径同 chat_completion_with_retry）。
+    _settle_caller_transaction(db)
     reply2, usage2, error2 = chat_completion_with_retry(
         db,
         config=config,

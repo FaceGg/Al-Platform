@@ -171,6 +171,19 @@ class TestFixationAgentTrace(unittest.TestCase):
         self.assertLessEqual(len(trace["injected_experience"]), 10)
         self.assertLessEqual(len(trace["rounds"][0]["s4_gate_failures"]), 6)
 
+    def test_fixation_snapshot_carries_skill_ids(self):
+        """已安装技能随 guidance 全量快照固化（运行时接入计划 §4.2：配方固化与
+        复用天然带上 skill_ids）。"""
+        import copy
+
+        skill_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+        run = copy.copy(_FAKE_RUN)
+        run.guidance_json = dict(_FAKE_RUN.guidance_json, skill_ids=skill_ids)
+        content = build_fixation_content(run, _FAKE_MEMORY)
+        self.assertEqual(content["guidance"]["skill_ids"], skill_ids)
+        # 不改动模块级夹具
+        self.assertNotIn("skill_ids", _FAKE_RUN.guidance_json)
+
 
 class TestRecipeReuseAPI(unittest.TestCase):
     """一键复用：快照+修改项 → 新任务并启动。"""
@@ -276,6 +289,64 @@ class TestRecipeReuseAPI(unittest.TestCase):
             self.assertEqual((run.memory_json or {}).get("recipe_source", {}).get("recipe_id"), str(self.recipe_id))
         finally:
             db.close()
+
+    def test_reuse_carries_skill_ids_and_allows_override(self):
+        """一键复用继承配方快照里的 skill_ids；修改项里给了新的 skill_ids 则以修改项为准。"""
+        from app.services.agent.recipe import create_recipe
+
+        inherited = [str(uuid.uuid4()), str(uuid.uuid4())]
+        replacement = [str(uuid.uuid4())]
+        db = SessionLocal()
+        try:
+            recipe = create_recipe(
+                db,
+                project_id=self.project_id,
+                name="reuse-skills-" + uuid.uuid4().hex[:6],
+                content={
+                    "domain": "tightening",
+                    "inputs": {"target_column": "label"},
+                    "feature_script": "def transform(rows):\n    return rows\n",
+                    "acceptance_gates": {"recall_minority": 0.9},
+                    "guidance": {
+                        "task_type": "supervised",
+                        "max_rounds": 3,
+                        "skill_ids": inherited,
+                    },
+                    "agent_trace": {
+                        "s1_reasoning": "扭矩偏差主导",
+                        "s1_brief": "拧紧质量域",
+                        "injected_experience": [],
+                        "rounds": [],
+                    },
+                    "source_run_id": str(uuid.uuid4()),
+                },
+            )
+            db.commit()
+            recipe_id = recipe.id
+        finally:
+            db.close()
+
+        from app.models.agent_run import AgentRun
+
+        def reuse(overrides):
+            with patch("app.services.agent.executor.launch_agent_run") as launch:
+                payload = {"dataset_artifact_id": str(self.artifact_id)}
+                if overrides is not None:
+                    payload["guidance_overrides"] = overrides
+                r = client.post(
+                    f"/api/agent/recipes/{recipe_id}/reuse", json=payload, headers=self.h
+                )
+            self.assertEqual(r.status_code, 201, r.text)
+            launch.assert_called_once()
+            db = SessionLocal()
+            try:
+                run = db.get(AgentRun, uuid.UUID(r.json()["run_id"]))
+                return (run.guidance_json or {}).get("skill_ids")
+            finally:
+                db.close()
+
+        self.assertEqual(reuse(None), inherited)  # 继承配方快照
+        self.assertEqual(reuse({"skill_ids": replacement}), replacement)  # 修改项覆盖
 
     def test_reuse_legacy_recipe_without_snapshot_fails_closed(self):
         r = client.post(

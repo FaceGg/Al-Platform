@@ -198,6 +198,99 @@ class TestChatCompletionWithRetry(unittest.TestCase):
         self.assertIsNone(err)
 
 
+class _TxProbe:
+    """调用方会话替身：记录事务是否打开；commit / rollback 关闭事务。"""
+
+    def __init__(self, open_: bool = False):
+        self.open = open_
+        self.commits = 0
+        self.rollbacks = 0
+
+    def in_transaction(self):
+        return self.open
+
+    def commit(self):
+        self.open = False
+        self.commits += 1
+
+    def rollback(self):
+        self.open = False
+        self.rollbacks += 1
+
+
+class TestCallerTransactionSettledAfterCalls(unittest.TestCase):
+    """审计链锁修复（2026-12-15 复审）：网关把出口审计写进调用方事务且不提交，
+    审计链行锁随事务持有。模型调用返回后必须先提交，再进入下一次重试或
+    S1 修复调用——否则分钟级网络调用全程持锁，全平台写审计的请求排队挂起。"""
+
+    def test_failed_attempt_committed_before_next_retry(self):
+        error = _FakeHttpxError("reset")
+        error.__class__.__name__ = "ReadError"
+        probe = _TxProbe()
+        open_at_call: list[bool] = []
+
+        def fake_chat_completion(db, **_kwargs):
+            open_at_call.append(db.in_transaction())
+            db.open = True  # 模拟网关把本次调用的出口审计写进调用方事务
+            raise error
+
+        with mock.patch.object(llm_client, "chat_completion", fake_chat_completion), _patch_sleep():
+            _reply, _usage, err = llm_client.chat_completion_with_retry(
+                db=probe, config=mock.Mock(),
+                messages=[{"role": "user", "content": "hi"}],
+                temperature=0.2, max_tokens=100, purpose="test", attempts=3,
+            )
+        self.assertIsNotNone(err)
+        # 每次调用开始时会话都是干净的：上一轮失败调用的审计已提交
+        self.assertEqual(open_at_call, [False, False, False])
+        self.assertEqual(probe.commits, 3)
+
+    def test_commit_failure_falls_back_to_rollback_and_keeps_retrying(self):
+        probe = mock.Mock()
+        probe.commit.side_effect = RuntimeError("commit failed")
+        error = _FakeHttpxError("reset")
+        error.__class__.__name__ = "ReadError"
+        with mock.patch.object(
+            llm_client, "chat_completion", mock.Mock(side_effect=error)
+        ), _patch_sleep():
+            _reply, _usage, err = llm_client.chat_completion_with_retry(
+                db=probe, config=mock.Mock(),
+                messages=[{"role": "user", "content": "hi"}],
+                temperature=0.2, max_tokens=100, purpose="test", attempts=2,
+            )
+        self.assertIsNotNone(err)
+        self.assertEqual(probe.rollback.call_count, 2)  # 提交失败按回滚处理，不中断重试
+
+    def test_repair_call_starts_on_committed_transaction(self):
+        """S1 契约修复回路：第一次调用成功返回，其审计还在事务里——发起第二次调用前先提交。"""
+        from app.services.agent.contracts import AgentContractError
+
+        probe = _TxProbe(open_=True)  # 第一次调用的出口审计尚未提交
+        open_at_call: list[bool] = []
+
+        def fake_retry(db, **_kwargs):
+            open_at_call.append(db.in_transaction())
+            return '{"ok": true}', {}, None
+
+        def parse_validate(reply):
+            if reply == "not-json":
+                raise AgentContractError("field required", ["name"])
+            return {"ok": True}
+
+        with mock.patch.object(llm_client, "chat_completion_with_retry", fake_retry):
+            result, error, _usage = llm_client._validate_with_repair(
+                probe, config=mock.Mock(),
+                messages=[{"role": "user", "content": "hi"}],
+                reply="not-json", usage={}, purpose="agent_s1_repair", actor=None,
+                parse_validate=parse_validate, contract_name="AnalysisReport",
+                max_tokens=3000, timeout_floor=240.0,
+            )
+        self.assertIsNone(error)
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(open_at_call, [False])
+        self.assertEqual(probe.commits, 1)
+
+
 def _conn_reset():
     error = _FakeHttpxError("reset")
     error.__class__.__name__ = "ReadError"

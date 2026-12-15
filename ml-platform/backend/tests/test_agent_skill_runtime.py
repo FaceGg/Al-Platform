@@ -167,9 +167,46 @@ class SkillRuntimeCase(unittest.TestCase):
         result = resolve_selected_skills(self.db, [str(tail.id)])
         skills = result["skills"]
         self.assertEqual(len(skills), MAX_SKILL_IDS)
-        # 用户点选的 tail 必在；被依赖者排前；截断记入 notes
+        # 用户点选的 tail 必在；被依赖者排前；截断记入 notes 与 warnings
         self.assertEqual(skills[-1][0].id, tail.id)
         self.assertTrue(any("超出" in note for note in result["notes"]))
+        self.assertTrue(any("超出" in warning for warning in result["warnings"]))
+
+    def test_resolve_selected_that_is_also_dependency_stays_selected(self):
+        """手选 [child, base]：base 先被当作 child 的依赖访问，也必须标 selected（复审 C3）。"""
+        base = self._flush(self._make("sel-base"))[0]
+        child = self._flush(self._make("sel-child", deps=[base.name]))[0]
+        result = resolve_selected_skills(self.db, [str(child.id), str(base.id)])
+        names = [skill.name for skill, _source in result["skills"]]
+        self.assertEqual(names, [base.name, child.name])  # 顺序不变：被依赖者仍排前
+        sources = {skill.name: source for skill, source in result["skills"]}
+        self.assertEqual(sources[base.name], "selected")
+        self.assertEqual(sources[child.name], "selected")
+        # 只选 child 时 base 仍是依赖补齐
+        only_child = resolve_selected_skills(self.db, [str(child.id)])
+        self.assertEqual(
+            {skill.name: source for skill, source in only_child["skills"]}[base.name],
+            "dependency",
+        )
+
+    def test_resolve_warnings_only_carry_what_user_must_see(self):
+        """warnings = 依赖未安装、超限截断这类「少注入了什么」的说明；
+        未找到/已停用另有 missing/disabled 结构化列表，不重复进 warnings（复审 C5）。"""
+        orphan = self._flush(self._make("warn-orphan", deps=["not-installed-dependency"]))[0]
+        off = self._flush(self._make("warn-off", enabled=False))[0]
+        extra_ids = [str(uuid.uuid4()) for _ in range(4)]  # 连同上面两个共 6 个 > 上限
+        result = resolve_selected_skills(
+            self.db, [str(orphan.id), str(off.id), *extra_ids]
+        )
+        self.assertEqual([skill.name for skill, _source in result["skills"]], [orphan.name])
+        self.assertEqual(result["disabled"], [off.name])
+        self.assertTrue(
+            any("not-installed-dependency" in warning for warning in result["warnings"])
+        )
+        self.assertTrue(any("超过" in warning for warning in result["warnings"]))
+        # 「已停用」的说明只出现在 notes，不重复进 warnings
+        self.assertFalse(any("已停用的技能" in warning for warning in result["warnings"]))
+        self.assertTrue(any("已停用" in note for note in result["notes"]))
 
     # ------------------------------------------------------------- 排序阈值
     def test_rank_skills_weights_and_threshold(self):
@@ -264,6 +301,15 @@ class SkillRuntimeCase(unittest.TestCase):
 
     def test_mark_skills_used_empty_is_noop(self):
         mark_skills_used(self.db, [])  # 不抛错即可
+
+    def test_mark_skills_used_accepts_ids_and_deduplicates(self):
+        """调用方在模型调用成功后只拿得到落档记录里的 id：支持传 id，重复项只计一次（复审 C4）。"""
+        skill = self._flush(self._make("usage-id"))[0]
+        counted = mark_skills_used(self.db, [str(skill.id), skill.id, "not-a-uuid"])
+        self.assertEqual(counted, [str(skill.id)])
+        self.db.refresh(skill)
+        self.assertEqual(skill.use_count, 1)
+        self.assertEqual(mark_skills_used(self.db, ["not-a-uuid"]), [])
 
     def test_budget_table_matches_plan(self):
         """预算表与实施计划 §4.1 固定值一致（防无意放宽）。"""

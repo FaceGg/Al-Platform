@@ -91,6 +91,12 @@ export default function AgentRunDetailPage() {
     items?.length
       ? <span style={{ fontSize: 12 }}>{items.map((p, i) => <div key={i} className="ts">{p.length > 90 ? p.slice(0, 90) + "…" : p}</div>)}</span>
       : null;
+  // 知识源行的技能（与向导第一步「知识源」同一口径）：显示实际注入的技能名
+  //（含依赖补齐，超预算跳过的不列）；还没落到注入记录时显示请求的个数
+  const injectedSkillNames = (archive?.memory_json?.injected_skills ?? [])
+    .filter((item) => !item.skipped)
+    .map((item) => item.name);
+  const skillIdsRequested = guidance?.skill_ids?.length ?? 0;
 
   // LLM 重连状态（runner 写 memory_json.reconnect）：活动任务重连中时显示
   // 进行条——此前 S1 挂死重连期间状态页毫无变化，用户无法区分「正常等 LLM」
@@ -234,6 +240,11 @@ export default function AgentRunDetailPage() {
                       {` · Top-${guidance.experience_top_k ?? 5} · ≥${guidance.experience_min_confidence ?? 0.8}`}
                       {guidance.knowledge_base_ids?.length ? ` · ${zh ? "知识库" : "KB"}×${guidance.knowledge_base_ids.length}` : ""}
                     </span>
+                    {skillIdsRequested ? (
+                      <span data-testid="config-skills" style={{ display: "block", fontSize: 12 }}>
+                        {`${zh ? "技能" : "Skills"}：${injectedSkillNames.length ? injectedSkillNames.join("、") : `${zh ? "请求" : "requested"} ${skillIdsRequested}`}`}
+                      </span>
+                    ) : null}
                   </>,
                 )}
               </tbody>

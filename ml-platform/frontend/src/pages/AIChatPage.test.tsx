@@ -229,4 +229,116 @@ describe("AIChatPage", () => {
       expect(path).not.toContain("skill=");
     });
   });
+
+  it("persists the ?skill= deep link selection across remounts", async () => {
+    // 复审 C2：直达启用的技能必须写进 localStorage——此前只改内存状态，
+    // 刷新或切页再回来选择就丢了
+    localStorage.setItem("chat.kbId", "");
+    const first = render(
+      <MemoryRouter initialEntries={["/chat?skill=sk-deep"]}>
+        <AIChatPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId("chat-skill-badge")).toHaveTextContent(/技能 ×1/);
+    expect(JSON.parse(localStorage.getItem("chat.skillIds") || "[]")).toEqual(["sk-deep"]);
+    first.unmount();
+    // 重新挂载（等价于刷新）：徽标仍在，且参数已被清掉不会重复添加
+    renderPage();
+    expect(await screen.findByTestId("chat-skill-badge")).toHaveTextContent(/技能 ×1/);
+    expect(JSON.parse(localStorage.getItem("chat.skillIds") || "[]")).toEqual(["sk-deep"]);
+  });
+
+  it("commits skill modal drafts only on save and discards them on cancel", async () => {
+    // 复审 C2：弹窗里改的是草稿——点「保存」才生效并持久化，取消即丢弃
+    localStorage.setItem("chat.kbId", "");
+    localStorage.setItem("chat.skillIds", JSON.stringify(["sk-1"]));
+    renderPage();
+    fireEvent.click(await screen.findByTestId("chat-skill-badge"));
+    fireEvent.click(await screen.findByTestId("chat-skill-auto"));
+    // 保存之前：徽标与存储都不变
+    expect(screen.getByTestId("chat-skill-badge")).toHaveTextContent(/技能 ×1$/);
+    expect(localStorage.getItem("chat.skillAuto")).toBeNull();
+    // 测试环境里组件库默认语言可能是英文：取消按钮两种文案都认
+    fireEvent.click(screen.getByRole("button", { name: /取\s*消|^Cancel$/ }));
+    expect(screen.getByTestId("chat-skill-badge")).toHaveTextContent(/技能 ×1$/);
+    // 重新打开：上次勾选没有留下来（取消丢弃了草稿）
+    fireEvent.click(screen.getByTestId("chat-skill-badge"));
+    await waitFor(() => expect(screen.getByTestId("chat-skill-auto")).not.toBeChecked());
+    fireEvent.click(screen.getByTestId("chat-skill-auto"));
+    fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(screen.getByTestId("chat-skill-badge")).toHaveTextContent(/技能 ×1 \+自动/));
+    expect(localStorage.getItem("chat.skillAuto")).toBe("1");
+    expect(JSON.parse(localStorage.getItem("chat.skillIds") || "[]")).toEqual(["sk-1"]);
+    // 再打开：已保存的开关状态回显
+    fireEvent.click(screen.getByTestId("chat-skill-badge"));
+    await waitFor(() => expect(screen.getByTestId("chat-skill-auto")).toBeChecked());
+  });
+
+  it("drops uninstalled skills from the selection when the page loads", async () => {
+    // 已被卸载/停用的技能不该一直挂在徽标里：进入对话页时按最新清单对账一次
+    localStorage.setItem("chat.kbId", "");
+    localStorage.setItem("chat.skillIds", JSON.stringify(["sk-1", "sk-gone"]));
+    const baseGet = apiClient.get.getMockImplementation()!;
+    apiClient.get.mockImplementation((url: string) => {
+      if (url === "/agent-skills") {
+        return Promise.resolve({ data: [{ id: "sk-1", name: "tightening-spec", version: "v2.0.0", enabled: true }] });
+      }
+      return baseGet(url);
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("chat-skill-badge")).toHaveTextContent(/技能 ×1$/));
+    expect(JSON.parse(localStorage.getItem("chat.skillIds") || "[]")).toEqual(["sk-1"]);
+  });
+
+  it("drops a skill uninstalled while the page stays open when the skill modal opens", async () => {
+    // 页面停留期间技能被卸载：下次打开技能弹窗时按最新清单清掉
+    localStorage.setItem("chat.kbId", "");
+    localStorage.setItem("chat.skillIds", JSON.stringify(["sk-1", "sk-gone"]));
+    let installed = [
+      { id: "sk-1", name: "tightening-spec", version: "v2.0.0", enabled: true },
+      { id: "sk-gone", name: "old-skill", version: "v1.0.0", enabled: true },
+    ];
+    const baseGet = apiClient.get.getMockImplementation()!;
+    apiClient.get.mockImplementation((url: string) => {
+      if (url === "/agent-skills") return Promise.resolve({ data: installed });
+      return baseGet(url);
+    });
+    renderPage();
+    expect(await screen.findByTestId("chat-skill-badge")).toHaveTextContent(/技能 ×2/);
+    installed = installed.filter((s) => s.id !== "sk-gone");
+    fireEvent.click(screen.getByTestId("chat-skill-badge"));
+    await waitFor(() => expect(screen.getByTestId("chat-skill-badge")).toHaveTextContent(/技能 ×1$/));
+    expect(JSON.parse(localStorage.getItem("chat.skillIds") || "[]")).toEqual(["sk-1"]);
+  });
+
+  it("does not request the skill list when no skill is selected", async () => {
+    localStorage.setItem("chat.kbId", "");
+    renderPage();
+    await screen.findByPlaceholderText("输入消息，Enter 发送…");
+    expect(apiClient.get).not.toHaveBeenCalledWith("/agent-skills");
+  });
+
+  it("shows the skills warning as a system note after the answer", async () => {
+    // 复审 C5：依赖未安装/超限被截断时，后端下发 skills_warning——回答后提示「少注入了什么」
+    localStorage.setItem("chat.kbId", "");
+    localStorage.setItem("chat.skillIds", JSON.stringify(["sk-1"]));
+    apiClient.post.mockImplementation((url: string) => {
+      if (url === "/chat-sessions") return Promise.resolve({ data: { id: "s-new", title: "新对话" } });
+      return Promise.reject(new Error("unexpected post " + url));
+    });
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse([
+      { type: "skills", skills: [{ id: "sk-1", name: "tightening-spec", version: "v2.0.0", source: "selected" }] },
+      { type: "skills_warning", message: "技能 tightening-spec 声明的依赖 missing-dep 未安装或已停用，已跳过" },
+      { type: "delta", text: "回答" },
+      { type: "done", usage: {} },
+    ]));
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    const input = await screen.findByPlaceholderText("输入消息，Enter 发送…");
+    fireEvent.change(input, { target: { value: "拧紧" } });
+    fireEvent.click(screen.getByRole("button", { name: /发送/ }));
+    expect(await screen.findByText(/技能提示：.*missing-dep/)).toBeInTheDocument();
+    expect(await screen.findByText("回答")).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
 });

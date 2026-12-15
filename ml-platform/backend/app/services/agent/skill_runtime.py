@@ -130,17 +130,23 @@ def resolve_selected_skills(db: Session, skill_ids: list) -> dict:
     """按 id 解析用户选用的技能 → 依赖补齐后的注入清单。
 
     返回 ``{"skills": [(AgentSkill, source)]（被依赖者排前）, "notes": [str],
-    "missing": [str], "disabled": [str]}``：
+    "warnings": [str], "missing": [str], "disabled": [str]}``：
 
     - 只取**已启用**技能；请求里的缺失/停用 id 记入说明，不阻断；
     - frontmatter ``dependencies`` 自动补齐依赖（仅已启用的已安装技能；
       缺失/停用依赖记 notes 跳过）；
     - 依赖闭包 + 上限 ：data:`MAX_SKILL_IDS` 个（含依赖）：先保用户点选
       （按请求顺序），再按依赖序填入，超出截断并记说明；
+    - ``source`` 只看技能是否在用户请求里：手选的技能即使同时是别的技能的
+      依赖也记 ``selected``，其余依赖补齐的记 ``dependency``；
+    - ``warnings`` 是 ``notes`` 里需要让用户看见的部分（超限截断、声明的依赖
+      未安装/已停用），不含「未找到/已停用」——那两类另有 ``missing`` /
+      ``disabled`` 两个结构化列表；
     - 环依赖按访问序去重（不展开环时重复注入同一技能）。
     """
     ids = list(dict.fromkeys(str(raw) for raw in (skill_ids or []) if str(raw).strip()))
     notes: list[str] = []
+    warnings: list[str] = []
     missing: list[str] = []
     disabled: list[str] = []
 
@@ -151,7 +157,9 @@ def resolve_selected_skills(db: Session, skill_ids: list) -> dict:
         except (TypeError, ValueError, AttributeError):
             missing.append(raw)
     if len(ids) > MAX_SKILL_IDS:
-        notes.append(f"选用技能超过 {MAX_SKILL_IDS} 个上限，仅注入前 {MAX_SKILL_IDS} 个")
+        note = f"选用技能超过 {MAX_SKILL_IDS} 个上限，仅注入前 {MAX_SKILL_IDS} 个"
+        notes.append(note)
+        warnings.append(note)
 
     selected: list[AgentSkill] = []
     for skill_uuid in uuids:
@@ -174,9 +182,9 @@ def resolve_selected_skills(db: Session, skill_ids: list) -> dict:
     }
     ordered: list[AgentSkill] = []
     seen_ids: set[uuid.UUID] = set()
-    sources: dict[uuid.UUID, str] = {}
+    selected_ids: set[uuid.UUID] = set()
 
-    def visit(skill: AgentSkill, source: str, path: set[str]) -> None:
+    def visit(skill: AgentSkill, path: set[str]) -> None:
         if skill.id in seen_ids:
             return
         seen_ids.add(skill.id)
@@ -186,15 +194,17 @@ def resolve_selected_skills(db: Session, skill_ids: list) -> dict:
                 continue  # 自引/环：去重即可，不做环告警（依赖编排页已覆盖）
             dep = by_name.get(dep_name)
             if dep is None:
-                notes.append(f"技能 {skill.name} 声明的依赖 {dep_name} 未安装或已停用，已跳过")
+                note = f"技能 {skill.name} 声明的依赖 {dep_name} 未安装或已停用，已跳过"
+                notes.append(note)
+                warnings.append(note)
                 continue
-            visit(dep, "dependency", path)
+            visit(dep, path)
         path.discard(skill.name)
         ordered.append(skill)
-        sources[skill.id] = source
 
     for skill in selected:
-        visit(skill, "selected", set())
+        selected_ids.add(skill.id)
+        visit(skill, set())
 
     if len(ordered) > MAX_SKILL_IDS:
         # 先保用户点选（按请求顺序），再就近补依赖（BFS 向上，近亲优先）；
@@ -217,14 +227,26 @@ def resolve_selected_skills(db: Session, skill_ids: list) -> dict:
             if len(kept_ids) >= MAX_SKILL_IDS:
                 break
         dropped = [skill.name for skill in ordered if skill.id not in kept_ids]
-        notes.append(
+        note = (
             "含依赖共 %d 个技能超出 %d 个上限，未注入：%s"
             % (len(ordered), MAX_SKILL_IDS, "、".join(dropped))
         )
+        notes.append(note)
+        warnings.append(note)
         ordered = [skill for skill in ordered if skill.id in kept_ids]
 
-    skills_with_source = [(skill, sources.get(skill.id, "selected")) for skill in ordered]
-    return {"skills": skills_with_source, "notes": notes, "missing": missing, "disabled": disabled}
+    # 来源只看「是否在用户请求里」：此前按首次访问记来源，手选技能若先被当作
+    # 别的技能的依赖访问，会被误标成 dependency（注入内容不受影响，仅标签）。
+    skills_with_source = [
+        (skill, "selected" if skill.id in selected_ids else "dependency") for skill in ordered
+    ]
+    return {
+        "skills": skills_with_source,
+        "notes": notes,
+        "warnings": warnings,
+        "missing": missing,
+        "disabled": disabled,
+    }
 
 
 _TRUNC_MARKER = "\n…（超出单技能预算已截断）"
@@ -262,23 +284,13 @@ def _skill_documents(skill: AgentSkill, per_skill_budget: int) -> tuple[str, lis
             kept.append((path, text))
             consumed += len(text)
             continue
+        # 装不下的这一段：剩余空间足够大就截断保留，否则整段放弃；
+        # 两种情况之后不再尝试后面的段（保留的总量恒 ≤ 预算）
         remaining = per_skill_budget - consumed
         if remaining > 80:
             kept.append((path, text[:remaining]))
-            truncated = True
-        else:
-            truncated = True
+        truncated = True
         break
-    if truncated:
-        consumed = sum(len(text) for _path, text in kept)
-        if consumed > per_skill_budget:
-            # 单段（仅正文）超预算的硬截断
-            trimmed: list[tuple[str, str]] = []
-            budget_left = per_skill_budget
-            for path, text in kept:
-                trimmed.append((path, text[:budget_left]) if budget_left > 0 else (path, ""))
-                budget_left -= len(text)
-            kept = trimmed
 
     references = [path for path, _text in kept if path]
     joined = "\n\n".join(text for _path, text in kept if text)
@@ -287,14 +299,13 @@ def _skill_documents(skill: AgentSkill, per_skill_budget: int) -> tuple[str, lis
     return joined, references, truncated
 
 
-def build_skill_context(
-    skills_with_source: list, budget: dict, *, scene_notes: str = ""
-) -> tuple[str, list[dict]]:
+def build_skill_context(skills_with_source: list, budget: dict) -> tuple[str, list[dict]]:
     """构造技能引述块正文与落档记录。
 
-    ``skills_with_source``：[(AgentSkill, "selected" | "dependency")]，顺序
+    ``skills_with_source``：[(AgentSkill, "selected" | "dependency" | "auto")]，顺序
     即注入顺序（被依赖者在前）。预算按 :data:`BUDGETS` 场景值：单技能
-    ``per_skill`` 截断；合计超 ``total`` 后的技能整体不注入（记入 notes 返回）。
+    ``per_skill`` 截断；合计超 ``total`` 后的技能整体不注入（记入落档记录的
+    ``skipped``）。
 
     返回 ``(context_text, records)``：records 即 ``memory_json.injected_skills``
     落档条目（id/name/version/sha256/chars/truncated/references/source）；
@@ -344,8 +355,6 @@ def build_skill_context(
             }
         )
     context_text = "\n\n".join(chunks)
-    if context_text and scene_notes:
-        context_text = f"{scene_notes}\n\n{context_text}"
     return context_text, records
 
 
@@ -363,22 +372,45 @@ def format_skill_block(body: str, forbidden: str) -> str:
     return f"【{SKILL_BLOCK_TITLE}开始】\n{header}\n\n{body}\n【{SKILL_BLOCK_TITLE}结束】"
 
 
-def mark_skills_used(db: Session, skills: list) -> None:
+def mark_skills_used(db: Session, skills: list) -> list[str]:
     """使用统计：use_count += 1、last_used_at = 平台 naive UTC now。
 
+    ``skills`` 的元素可以是 :class:`AgentSkill` 对象，也可以是技能 id——调用方
+    （runner、对话接口）在模型调用**成功返回后**才计数，那时手里通常只有落档
+    记录里的 id；注入了但调用失败不算「用过」。自增在 SQL 侧完成（并发不丢
+    计数）。返回实际计数的 id（字符串）列表。
+
     统计失败不阻断主链路（调用方通常已在长事务/流式上下文中）。"""
-    if not skills:
-        return
+    from sqlalchemy import func
+
     from app.services.model_registry import utcnow as _registry_utcnow
 
+    counted: list[uuid.UUID] = []
+    for skill in skills or []:
+        raw = getattr(skill, "id", skill)
+        try:
+            parsed = uuid.UUID(str(raw))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if parsed not in counted:
+            counted.append(parsed)
+    if not counted:
+        return []
+
     try:
-        for skill in skills:
-            skill.use_count = int(skill.use_count or 0) + 1
-            skill.last_used_at = _registry_utcnow()
+        db.query(AgentSkill).filter(AgentSkill.id.in_(counted)).update(
+            {
+                AgentSkill.use_count: func.coalesce(AgentSkill.use_count, 0) + 1,
+                AgentSkill.last_used_at: _registry_utcnow(),
+            },
+            synchronize_session=False,
+        )
         db.commit()
+        return [str(item) for item in counted]
     except Exception:  # noqa: BLE001 - 统计失败不影响注入结果
         logger.warning("mark_skills_used failed", exc_info=True)
         try:
             db.rollback()
         except Exception:  # noqa: BLE001
             pass
+        return []
