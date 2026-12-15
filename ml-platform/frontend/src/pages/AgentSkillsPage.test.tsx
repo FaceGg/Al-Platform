@@ -517,7 +517,11 @@ describe("AgentSkillsPage", () => {
     expect(screen.getByTestId("agent-skills-staged-references/x.md")).toBeInTheDocument();
     expect(screen.queryByTestId("agent-skills-staged-my-new-skill/references/x.md")).not.toBeInTheDocument();
     expect(document.querySelectorAll(".agent-skills-staged-row")).toHaveLength(2);
-    expect((screen.getByTestId("agent-skills-upload-target") as HTMLInputElement).value).toBe("my-new-skill");
+    // 名称预填由 effect 在暂存渲染之后触发，而 antd 上传回调本身在 Promise 里异步到达：
+    // 「暂存行已出现」不等于「预填已落」，须等待而非同步断言（CI ubuntu 上同步读恒为空）
+    await waitFor(() =>
+      expect((screen.getByTestId("agent-skills-upload-target") as HTMLInputElement).value).toBe("my-new-skill"),
+    );
     // 暂存项可移除
     fireEvent.click(screen.getByTestId("agent-skills-staged-references/x.md").querySelector(".agent-skills-staged-remove")!);
     expect(screen.queryByTestId("agent-skills-staged-references/x.md")).not.toBeInTheDocument();
