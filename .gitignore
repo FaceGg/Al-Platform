@@ -18,7 +18,8 @@ html-dist/
 .superpowers/
 .worktrees/
 *.pid
-/docs/
+# 根 docs/（产品文档树，01–10 编号分类）2026-12-15 起纳入跟踪——产品/操作手册
+# 归此目录并随仓库发布；ml-platform/docs/ 留给开发过程文档。docs2/ 仍忽略。
 /docs2/
 /tmp/
 /temp_test/
