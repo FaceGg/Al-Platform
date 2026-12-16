@@ -204,6 +204,15 @@ export async function deleteRepository(repoId: string): Promise<void> {
   await apiClient.delete(`/agent-skills/repositories/${repoId}`);
 }
 
+/** 重命名/改自建仓库元数据（name 缺省即不改名；内置仓库后端 409）。 */
+export async function renameRepository(
+  repoId: string,
+  payload: { name?: string; description?: string; provider?: string },
+): Promise<SkillRepository> {
+  const res = await apiClient.patch(`/agent-skills/repositories/${repoId}`, payload);
+  return res.data;
+}
+
 export async function listFiles(id: string): Promise<FileEntry[]> {
   const res = await apiClient.get(`/agent-skills/${id}/files`);
   return res.data;

@@ -22,11 +22,15 @@ from app.api.agent_skills import (
     parse_frontmatter,
     validate_skill_text,
 )
-from app.api.agent_skills_seed import REPOSITORY_CATALOG, REPOSITORY_NAME
+from app.api.agent_skills_seed import (
+    LEGACY_REPOSITORY_NAMES,
+    REPOSITORY_CATALOG,
+    REPOSITORY_NAME,
+)
 from app.api.auth import get_current_user
 from app.database import Base, get_db
 from app.main import app
-from app.models.agent_skill import AgentSkill, AgentSkillFavorite
+from app.models.agent_skill import AgentSkill, AgentSkillFavorite, AgentSkillRepository
 from app.models.user import User
 
 
@@ -211,7 +215,7 @@ class TestSeedAndList(AgentSkillsApiCase):
 
         repos = self.client.get("/api/agent-skills/repositories").json()
         self.assertEqual(len(repos), 1)
-        self.assertEqual(repos[0]["name"], "2026K-04 工业技能库")
+        self.assertEqual(repos[0]["name"], REPOSITORY_NAME)
         self.assertEqual(repos[0]["catalog_size"], 10)
 
     def test_seed_is_idempotent(self):
@@ -655,7 +659,7 @@ class TestExportInstallAndDeps(AgentSkillsApiCase):
             json={"name": "industrial-ontology-modeling"},
         )
         self.assertEqual(install.status_code, 201, install.text)
-        self.assertEqual(install.json()["source_detail"], "仓库 · 2026K-04 工业技能库")
+        self.assertEqual(install.json()["source_detail"], f"仓库 · {REPOSITORY_NAME}")
         self.assertIn("ISA-95", install.json()["skill_md"])
 
     def test_repo_update_overwrites_local_edit(self):
@@ -715,7 +719,7 @@ class TestDependencyGraph(AgentSkillsApiCase):
         graph = self.client.get("/api/agent-skills/dependencies").json()
         self.assertIn("agent-skill-authoring", graph["missing"])
         sources = graph["missing_sources"]["agent-skill-authoring"]
-        self.assertEqual(sources[0]["repo_name"], "2026K-04 工业技能库")
+        self.assertEqual(sources[0]["repo_name"], REPOSITORY_NAME)
 
     def test_missing_dependency_without_source(self):
         created = self.create_skill()
@@ -1094,6 +1098,81 @@ class TestCustomRepositories(AgentSkillsApiCase):
             f"/api/agent-skills/repositories/{self.builtin_repo()['id']}"
         )
         self.assertEqual(response.status_code, 409)
+
+
+    def test_rename_custom_repository(self):
+        # 改名 + 描述 + 提供方
+        response = self.client.patch(
+            f"/api/agent-skills/repositories/{self.repo_id}",
+            json={"name": f"改名仓库-{self.case_key}", "description": "新描述", "provider": "新提供方"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["name"], f"改名仓库-{self.case_key}")
+        self.assertEqual(body["description"], "新描述")
+        repos = self.client.get("/api/agent-skills/repositories").json()
+        mine = next(item for item in repos if item["id"] == self.repo_id)
+        self.assertEqual(mine["name"], f"改名仓库-{self.case_key}")
+        # 重名（与另一自建仓）409
+        other_name = f"另一仓-{self.case_key}"
+        self.assertEqual(
+            self.client.post("/api/agent-skills/repositories", json={"name": other_name}).status_code,
+            201,
+        )
+        response = self.client.patch(
+            f"/api/agent-skills/repositories/{self.repo_id}", json={"name": other_name}
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()["detail"]["code"], "SKILL_REPOSITORY_NAME_CONFLICT"
+        )
+        # 保留名（内置新名与迁移前旧名）409
+        for reserved in (REPOSITORY_NAME, LEGACY_REPOSITORY_NAMES[0]):
+            response = self.client.patch(
+                f"/api/agent-skills/repositories/{self.repo_id}", json={"name": reserved}
+            )
+            self.assertEqual(response.status_code, 409)
+        # 内置仓库不可重命名
+        response = self.client.patch(
+            f"/api/agent-skills/repositories/{self.builtin_repo()['id']}",
+            json={"name": f"改内置-{self.case_key}"},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()["detail"]["code"], "SKILL_REPOSITORY_BUILTIN"
+        )
+        # 非管理员 403
+        self.act_as(self.engineer)
+        response = self.client.patch(
+            f"/api/agent-skills/repositories/{self.repo_id}", json={"name": "改"}
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_seed_self_heals_legacy_builtin_name(self):
+        """迁移 _124 前的存量库场景：内置仓挂旧名 → 首访播种自愈改名接管。
+
+        模块内共享库已被先前用例播种，故就地把已播种内置仓改回旧名模拟
+        _124 前存量（catalog 与技能行原样），再触发列表断言自愈：
+        改回新名、无重复建仓、技能清单不被重复播种。
+        """
+        builtin_row = next(
+            (
+                repo
+                for repo in self.db.query(AgentSkillRepository).all()
+                if int(repo.seeded_version or 0) > 0
+            ),
+            None,
+        )
+        self.assertIsNotNone(builtin_row)
+        skills_before = len(self.list_skills())
+        builtin_row.name = LEGACY_REPOSITORY_NAMES[0]
+        self.db.commit()
+        repos = self.client.get("/api/agent-skills/repositories").json()
+        builtins = [item for item in repos if item["is_builtin"]]
+        self.assertEqual(len(builtins), 1)
+        self.assertEqual(builtins[0]["name"], REPOSITORY_NAME)
+        self.assertFalse(any(item["name"] in LEGACY_REPOSITORY_NAMES for item in repos))
+        self.assertEqual(len(self.list_skills()), skills_before)
 
 
 if __name__ == "__main__":

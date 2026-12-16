@@ -3,7 +3,7 @@ import {
   Button, Empty, Input, Modal, Popconfirm, Space, Spin, Tag, Upload, message,
 } from "antd";
 import {
-  CloudUploadOutlined, DatabaseOutlined, DeleteOutlined, FileMarkdownOutlined,
+  CloudUploadOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, FileMarkdownOutlined,
   FileOutlined, FolderOpenOutlined, PlusOutlined, ReloadOutlined,
 } from "@ant-design/icons";
 import AppLayout from "../components/AppLayout";
@@ -11,7 +11,7 @@ import PageHeading from "../components/PageHeading";
 import { useI18n } from "../i18n";
 import {
   createRepository, deleteRepository, deleteRepositoryEntry, listRepositories,
-  listRepositoryCatalog, publishRepositoryEntry,
+  listRepositoryCatalog, publishRepositoryEntry, renameRepository,
   type CatalogEntry, type SkillRepository,
 } from "../api/agentSkills";
 import {
@@ -97,6 +97,9 @@ export default function AgentSkillReposPage() {
     catalogTitle: "目录条目", catalogEmpty: "目录为空——点「发布技能」把本地技能包放进来。",
     expand: "展开目录", collapse: "收起目录",
     publishSkill: "发布技能", deleteRepo: "删除仓库",
+    rename: "重命名", renameTitle: "重命名仓库",
+    renameNameLabel: "仓库名称（唯一；内置保留名除外）",
+    renamed: "已重命名",
     repoDeleteConfirm: "删除该仓库及其全部目录条目？已安装的技能不受影响。",
     repoDeleted: "仓库已删除",
     entryDelete: "删除", entryDeleteConfirm: "从仓库目录移除该条目？已安装的技能不受影响。",
@@ -120,6 +123,9 @@ export default function AgentSkillReposPage() {
     catalogTitle: "Catalog", catalogEmpty: "Empty catalog — use Publish to add a local skill package.",
     expand: "Show catalog", collapse: "Hide catalog",
     publishSkill: "Publish skill", deleteRepo: "Delete repository",
+    rename: "Rename", renameTitle: "Rename repository",
+    renameNameLabel: "Repository name (unique; built-in names reserved)",
+    renamed: "Renamed",
     repoDeleteConfirm: "Delete this repository and all its catalog entries? Installed skills are unaffected.",
     repoDeleted: "Repository deleted",
     entryDelete: "Remove", entryDeleteConfirm: "Remove this entry from the catalog? Installed skills are unaffected.",
@@ -158,6 +164,13 @@ export default function AgentSkillReposPage() {
   const [publishDesc, setPublishDesc] = useState("");
   const [publishItems, setPublishItems] = useState<UploadItem[]>([]);
   const [publishBusy, setPublishBusy] = useState(false);
+  // 重命名弹窗（2026-12-16）：仅自建仓库；名称/描述/提供方一并可改
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameRepo, setRenameRepo] = useState<SkillRepository | null>(null);
+  const [renameName, setRenameName] = useState("");
+  const [renameDesc, setRenameDesc] = useState("");
+  const [renameProvider, setRenameProvider] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -202,6 +215,34 @@ export default function AgentSkillReposPage() {
       message.error(String((error as Error).message || error).slice(0, 200));
     } finally {
       setCreateBusy(false);
+    }
+  };
+
+  const openRename = (repo: SkillRepository) => {
+    setRenameRepo(repo);
+    setRenameName(repo.name);
+    setRenameDesc(repo.description);
+    setRenameProvider(repo.provider);
+    setRenameOpen(true);
+  };
+
+  const submitRename = async () => {
+    if (!renameRepo || !renameName.trim()) return;
+    setRenameBusy(true);
+    try {
+      const renamed = await renameRepository(renameRepo.id, {
+        name: renameName.trim(),
+        description: renameDesc.trim(),
+        provider: renameProvider.trim(),
+      });
+      message.success(`${zh ? "已重命名" : "Renamed"}：${renamed.name}`);
+      setRenameOpen(false);
+      if (expandedId === renameRepo.id) await loadCatalog(renameRepo.id);
+      await load();
+    } catch (error) {
+      message.error(String((error as Error).message || error).slice(0, 200));
+    } finally {
+      setRenameBusy(false);
     }
   };
 
@@ -329,6 +370,9 @@ export default function AgentSkillReposPage() {
                   </Button>
                   {isAdmin && !repo.is_builtin && (
                     <>
+                      <Button size="small" icon={<EditOutlined />} onClick={() => openRename(repo)} data-testid={`skill-repo-rename-${repo.name}`}>
+                        {copy.rename}
+                      </Button>
                       <Button size="small" type="primary" icon={<CloudUploadOutlined />} onClick={() => openPublish(repo)} data-testid={`skill-repo-publish-${repo.name}`}>
                         {copy.publishSkill}
                       </Button>
@@ -391,6 +435,34 @@ export default function AgentSkillReposPage() {
         </div>
         {!loading && repos.length === 0 ? <Empty /> : null}
       </Spin>
+
+      {/* 重命名仓库（2026-12-16） */}
+      <Modal
+        title={copy.renameTitle}
+        open={renameOpen}
+        onOk={() => void submitRename()}
+        onCancel={() => setRenameOpen(false)}
+        okText={zh ? "保存" : "Save"}
+        cancelText={copy.cancel}
+        okButtonProps={{ disabled: !renameName.trim(), loading: renameBusy }}
+        width={480}
+        destroyOnHidden
+      >
+        <div className="skill-repos-form">
+          <div>
+            <label>{copy.repoNameLabel}</label>
+            <Input value={renameName} onChange={(event) => setRenameName(event.target.value)} data-testid="skill-repos-rename-name" />
+          </div>
+          <div>
+            <label>{copy.repoDescLabel}</label>
+            <Input value={renameDesc} onChange={(event) => setRenameDesc(event.target.value)} data-testid="skill-repos-rename-desc" />
+          </div>
+          <div>
+            <label>{copy.repoProviderLabel}</label>
+            <Input value={renameProvider} onChange={(event) => setRenameProvider(event.target.value)} data-testid="skill-repos-rename-provider" />
+          </div>
+        </div>
+      </Modal>
 
       {/* 新建仓库 */}
       <Modal

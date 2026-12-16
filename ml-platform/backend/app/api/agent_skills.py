@@ -36,7 +36,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.agent_skills_seed import REPOSITORY_NAME, ensure_default_repository
+from app.api.agent_skills_seed import (
+    LEGACY_REPOSITORY_NAMES,
+    REPOSITORY_NAME,
+    ensure_default_repository,
+)
 from app.api.auth import get_current_user
 from app.api.users import get_current_admin
 from app.database import get_db
@@ -372,6 +376,14 @@ class RepositoryCreate(BaseModel):
     provider: str = Field(default="", max_length=128)
 
 
+class RepositoryUpdate(BaseModel):
+    """仓库重命名/改元数据（2026-12-16）：仅自建仓库；字段缺省即不改。"""
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=500)
+    provider: str | None = Field(default=None, max_length=128)
+
+
 # ---------------------------------------------------------------------------
 # 端点：仓库与列表
 # ---------------------------------------------------------------------------
@@ -558,9 +570,9 @@ def create_repository(
     name = payload.name.strip()
     if not name:
         _fail(422, "SKILL_REPOSITORY_NAME_REQUIRED", "仓库名称不能为空")
-    if name == REPOSITORY_NAME:
-        # 内置仓库按名惰性播种：允许占用这个名字会让首访播种撞唯一键后
-        # 把自建仓库当内置库接管、灌入种子技能——必须显式保留
+    if name == REPOSITORY_NAME or name in LEGACY_REPOSITORY_NAMES:
+        # 内置仓库按名惰性播种（新名+旧名都查）：允许占用会让播种撞唯一键后
+        # 把自建仓库当内置库接管、灌入种子技能——新旧名一律保留
         _fail(409, "SKILL_REPOSITORY_NAME_CONFLICT", "该名称为平台内置仓库保留名")
     repo = AgentSkillRepository(
         name=name,
@@ -648,6 +660,57 @@ def publish_repository_entry(
         "catalog_size": len(catalog),
         "skipped": skipped,
     }
+
+
+@router.patch("/repositories/{repo_id}")
+def rename_repository(
+    repo_id: str,
+    payload: RepositoryUpdate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+):
+    """仓库重命名 / 改描述 / 改提供方（2026-12-16）。
+
+    仅自建仓库；内置仓库随平台版本发布（改名走迁移 _124），PATCH 一律 409。
+    重名校验：同名仓库 409；内置仓库新名与迁移前旧名均为保留名 409。
+    """
+    repo = _get_repo_or_404(db, repo_id)
+    if int(repo.seeded_version or 0) > 0:
+        _fail(409, "SKILL_REPOSITORY_BUILTIN", "内置仓库随平台版本发布，不能重命名或修改")
+    updates: dict[str, str] = {}
+    if payload.name is not None:
+        new_name = payload.name.strip()
+        if not new_name:
+            _fail(422, "SKILL_REPOSITORY_NAME_REQUIRED", "仓库名称不能为空")
+        if new_name != repo.name:
+            if new_name == REPOSITORY_NAME or new_name in LEGACY_REPOSITORY_NAMES:
+                _fail(409, "SKILL_REPOSITORY_NAME_CONFLICT", "该名称为平台内置仓库保留名")
+            if (
+                db.query(AgentSkillRepository)
+                .filter(
+                    AgentSkillRepository.name == new_name,
+                    AgentSkillRepository.id != repo.id,
+                )
+                .first()
+                is not None
+            ):
+                _fail(409, "SKILL_REPOSITORY_NAME_CONFLICT", "同名技能仓库已存在")
+            updates["name"] = new_name
+    if payload.description is not None:
+        updates["description"] = payload.description.strip()
+    if payload.provider is not None:
+        updates["provider"] = payload.provider.strip()
+    if not updates:
+        return _repo_out(repo)
+    for field, value in updates.items():
+        setattr(repo, field, value)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        _fail(409, "SKILL_REPOSITORY_NAME_CONFLICT", "同名技能仓库已存在")
+    db.refresh(repo)
+    return _repo_out(repo)
 
 
 @router.delete("/repositories/{repo_id}/catalog/{name}")

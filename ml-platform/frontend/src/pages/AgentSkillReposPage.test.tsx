@@ -11,6 +11,7 @@ const apiMocks = vi.hoisted(() => ({
   publishRepositoryEntry: vi.fn(),
   deleteRepositoryEntry: vi.fn(),
   deleteRepository: vi.fn(),
+  renameRepository: vi.fn(),
 }));
 
 vi.mock("../api/agentSkills", () => apiMocks);
@@ -19,7 +20,7 @@ vi.mock("../components/AppLayout", () => ({
 }));
 
 const builtinRepo = {
-  id: "repo-1", name: "2026K-04 工业技能库", description: "平台内置工业技能目录", provider: "中汽智造",
+  id: "repo-1", name: "平台内置技能库", description: "平台内置工业技能目录", provider: "中汽智造",
   catalog_size: 10, is_builtin: true,
 };
 const customRepo = {
@@ -51,21 +52,60 @@ describe("AgentSkillReposPage", () => {
     });
     apiMocks.deleteRepositoryEntry.mockReset().mockResolvedValue(undefined);
     apiMocks.deleteRepository.mockReset().mockResolvedValue(undefined);
+    apiMocks.renameRepository.mockReset().mockResolvedValue({ ...customRepo, name: "改名仓库" });
   });
 
   it("renders repositories with builtin/custom tags and admin controls on custom only", async () => {
     renderPage();
-    expect(await screen.findByTestId("skill-repo-card-2026K-04 工业技能库")).toBeInTheDocument();
+    expect(await screen.findByTestId("skill-repo-card-平台内置技能库")).toBeInTheDocument();
     expect(screen.getByTestId("skill-repo-card-2026-工业智能体")).toBeInTheDocument();
     // 自建仓库：发布/删除入口齐全
     expect(screen.getByTestId("skill-repo-publish-2026-工业智能体")).toBeInTheDocument();
     expect(screen.getByTestId("skill-repo-delete-2026-工业智能体")).toBeInTheDocument();
     // 内置仓库：无发布/删除入口
-    expect(screen.queryByTestId("skill-repo-publish-2026K-04 工业技能库")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("skill-repo-delete-2026K-04 工业技能库")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("skill-repo-publish-平台内置技能库")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("skill-repo-delete-平台内置技能库")).not.toBeInTheDocument();
     // 内置/自建标签
     expect(screen.getByText("内置")).toBeInTheDocument();
     expect(screen.getByText("自建")).toBeInTheDocument();
+  });
+
+  it("renames a custom repository from the card", async () => {
+    renderPage();
+    await screen.findByTestId("skill-repo-card-2026-工业智能体");
+    fireEvent.click(screen.getByTestId("skill-repo-rename-2026-工业智能体"));
+    const nameInput = await screen.findByTestId("skill-repos-rename-name");
+    expect((nameInput as HTMLInputElement).value).toBe("2026-工业智能体");
+    fireEvent.change(nameInput, { target: { value: "工业智能体技能库" } });
+    fireEvent.change(screen.getByTestId("skill-repos-rename-desc"), { target: { value: "新描述" } });
+    fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(apiMocks.renameRepository).toHaveBeenCalledTimes(1));
+    expect(apiMocks.renameRepository.mock.calls[0]).toEqual([
+      "repo-2",
+      { name: "工业智能体技能库", description: "新描述", provider: "车间一组" },
+    ]);
+  });
+
+  it("expands only one repository catalog at a time", async () => {
+    // 展开互斥（2026-12-16 用户实测回归钉）：点一个仓库的「展开目录」，
+    // 其他仓库的目录必须保持收起；再点第二个则第一个自动收起。
+    const secondCustom = { id: "repo-3", name: "第二自建仓", description: "", provider: "", catalog_size: 0, is_builtin: false };
+    apiMocks.listRepositories.mockResolvedValue([builtinRepo, customRepo, secondCustom]);
+    renderPage();
+    await screen.findByTestId("skill-repo-card-2026-工业智能体");
+    expect(screen.queryByTestId("skill-repo-catalog-2026-工业智能体")).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByTestId("skill-repo-card-2026-工业智能体")).getByRole("button", { name: /展开目录/ }));
+    await screen.findByTestId("skill-repo-catalog-2026-工业智能体");
+    // 其他仓库（含内置仓）目录保持收起
+    expect(screen.getByTestId("skill-repo-card-第二自建仓").querySelector(".skill-repo-catalog")).toBeNull();
+    expect(screen.getByTestId("skill-repo-card-平台内置技能库").querySelector(".skill-repo-catalog")).toBeNull();
+    // 点第二个自建仓 → 第一个收起
+    fireEvent.click(within(screen.getByTestId("skill-repo-card-第二自建仓")).getByRole("button", { name: /展开目录/ }));
+    await screen.findByTestId("skill-repo-catalog-第二自建仓");
+    expect(screen.queryByTestId("skill-repo-catalog-2026-工业智能体")).not.toBeInTheDocument();
+    // 再点一次 = 收起
+    fireEvent.click(within(screen.getByTestId("skill-repo-card-第二自建仓")).getByRole("button", { name: /收起目录/ }));
+    await waitFor(() => expect(screen.queryByTestId("skill-repo-catalog-第二自建仓")).not.toBeInTheDocument());
   });
 
   it("creates a repository from the toolbar", async () => {

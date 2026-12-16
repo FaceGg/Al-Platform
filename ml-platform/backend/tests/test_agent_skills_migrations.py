@@ -32,7 +32,10 @@ PRE_SKILLS_REVISION = "20261211_120"
 SKILLS_REVISION = "20261214_121"
 FAVORITES_REVISION = "20261214_122"
 USAGE_REVISION = "20261214_123"
+RENAME_REVISION = "20261216_124"
 SKILL_TABLES = ("agent_skill_repositories", "agent_skills", "agent_skill_favorites")
+LEGACY_BUILTIN_NAME = "2026K-04 工业技能库"
+BUILTIN_NAME = "平台内置技能库"
 
 
 class TestAgentSkillsMigrations(unittest.TestCase):
@@ -88,6 +91,47 @@ class TestAgentSkillsMigrations(unittest.TestCase):
         self.assertEqual(by_id[SKILLS_REVISION].down_revision, PRE_SKILLS_REVISION)
         self.assertEqual(by_id[FAVORITES_REVISION].down_revision, SKILLS_REVISION)
         self.assertEqual(by_id[USAGE_REVISION].down_revision, FAVORITES_REVISION)
+        self.assertEqual(by_id[RENAME_REVISION].down_revision, USAGE_REVISION)
+
+    def test_rename_builtin_repository_roundtrip(self):
+        """_124：内置仓库名与已安装技能来源标注随迁移改名；downgrade 回退旧名。"""
+        command.upgrade(self.config, USAGE_REVISION)
+        session_factory = sessionmaker(bind=self.engine, expire_on_commit=False)
+        with session_factory() as db:
+            repo = AgentSkillRepository(
+                name=LEGACY_BUILTIN_NAME,
+                description="内置目录",
+                provider="中汽智造",
+                catalog=[],
+                seeded_version=1,
+            )
+            db.add(repo)
+            db.flush()
+            skill = AgentSkill(
+                name="rename-roundtrip-skill",
+                repo_id=repo.id,
+                source_type="repo",
+                source_detail=f"仓库 · {LEGACY_BUILTIN_NAME}",
+                skill_md="# x",
+            )
+            db.add(skill)
+            db.commit()
+            repo_id, skill_id = repo.id, skill.id
+
+        command.upgrade(self.config, RENAME_REVISION)
+        with session_factory() as db:
+            renamed = db.get(AgentSkillRepository, repo_id)
+            self.assertEqual(renamed.name, BUILTIN_NAME)
+            self.assertEqual(renamed.seeded_version, 1)
+            skill_row = db.get(AgentSkill, skill_id)
+            self.assertEqual(skill_row.source_detail, f"仓库 · {BUILTIN_NAME}")
+
+        command.downgrade(self.config, USAGE_REVISION)
+        with session_factory() as db:
+            reverted = db.get(AgentSkillRepository, repo_id)
+            self.assertEqual(reverted.name, LEGACY_BUILTIN_NAME)
+            skill_row = db.get(AgentSkill, skill_id)
+            self.assertEqual(skill_row.source_detail, f"仓库 · {LEGACY_BUILTIN_NAME}")
 
     def test_fresh_upgrade_creates_tables_and_matches_models(self):
         command.upgrade(self.config, "head")

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""「已安装技能」种子数据：2026K-04 工业技能库 + 10 个工业技能。
+"""「已安装技能」种子数据：平台内置技能库（原名 2026K-04 工业技能库）+ 10 个工业技能。
 
 首次访问（列表/仓库接口）时幂等播种：仓库不存在则建仓并把 catalog 全量
 安装为 agent_skills 行（source_type=repo）。catalog 条目即仓库侧技能定义，
@@ -14,7 +14,11 @@ from __future__ import annotations
 
 import textwrap
 
-REPOSITORY_NAME = "2026K-04 工业技能库"
+REPOSITORY_NAME = "平台内置技能库"
+
+# 迁移 _124 前的旧名：播种自愈（老库存量行按旧名改名接管）与建仓保留名校验
+# 都要用到；旧名与新名一样不允许被自建仓库占用。
+LEGACY_REPOSITORY_NAMES = ("2026K-04 工业技能库",)
 
 # 目录版本：新增种子技能时递增，并在条目上标注 seed_version。播种只补装
 # 「seed_version > 仓库已播种版本」的条目——用户卸载过的条目不会被装回。
@@ -502,6 +506,16 @@ def ensure_default_repository(db) -> object:
     from app.models.agent_skill import AgentSkill, AgentSkillRepository
 
     repo = db.query(AgentSkillRepository).filter_by(name=REPOSITORY_NAME).first()
+    if repo is None:
+        # 迁移 _124 前的存量库：内置仓还挂着旧名——自愈改名接管（catalog 与
+        # seeded_version 原样保留，不重复播种），再走统一路径。
+        for legacy_name in LEGACY_REPOSITORY_NAMES:
+            repo = db.query(AgentSkillRepository).filter_by(name=legacy_name).first()
+            if repo is not None:
+                repo.name = REPOSITORY_NAME
+                db.commit()
+                db.refresh(repo)
+                break
     if repo is None:
         repo = AgentSkillRepository(
             name=REPOSITORY_NAME,
