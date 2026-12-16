@@ -198,6 +198,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       ] },
       { label: zh ? "技能" : "Skills", items: [
         { key: "/agent/skills", icon: <AppstoreOutlined />, label: nav("agent_skills") },
+        { key: "/agent/skill-repos", icon: <DatabaseOutlined />, label: nav("agent_skill_repos") },
       ] },
     ],
     infra: [
