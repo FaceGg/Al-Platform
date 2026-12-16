@@ -110,6 +110,11 @@ If the user asks for an audit, plan, or recommendations only, do not edit files.
   Do not batch documentation updates to the end of a phase and do not leave them as
   to-dos. Acceptance evidence artifacts must live in a **tracked** directory — a
   gitignored path makes committed documents point at nothing.
+- **Evaluate the in-product help center with every platform change** (2026-12-16 user
+  instruction): every UI/page/behavior change must be checked for a simultaneous help
+  update (`ml-platform/frontend/src/content/help/`). A new page ships with its help
+  chapter registered in the same batch (`content/help/index.ts` `navPrefixes` mapping —
+  platform contract §6 item 11); changed behavior or wording updates the chapter text.
 - Append to shared development experience only for verified, reusable cross-project
   lessons. Do not log routine documentation edits or unverified guesses.
 - Preserve historical records. Add corrections or new conclusions; do not rewrite old

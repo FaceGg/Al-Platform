@@ -85,6 +85,7 @@ export const NAV_FALLBACK: Record<string, { zh: string; en: string }> = {
   approvals: { zh: "审批中心", en: "Approval Center" },
   notification_management: { zh: "通知管理", en: "Notifications" },
   agent_skills: { zh: "已安装技能", en: "Installed Skills" },
+  agent_skill_repos: { zh: "技能仓库", en: "Skill Repositories" },
 };
 
 export function navTitle(t: unknown, key: string, zh: boolean): string {

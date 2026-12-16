@@ -36,6 +36,7 @@ import releaseGovernanceMd from "./release-governance.md?raw";
 import auditQaMd from "./audit-qa.md?raw";
 import labelQualityMd from "./label-quality.md?raw";
 import agentSkillsMd from "./agent-skills.md?raw";
+import automlMd from "./automl.md?raw";
 
 export interface HelpChapter {
   id: string;
@@ -265,19 +266,27 @@ export const HELP_CHAPTERS: HelpChapter[] = [
   },
   {
     id: "label-quality",
-    titleZh: "标注质量",
-    titleEn: "Label quality",
-    order: 31,
+    titleZh: "数据标注",
+    titleEn: "Data annotation",
+    order: 28,
     md: labelQualityMd,
     navPrefixes: ["/data-annotation"],
   },
   {
     id: "agent-skills",
-    titleZh: "已安装技能",
-    titleEn: "Installed skills",
+    titleZh: "技能与技能仓库",
+    titleEn: "Skills & repositories",
     order: 32,
     md: agentSkillsMd,
-    navPrefixes: ["/agent/skills"],
+    navPrefixes: ["/agent/skills", "/agent/skill-repos"],
+  },
+  {
+    id: "automl",
+    titleZh: "自动建模",
+    titleEn: "AutoML",
+    order: 33,
+    md: automlMd,
+    navPrefixes: ["/automl"],
   },
   {
     id: "closed-loop-demo",

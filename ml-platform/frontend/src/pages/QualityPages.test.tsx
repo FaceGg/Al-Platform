@@ -145,7 +145,15 @@ describe("HelpCenterPage（帮助中心）", () => {
   it("lists chapters and opens the located chapter for this page", async () => {
     renderPage(<HelpCenterPage />, ["/help?page=/quality/production-records"]);
     expect(await screen.findByText("本页帮助：生产记录")).toBeInTheDocument();
-    expect(screen.getByText("生产记录")).toBeInTheDocument();
+    // 断言不依赖唯一：目录项与阅读头都会出现章节名（2026-12-16 阅读头重设计）
+    expect(screen.getAllByText("生产记录").length).toBeGreaterThan(0);
+    // 上一章/下一章沿目录显示顺序（板块分组拼回的序列），不能用 order 字段
+    // 全局排序——那与分组后的展示顺序不一致（2026-12-16 用户实测点名）：
+    // 生产记录的目录下一章是预警中心（质量组第 4 章），而非 order 序里的场景管理；
+    // 阅读头标题与进度指示都随切换更新
+    fireEvent.click(screen.getByRole("button", { name: /下一章/ }));
+    expect(screen.getAllByText("预警中心").length).toBeGreaterThan(0);
+    expect(screen.getByText("16 / 33")).toBeInTheDocument();
   });
 
   it("searches chapters by body substring", async () => {

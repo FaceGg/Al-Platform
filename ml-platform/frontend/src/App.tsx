@@ -53,6 +53,7 @@ const SystemSettingsPage = lazy(() => import("./pages/SystemSettingsPage"));
 const AgentCenterPage = lazy(() => import("./pages/AgentCenterPage"));
 const AgentRunDetailPage = lazy(() => import("./pages/AgentRunDetailPage"));
 const AgentSkillsPage = lazy(() => import("./pages/AgentSkillsPage"));
+const AgentSkillReposPage = lazy(() => import("./pages/AgentSkillReposPage"));
 const AIChatPage = lazy(() => import("./pages/AIChatPage"));
 const LLMUsageStatsPage = lazy(() => import("./pages/LLMUsageStatsPage"));
 const QualityScenesPage = lazy(() => import("./pages/QualityScenesPage"));
@@ -168,6 +169,7 @@ function AppContent() {
             <Route path="/knowledge-graph" element={<ProtectedRoute><KnowledgeGraphPage /></ProtectedRoute>} />
             <Route path="/agent/audit-qa" element={<ProtectedRoute><PageErrorBoundary pageName="审计问答"><AuditQaPage /></PageErrorBoundary></ProtectedRoute>} />
             <Route path="/agent/skills" element={<ProtectedRoute><PageErrorBoundary pageName="已安装技能"><AgentSkillsPage /></PageErrorBoundary></ProtectedRoute>} />
+            <Route path="/agent/skill-repos" element={<ProtectedRoute><PageErrorBoundary pageName="技能仓库"><AgentSkillReposPage /></PageErrorBoundary></ProtectedRoute>} />
             <Route path="/automl" element={<ProtectedRoute><PageErrorBoundary pageName="自动建模"><AutoMLPage /></PageErrorBoundary></ProtectedRoute>} />
             <Route path="/automl/task/:taskId" element={<ProtectedRoute><PageErrorBoundary pageName="自动建模任务"><AutoMLTaskPage /></PageErrorBoundary></ProtectedRoute>} />
             <Route path="/training" element={<ProtectedRoute><TrainingJobsPage /></ProtectedRoute>} />
