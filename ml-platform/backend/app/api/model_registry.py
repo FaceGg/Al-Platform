@@ -49,7 +49,7 @@ from app.services.audit import AuditIntent
 from app.services.inference_deployment import InferenceDeploymentError, InferenceDeploymentService
 from app.services.inference_api_keys import InferenceApiKeyError, InferenceApiKeyService
 from app.services.inference_results import resolve_context_rows
-from app.api.inference_production import _touch_market_catalog_async, schedule_result_persist
+from app.api.inference_production import _count_market_call, schedule_result_persist
 from app.services.inference_observability import InferenceObservability, InferenceObservabilityError
 from app.services.inference_rollout import InferenceRolloutError, InferenceRolloutService
 from app.services.inference_runtime_client import InferenceRuntimeClient
@@ -1319,17 +1319,17 @@ def build_model_registry_router(
                 raise
         # Market statistics: every predict through a published model API counts
         # into its catalog row (the orchestration invoke endpoint does the same).
-        # 与 v1 端点同口径异步落（2026-12-16 r21 门禁实证：同步 commit 挂响应
-        # 路径会拖垮并发推理延迟——计数尽力而为语义，后置不改变口径）。
+        # 与 v1 端点同口径内存聚合回刷（2026-12-16 r21 门禁三轮实证：每请求
+        # 一次 DB 写即使后台执行也会经共享连接池与推理主路径争抢）。
         try:
             result = deployment_service_value.predict(db, deployment.id, data.records)
         except InferenceDeploymentError as error:
             background_tasks.add_task(
-                _touch_market_catalog_async, deployment.id, ok=False, error_code=error.code,
+                _count_market_call, deployment.id, ok=False, error_code=error.code,
             )
             _error(error)
         background_tasks.add_task(
-            _touch_market_catalog_async, deployment.id, ok=True,
+            _count_market_call, deployment.id, ok=True,
         )
         if context_rows:
             # 带追溯信息的在线测试结果异步落库（生产记录/批次追溯可查）；

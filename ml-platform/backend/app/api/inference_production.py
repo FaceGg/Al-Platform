@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import logging
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from threading import Lock
@@ -287,34 +289,107 @@ def _persist_result(
             logger.exception("inference result persist alert path failed")
 
 
-def _touch_market_catalog_async(deployment_id, *, ok: bool, error_code: str | None = None) -> None:
-    """v1 直连调用计入 API 市场条目统计（2026-12-11 用户裁定：外部调用统一
-    收口 API 市场）——与平台端点（model_registry.predict / 编排 invoke）同一
-    口径；市场条目由部署运行态自动同步生成（source_kind=model）。此前 v1 直连
-    不计数（「调了几万次市场显示 1」的根源）。失败只记日志，不反噬推理响应。
-    经 BackgroundTasks 异步自建短会话执行（2026-12-16 r21 门禁实证：同步
-    commit 挂在响应路径上时，并发 20 的 warm-inference p95 被每请求一次写
-    事务推过 300ms 门；计数为尽力而为语义，后置不改变口径）。"""
+_MARKET_COUNTER_LOCK = Lock()
+# deployment_id -> [total, success, failed, last_error]（窗口增量）
+_MARKET_COUNTERS: dict = {}
+_MARKET_COUNTER_FLUSH_INTERVAL = 5.0
+_MARKET_COUNTER_THREAD_STARTED = False
+
+
+def _count_market_call(deployment_id, *, ok: bool, error_code: str | None = None) -> None:
+    """v1 直连/平台 predict 调用计入 API 市场条目统计（2026-12-11 用户裁定：
+    外部调用统一收口 API 市场——与编排 invoke 同一口径；市场条目由部署运行态
+    自动同步生成，source_kind=model）。此前 v1 直连不计数（「调了几万次市场
+    显示 1」的根源）。
+
+    计数只做进程内内存累加（锁内纯内存操作，响应路径零 DB 开销），由后台
+    线程每 5s 把窗口增量以增量式 UPDATE 回刷 DB——多进程部署下各自聚合、
+    增量互不冲突。回刷失败把增量放回内存等下一轮（尽力而为语义，不丢计数；
+    last_error 为窗口内最后一条调用的结果）。崩溃丢失最近一个回刷窗口。
+
+    演化：12-11 批次为同步 SELECT+UPDATE+commit 挂响应路径（r21 门禁二轮
+    warm-inference p95 三轮全超 300ms 门）；832fecb5 改每请求一次后台 DB 写
+    （三轮 p50 仍 +45%——写负载经共享连接池与推理主路径争抢，core-read 三轮
+    一致证明非整机噪声）；本版聚合后 DB 写从每请求一次降到每窗口一次。"""
+    _ensure_market_counter_thread()
+    with _MARKET_COUNTER_LOCK:
+        entry = _MARKET_COUNTERS.get(deployment_id)
+        if entry is None:
+            entry = [0, 0, 0, None]
+            _MARKET_COUNTERS[deployment_id] = entry
+        entry[0] += 1
+        if ok:
+            entry[1] += 1
+            entry[3] = None
+        else:
+            entry[2] += 1
+            entry[3] = (error_code or "")[:2000]
+
+
+def _flush_market_counters() -> int:
+    """把内存聚合增量回刷 DB；返回本次回刷的部署条目数。市场条目不存在的
+    部署按原语义丢弃计数（与同步版「查不到行不计数」一致）。供后台线程周期
+    调用与测试显式触发。"""
+    global _MARKET_COUNTERS
+    with _MARKET_COUNTER_LOCK:
+        if not _MARKET_COUNTERS:
+            return 0
+        pending = _MARKET_COUNTERS
+        _MARKET_COUNTERS = {}
+    flushed = 0
     try:
         from app.models.api_model import PlatformAPI
 
         with SessionLocal() as db:
-            catalog_row = db.query(PlatformAPI).filter(
-                PlatformAPI.source_kind == "model",
-                PlatformAPI.source_id == deployment_id,
-            ).first()
-            if catalog_row is None:
-                return
-            catalog_row.total_calls = (catalog_row.total_calls or 0) + 1
-            if ok:
-                catalog_row.success_calls = (catalog_row.success_calls or 0) + 1
-                catalog_row.last_error = None
-            else:
-                catalog_row.failed_calls = (catalog_row.failed_calls or 0) + 1
-                catalog_row.last_error = (error_code or "")[:2000]
+            for deployment_id, (total, success, failed, last_error) in pending.items():
+                catalog_row = db.query(PlatformAPI).filter(
+                    PlatformAPI.source_kind == "model",
+                    PlatformAPI.source_id == deployment_id,
+                ).first()
+                if catalog_row is None:
+                    continue
+                catalog_row.total_calls = (catalog_row.total_calls or 0) + total
+                catalog_row.success_calls = (catalog_row.success_calls or 0) + success
+                catalog_row.failed_calls = (catalog_row.failed_calls or 0) + failed
+                catalog_row.last_error = last_error
+                flushed += 1
             db.commit()
     except Exception:
-        logger.exception("market catalog counter update failed")
+        logger.exception("market catalog counter flush failed")
+        # 回刷失败：增量放回内存等下一轮，避免计数丢失
+        with _MARKET_COUNTER_LOCK:
+            for deployment_id, entry in pending.items():
+                existing = _MARKET_COUNTERS.get(deployment_id)
+                if existing is None:
+                    _MARKET_COUNTERS[deployment_id] = entry
+                else:
+                    existing[0] += entry[0]
+                    existing[1] += entry[1]
+                    existing[2] += entry[2]
+                    existing[3] = entry[3]
+    return flushed
+
+
+def _market_counter_flush_loop() -> None:
+    while True:
+        time.sleep(_MARKET_COUNTER_FLUSH_INTERVAL)
+        try:
+            _flush_market_counters()
+        except Exception:
+            logger.exception("market catalog counter flush loop failed")
+
+
+def _ensure_market_counter_thread() -> None:
+    global _MARKET_COUNTER_THREAD_STARTED
+    with _MARKET_COUNTER_LOCK:
+        if _MARKET_COUNTER_THREAD_STARTED:
+            return
+        _MARKET_COUNTER_THREAD_STARTED = True
+    threading.Thread(
+        target=_market_counter_flush_loop,
+        name="market-catalog-counter-flush",
+        daemon=True,
+    ).start()
 
 
 def _schedule_result_persist(
@@ -532,7 +607,7 @@ def build_inference_production_router(
                     records=data.records,
                 )
                 background_tasks.add_task(
-                    _touch_market_catalog_async, deployment.id, ok=True,
+                    _count_market_call, deployment.id, ok=True,
                 )
                 return {
                     "request_id": request_id,
@@ -604,7 +679,7 @@ def build_inference_production_router(
                 threshold=threshold_score,
             )
             background_tasks.add_task(
-                _touch_market_catalog_async, deployment.id, ok=True,
+                _count_market_call, deployment.id, ok=True,
             )
             return {
                 "request_id": request_id,
@@ -648,7 +723,7 @@ def build_inference_production_router(
         except Exception:
             db.rollback()
         background_tasks.add_task(
-            _touch_market_catalog_async, deployment.id, ok=False, error_code=code,
+            _count_market_call, deployment.id, ok=False, error_code=code,
         )
         return _error(_runtime_status(code), code)
 

@@ -9,7 +9,11 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.api.inference_production import _persist_observation, build_inference_production_router
+from app.api.inference_production import (
+    _flush_market_counters,
+    _persist_observation,
+    build_inference_production_router,
+)
 from app.database import Base, get_db
 from app.models import artifact as artifact_models  # noqa: F401
 from app.models import model_library as model_library_models  # noqa: F401
@@ -373,8 +377,9 @@ class TestProductionInferenceApi(unittest.TestCase):
             with patch("app.api.inference_production.WeightedTargetRouter") as router, patch(
                 "app.api.inference_production._schedule_result_persist",
             ), patch(
-                # 市场计数经 BackgroundTasks 异步自建会话落库（2026-12-16 异步化）
-                # ——测试环境把 SessionLocal 指到本用例的 sqlite 会话工厂。
+                # 市场计数内存聚合后由 _flush_market_counters 回刷 DB
+                # （2026-12-16 聚合化）——测试环境把 SessionLocal 指到本用例
+                # 的 sqlite 会话工厂。
                 "app.api.inference_production.SessionLocal",
                 self.Session,
             ):
@@ -387,7 +392,8 @@ class TestProductionInferenceApi(unittest.TestCase):
                     headers={"X-Inference-Api-Key": api_key_value},
                     json={"records": [{"current": 1.0}]},
                 )
-            self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(_flush_market_counters(), 1)
             refreshed = self.Session().query(PlatformAPI).filter(
                 PlatformAPI.source_id == deployment_id,
             ).one()
@@ -397,6 +403,39 @@ class TestProductionInferenceApi(unittest.TestCase):
             )
         finally:
             client.close()
+
+    def test_market_counter_aggregation_and_replay_after_flush_failure(self):
+        """市场计数聚合器：窗口多调用一次回刷落 (2,1,1)；flush 失败增量回放
+        不丢计数（2026-12-16 聚合化行为合同）。"""
+        from app.api.inference_production import _count_market_call
+
+        deployment_id = uuid.uuid4()
+        db = self.Session()
+        db.add(PlatformAPI(
+            name="聚合计数", api_type="model", source_kind="model", source_id=deployment_id,
+            endpoint=f"/api/v1/inference/{deployment_id}/predict", method="POST",
+            status="published", total_calls=0, success_calls=0, failed_calls=0,
+            owner_id=uuid.uuid4(),
+        ))
+        db.commit()
+        db.close()
+
+        _count_market_call(deployment_id, ok=True)
+        _count_market_call(deployment_id, ok=False, error_code="INFERENCE_RUNTIME_500")
+        _count_market_call(deployment_id, ok=True)
+        with patch("app.api.inference_production.SessionLocal", side_effect=RuntimeError("boom")):
+            self.assertEqual(_flush_market_counters(), 0)  # flush 失败 → 增量回放内存
+        with patch("app.api.inference_production.SessionLocal", self.Session):
+            self.assertEqual(_flush_market_counters(), 1)
+        refreshed = self.Session().query(PlatformAPI).filter(
+            PlatformAPI.source_id == deployment_id,
+        ).one()
+        self.assertEqual(
+            (refreshed.total_calls, refreshed.success_calls, refreshed.failed_calls),
+            (3, 2, 1),
+        )
+        # 窗口内最后一条是成功调用 → last_error 被清空（与同步版逐调用覆盖一致）
+        self.assertIsNone(refreshed.last_error)
 
     def test_public_api_key_errors_preserve_their_stable_code(self):
         deployment_id = uuid.uuid4()
