@@ -1,5 +1,6 @@
 """Project-scoped model registry and basic inference API."""
 
+import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -81,6 +82,8 @@ PROJECT_WRITE_ACTIONS = {
     "POST /api/inference-api-keys/{key_id}/revoke": "inference_api_key.revoke",
     "PATCH /api/model-cards/{card_id}/guidance": "model_card.guidance.update",
 }
+
+logger = logging.getLogger(__name__)
 
 ROLLOUT_AUDIT_ACTIONS = {
     "pause": "inference_rollout.pause",
@@ -784,12 +787,19 @@ def build_model_registry_router(
                 else:
                     version = registry.register_onnx_version(db, model_id=model.id, source_artifact_id=data.source_artifact_id, actor_id=current_user.id, feature_schema=[item.model_dump() for item in data.feature_schema], output_schema=data.output_schema.model_dump(), commit=False)
         except (ModelRegistryError, ArtifactAccessError) as error:
+            # ArtifactAccessError 无 code 属性——曾经 getattr 兜底映射成
+            # MODEL_REGISTRY_FAILED 409 掩盖真实原因（2026-12-16 r21 门禁实证）
+            logger.exception(
+                "register_version rejected for model %s: %s", model_id, error,
+            )
             if compensation_uri:
                 registry.compensate_version_artifact(compensation_uri)
             _error(error)
         except Exception:
             if compensation_uri:
                 registry.compensate_version_artifact(compensation_uri)
+            # 兜底 409 曾吞真实异常（前端只见 MODEL_REGISTRY_FAILED 无从排查）
+            logger.exception("register_version failed for model %s", model_id)
             raise
         return _version_view(version)
 

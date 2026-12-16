@@ -17,6 +17,14 @@ const fixtureDatabaseUrl = process.env.DATABASE_URL?.trim() || `sqlite:///${path
   .resolve(import.meta.dirname, "../../../temp_test/playwright_e2e.db")
   .replaceAll("\\", "/")}`;
 
+// 播种夹具的存储根必须与后端 webServer 一致：后端根=ARTIFACT_STORAGE_DIR
+// （playwright.config 的 standardArtifactDir=仓库根/temp_test/playwright-artifacts）。
+// 夹具在 frontend/e2e 目录下，须三层 .. 才到仓库根——两层会多出 ml-platform
+// 一层，与后端根错位，local 存储的根包含校验（17370ef8）在注册物化时拒之
+// 门外（run 49730619813：409 MODEL_REGISTRY_FAILED 掩盖真因）。
+const fixtureArtifactDir = process.env.ARTIFACT_STORAGE_DIR?.trim()
+  || path.join(path.resolve(import.meta.dirname, "../../../temp_test"), "playwright-artifacts");
+
 function runInferenceFixture<T>(name: string, ...args: string[]): T {
   const script = path.resolve(import.meta.dirname, "fixtures", name);
   return JSON.parse(execFileSync(resolveE2ePython(), [script, ...args], {
@@ -27,6 +35,7 @@ function runInferenceFixture<T>(name: string, ...args: string[]): T {
       ARTIFACT_STORAGE_BACKEND: process.env.RUN_WEEK12_BROWSER_ACCEPTANCE === "1"
         ? process.env.ARTIFACT_STORAGE_BACKEND || "local"
         : "local",
+      ARTIFACT_STORAGE_DIR: fixtureArtifactDir,
       INFERENCE_RUNTIME_URL: "http://127.0.0.1:7000",
       INFERENCE_INTERNAL_SECRET: "playwright-inference-secret-at-least-32-bytes",
     },
@@ -42,6 +51,13 @@ function runInferenceFixture<T>(name: string, ...args: string[]): T {
 // production-integration job 覆盖。
 test("model registry production release lifecycle", async ({ page, browser }) => {
   const unique = Date.now();
+  // 临时诊断（提交后移除）
+  page.on("response", (response) => {
+    if (response.status() >= 400) {
+      console.log(`[diag] HTTP ${response.status()} ${response.request().method()} ${response.url()}`);
+      response.text().then((body) => console.log(`[diag] body: ${body.slice(0, 300)}`)).catch(() => {});
+    }
+  });
   const projectName = `Inference E2E ${unique}`;
   const modelName = `Weld fault ${unique}`;
   const deploymentName = `line-${unique}`;
@@ -122,7 +138,7 @@ test("model registry production release lifecycle", async ({ page, browser }) =>
     await versionDrawer.getByRole("button", { name: `批准 版本 ${versionNumber}` }).click();
     const versionRow = versionDrawer.getByRole("row").filter({ hasText: `v${versionNumber}` });
     await expect(versionRow.getByText("已批准")).toBeVisible();
-    await versionDrawer.getByRole("button", { name: "Close" }).click();
+    await versionDrawer.getByRole("button", { name: /^(Close|关闭)$/ }).click();
   };
 
   await registerAndApprove(v1SourceName, 1);
@@ -182,16 +198,31 @@ test("model registry production release lifecycle", async ({ page, browser }) =>
     "preload",
   );
   expect(preloaded.state).toBe("progressing");
-  await operationsDrawer.getByRole("button", { name: "Close" }).click();
+  await operationsDrawer.getByRole("button", { name: /^(Close|关闭)$/ }).click();
   operationsDrawer = await openOperations();
 
-  await operationsDrawer.getByRole("button", { name: "创建访问令牌" }).click();
-  const createdKeyDialog = page.getByRole("dialog", { name: "访问令牌已创建" });
-  const plaintextInput = createdKeyDialog.getByLabel("访问令牌明文");
-  await expect(plaintextInput).toHaveValue(/^mli_/);
-  await createdKeyDialog.getByRole("button", { name: "关闭已创建令牌" }).click();
-  await expect(createdKeyDialog).toBeHidden();
-  await expect(page.getByLabel("访问令牌明文")).toHaveCount(0);
+  await operationsDrawer.getByRole("button", { name: /^(Close|关闭)$/ }).click();
+
+  // 访问令牌统一在 API 市场发放（41f0414f：外部调用收口，运维抽屉旧入口退役）。
+  // 走真实用户路径：点侧边栏「API 市场」进页（/api-marketplace 以 /api 开头，
+  // goto 整页加载会被 vite/nginx 的 /api 前缀代理吞成后端 404）。
+  await page.getByRole("button", { name: /API\s*市场/ }).click();
+  const apiRow = page.getByRole("row").filter({ hasText: deploymentName });
+  await apiRow.getByRole("button", { name: "访问令牌" }).click();
+  const keysModal = page.getByRole("dialog", { name: new RegExp(`访问令牌：${deploymentName}`) });
+  await keysModal.getByRole("button", { name: "新建令牌" }).click();
+  // 明文在告警与表格中各渲染一处——first() 避开 strict mode 撞名
+  await expect(keysModal.getByText(/^mli_/).first()).toBeVisible();
+  await keysModal.getByRole("button", { name: /^(Close|关闭)$/ }).click();
+  await expect(keysModal).toBeHidden();
+  // 返回部署页重开发布运维抽屉：整页加载后模型页状态重置（项目选择/选中
+  // 模型丢失、页签未渲染）——按原始流程重进：选项目→点模型行→页签出现
+  await page.goto("/models");
+  await page.getByRole("combobox", { name: "项目" }).click();
+  await page.getByText(new RegExp(projectName)).click();
+  await page.getByRole("row", { name: new RegExp(modelName) }).click();
+  await page.getByRole("tab", { name: "推理部署" }).click();
+  operationsDrawer = await openOperations();
 
   const progressingReleaseRow = operationsDrawer.getByRole("row").filter({ hasText: "进行中" });
   await progressingReleaseRow.getByRole("button", { name: /^暂停 发布 / }).click();
@@ -208,31 +239,31 @@ test("model registry production release lifecycle", async ({ page, browser }) =>
     "complete",
   );
   expect(completed).toMatchObject({ state: "completed", current_step: 10000 });
-  await operationsDrawer.getByRole("button", { name: "Close" }).click();
+  await operationsDrawer.getByRole("button", { name: /^(Close|关闭)$/ }).click();
   operationsDrawer = await openOperations();
   await expect(operationsDrawer.getByRole("row").filter({ hasText: "已完成" })).toContainText("100%");
-  await operationsDrawer.getByRole("button", { name: "Close" }).click();
+  await operationsDrawer.getByRole("button", { name: /^(Close|关闭)$/ }).click();
 
   await deploymentRow.getByRole("button", { name: `在线测试 ${deploymentName}` }).click();
   const onlineTest = page.getByRole("dialog", { name: `在线测试: ${deploymentName}` });
   await onlineTest.getByLabel("JSON records").fill('[{"current":0,"voltage":0},{"current":9,"voltage":9}]');
   await onlineTest.getByRole("button", { name: "推理" }).click();
   await expect(onlineTest.getByText("v2", { exact: true })).toBeVisible();
-  await onlineTest.getByRole("button", { name: "Close" }).click();
+  await onlineTest.getByRole("button", { name: /^(Close|关闭)$/ }).click();
 
   operationsDrawer = await openOperations();
   const completedReleaseRow = operationsDrawer.getByRole("row").filter({ hasText: "已完成" });
   await completedReleaseRow.getByRole("button", { name: /^回滚 发布 / }).click();
   await page.getByRole("button", { name: "确认回滚" }).click();
   await expect(operationsDrawer.getByRole("row").filter({ hasText: "已回滚" })).toBeVisible();
-  await operationsDrawer.getByRole("button", { name: "Close" }).click();
+  await operationsDrawer.getByRole("button", { name: /^(Close|关闭)$/ }).click();
 
   await deploymentRow.getByRole("button", { name: `在线测试 ${deploymentName}` }).click();
   const rollbackPrediction = page.getByRole("dialog", { name: `在线测试: ${deploymentName}` });
   await rollbackPrediction.getByLabel("JSON records").fill('[{"current":0,"voltage":0}]');
   await rollbackPrediction.getByRole("button", { name: "推理" }).click();
   await expect(rollbackPrediction.getByText("v1", { exact: true })).toBeVisible();
-  await rollbackPrediction.getByRole("button", { name: "Close" }).click();
+  await rollbackPrediction.getByRole("button", { name: /^(Close|关闭)$/ }).click();
 
   const applicationOrigin = new URL(page.url()).origin;
   const viewerContext = await browser.newContext();

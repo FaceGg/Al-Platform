@@ -310,7 +310,10 @@ class ArtifactService:
                 with self.storage.materialize(artifact.storage_uri) as path:
                     yield path
             except StorageError as error:
-                raise ArtifactAccessError("Artifact content is unavailable") from error
+                # URI 前缀随异常透出：根不包含/文件缺失/URI 非法三类一眼可分
+                raise ArtifactAccessError(
+                    f"Artifact content is unavailable ({artifact.storage_uri[:120]})"
+                ) from error
             return
 
         legacy_path = Path(artifact.storage_path or "")

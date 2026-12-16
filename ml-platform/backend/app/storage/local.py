@@ -127,5 +127,9 @@ class LocalStorage:
     def _require_contained(self, path: Path) -> Path:
         resolved = path.resolve()
         if not resolved.is_relative_to(self.base_dir):
-            raise StorageError("Artifact path escapes the storage root")
+            # base_dir 与被拒路径一起透出：两侧根不一致（如 e2e 夹具 vs
+            # backend 进程）一眼可分（2026-12-16 r21 门禁实证）
+            raise StorageError(
+                f"Artifact path escapes the storage root ({resolved} not under {self.base_dir})"
+            )
         return resolved
