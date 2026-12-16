@@ -27,7 +27,11 @@ export default function TableRowAction({
   ].filter(Boolean).join(" ");
 
   return (
-    <Tooltip title={label}>
+    // mouseEnterDelay：playwright 点击前的 hover 会立即弹气泡盖住按钮自身/
+    // 相邻按钮，指针事件被吞致行内操作点击 120s 超时（CI run 49730619813
+    // 实证；行内按钮增多后遮挡概率大增）。0.5s 延迟让自动化点击在气泡
+    // 渲染前完成，真实用户无感。
+    <Tooltip title={label} mouseEnterDelay={0.5}>
       <span className="table-row-action__tooltip-target">
         <Button
           type="text"

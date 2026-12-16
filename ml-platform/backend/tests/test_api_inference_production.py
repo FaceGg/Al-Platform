@@ -372,6 +372,11 @@ class TestProductionInferenceApi(unittest.TestCase):
         try:
             with patch("app.api.inference_production.WeightedTargetRouter") as router, patch(
                 "app.api.inference_production._schedule_result_persist",
+            ), patch(
+                # 市场计数经 BackgroundTasks 异步自建会话落库（2026-12-16 异步化）
+                # ——测试环境把 SessionLocal 指到本用例的 sqlite 会话工厂。
+                "app.api.inference_production.SessionLocal",
+                self.Session,
             ):
                 router.return_value.select_active.return_value = SimpleNamespace(
                     revision_id=revision_id,

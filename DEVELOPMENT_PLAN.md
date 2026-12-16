@@ -715,6 +715,7 @@ fail-closed 启动校验 + 手动 upgrade 的组合是设计行为（迁移失�
 - 双平台构建：`build-package.sh 20261216-r21` 单命令产出双资产（同一提交绑定）。字节数/SHA-256 构建后回填：`【SHA-PENDING】`；归档核验与门禁结论派发后回填：`【CI-PENDING】`。
 - 发布口径：新建 GitHub Release `20261216-r21`（Latest，双资产+各自 sha256）；tag `20261216-r21` 打构建提交；**r20 Release 与基线 tag 原样保留**。
 - 凭据纪律（2026-12-15 用户硬性要求）：包内 README 已核无真实账号/口令/IP（占位符口径）。
+- 门禁第二轮（run 49779351969 @ `7fcfbf79`）五 job 绿后 Security 的 Week11 性能验收失败：warm-inference 三轮 p95 = 376.7/326.4/308.4ms 全部超 300ms 门（r20 同场景 214.9–228.9ms 有 24% 余量；core-read 仅 +15% 属整机噪声，warm-inference +53% 超出噪声）——**根因＝12-11 批次 `41f0414f`（外部调用统一收口 API 市场）把市场计数同步 commit 挂在了 v1 与平台 predict 响应路径上**，并发 20 下每请求一次写事务推高延迟；该批次入主线后首次全量门禁即暴露。根修 `【FIX-SHA-PENDING】`：计数改经 BackgroundTasks 异步落库（`_touch_market_catalog_async` 自建短会话，v1 三调用点+平台 predict 端点复用同一实现；计数尽力而为语义不变，失败仅记日志）；测试补 SessionLocal patch（TestClient 等待 background 任务完成，断言 (1,1,0) 稳定）。受影响套件全绿：inference_production 13 passed、workflow_publication+model_registry 38 passed、api_platform 16 passed。
 
 ## 2026-12-08 发布 r20：纳入补齐路线第一批与七波修复、标注门户大任务性能、弱监督聚类增强
 

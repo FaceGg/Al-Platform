@@ -49,7 +49,7 @@ from app.services.audit import AuditIntent
 from app.services.inference_deployment import InferenceDeploymentError, InferenceDeploymentService
 from app.services.inference_api_keys import InferenceApiKeyError, InferenceApiKeyService
 from app.services.inference_results import resolve_context_rows
-from app.api.inference_production import schedule_result_persist
+from app.api.inference_production import _touch_market_catalog_async, schedule_result_persist
 from app.services.inference_observability import InferenceObservability, InferenceObservabilityError
 from app.services.inference_rollout import InferenceRolloutError, InferenceRolloutService
 from app.services.inference_runtime_client import InferenceRuntimeClient
@@ -1319,26 +1319,18 @@ def build_model_registry_router(
                 raise
         # Market statistics: every predict through a published model API counts
         # into its catalog row (the orchestration invoke endpoint does the same).
-        from app.models.api_model import PlatformAPI
-
-        catalog_row = db.query(PlatformAPI).filter(
-            PlatformAPI.source_kind == "model",
-            PlatformAPI.source_id == deployment.id,
-        ).first()
+        # 与 v1 端点同口径异步落（2026-12-16 r21 门禁实证：同步 commit 挂响应
+        # 路径会拖垮并发推理延迟——计数尽力而为语义，后置不改变口径）。
         try:
             result = deployment_service_value.predict(db, deployment.id, data.records)
         except InferenceDeploymentError as error:
-            if catalog_row is not None:
-                catalog_row.total_calls = (catalog_row.total_calls or 0) + 1
-                catalog_row.failed_calls = (catalog_row.failed_calls or 0) + 1
-                catalog_row.last_error = error.code
-                db.commit()
+            background_tasks.add_task(
+                _touch_market_catalog_async, deployment.id, ok=False, error_code=error.code,
+            )
             _error(error)
-        if catalog_row is not None:
-            catalog_row.total_calls = (catalog_row.total_calls or 0) + 1
-            catalog_row.success_calls = (catalog_row.success_calls or 0) + 1
-            catalog_row.last_error = None
-            db.commit()
+        background_tasks.add_task(
+            _touch_market_catalog_async, deployment.id, ok=True,
+        )
         if context_rows:
             # 带追溯信息的在线测试结果异步落库（生产记录/批次追溯可查）；
             # 留空 context 则仅推理不落明细——演示/冒烟不污染追溯链。
