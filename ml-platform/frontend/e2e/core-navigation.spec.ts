@@ -23,6 +23,10 @@ test("loads every core authenticated route without redirecting or blank renderin
   for (const route of [
     "/", "/projects", "/data", "/automl", "/training", "/models",
     "/knowledge", "/knowledge-graph", "/monitor", "/chat", "/compute",
+    // /api-marketplace 单列并锁整页加载（2026-12-17）：vite 代理 key 曾为裸
+    // '/api'，前缀匹配把本路由吞进后端代理 → 整页加载/F5 404；r21 门禁 e2e
+    // 因此被迫绕行侧边栏导航。修复后整页 goto 必须直达页面。
+    "/api-marketplace",
   ]) {
     await page.goto(route);
     await expect(page).toHaveURL(new RegExp(`${route === "/" ? "" : route}$`));

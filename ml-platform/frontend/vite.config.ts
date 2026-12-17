@@ -31,8 +31,11 @@ export default defineConfig({
     // 允许画布「操作手册」弹窗 ?raw 导入仓库级 docs 手册（位于 frontend 根之外）
     fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../docs', import.meta.url))] },
     proxy: {
-      '/api': { target: apiProxyTarget, changeOrigin: true },
-      '/ws': { target: wsProxyTarget, ws: true },
+      // 代理 key 必须带尾斜杠：'/api' 前缀匹配会把前端路由 /api-marketplace
+      // 吞进后端代理（整页加载/F5 404，r21 门禁 e2e 实证）；前端 API 调用
+      // 恒为 /api/xxx、WS 恒为 /ws/xxx，无裸 /api、/ws 路径。
+      '/api/': { target: apiProxyTarget, changeOrigin: true },
+      '/ws/': { target: wsProxyTarget, ws: true },
     },
   },
 })
