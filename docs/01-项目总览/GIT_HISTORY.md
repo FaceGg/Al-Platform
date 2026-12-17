@@ -1,10 +1,10 @@
 # Git 提交史台账
 
-> **性质**：仓库全部 **1655 次提交**的统计与逐条清单。配套导航见 [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md)（工作轨道汇总）。
-> **归档说明**：本文件为仓库根 `GIT_HISTORY.md`（由生成会话维护）的 docs 归集副本，统计口径以副本生成时点为准（2026-12-14，HEAD = `5c09d723`），后续以原件更新为准。
-> **生成口径**：全部数字由 `git log` / `git rev-list` / `git tag` 实测得出，生成时 HEAD = `5c09d723`（2026-12-14 14:21），`main` 领先 `origin/main` **2** 个提交（2026-12-14 首轮生成于 `2eeef13f`，同日追加 1 条后全量重算）。
-> **生成日期**：2026-12-14。
-> **复现命令**：`git log --format="%h%x1f%ad%x1f%s" --date=format:'%Y-%m-%d'`（§8 清单）、`git log --numstat`（§5 改动量）。
+> **性质**：仓库全部 **1688 次提交**的统计与逐条清单。配套导航见 [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md)（工作轨道汇总）。
+> **归档说明**：本文件为仓库根 `GIT_HISTORY.md`（由生成会话维护）的 docs 归集副本，与原件同步刷新（本轮 2026-12-17，HEAD = `78e815f2`，含 Week 17–20 裁定入账）；后续以仓库根原件更新为准。
+> **生成口径**：全部数字由 `git log` / `git rev-list` / `git tag` 实测得出，生成时 HEAD = `78e815f2`（2026-12-17），`main` 与 `origin/main` **同步**（12-14 积压 2 个提交与 12-15~17 全部 33 个新提交均已推送）。
+> **生成日期**：2026-12-14（首轮 1654 / 二轮 1655）；2026-12-17 三轮全量重算至 1688。
+> **复现命令**：`git log --format="%h%x1f%ad%x1f%s" --date=format:'%Y-%m-%d'`（§8 清单）、`git log --numstat`（§5 改动量）、`git log --format=%s | grep -icE`（§4/§7 计数）。
 
 ---
 
@@ -12,16 +12,16 @@
 
 | 维度 | 实测值 |
 |---|---|
-| 提交总数（`HEAD`） | **1655** |
-| 全部 refs 合计 | 1660（含 `release/r19`、`release/r20` 等分支上的 5 个提交） |
-| 时间跨度 | 2026-06-18 → 2026-12-14（180 天） |
-| 有提交的自然日 | **132** 天 |
-| 累计改动 | **+734,789 / −341,453** 行 |
-| 触及过的文件 | **1811** 个 |
-| 平均单次提交 | +444.0 / −206.4 行 |
-| 提交作者 | 2 人（ML Platform Developer 1619、jingms 36） |
-| 标签 | 8 个（6 个发布标 + 1 个归档标 + 1 个基线锚点） |
-| 当前分支状态 | `main`，领先 `origin/main` 2 个提交（`2eeef13f`、`5c09d723` 未推送） |
+| 提交总数（`HEAD`） | **1688** |
+| 全部 refs 合计 | 1693（含 `release/r19`、`release/r20` 等分支上的 5 个提交） |
+| 时间跨度 | 2026-06-18 → 2026-12-17（183 天） |
+| 有提交的自然日 | **135** 天 |
+| 累计改动 | **+778,135 / −343,693** 行 |
+| 触及过的文件 | **1923** 个 |
+| 平均单次提交 | +461.0 / −203.6 行 |
+| 提交作者 | 2 人（ML Platform Developer 1652、jingms 36） |
+| 标签 | 9 个（7 个发布标 r14/r15/r17/r18/r19/r20/r21 + 1 个归档标 + 1 个基线锚点） |
+| 当前分支状态 | `main` 与 `origin/main` 同步（工作树另有未提交的整理文档与手册 docx，见 PROJECT_OVERVIEW §4.4） |
 
 ---
 
@@ -31,15 +31,15 @@
 
 | 月份 | 提交数 | 占比 | 阶段特征 |
 |---|---:|---:|---|
-| 2026-06 | 29 | 1.8% | 项目起步：v0.2~v0.6 六大模块骨架、算子协议、DAG 条件分支 |
-| 2026-07 | 167 | 10.1% | Week 1–6：基线治理、工作流可靠性、训练闭环、生产存储、实验管理 |
-| 2026-08 | 192 | 11.6% | Week 7–12：调度与权限、模型注册与推理服务化、MLOps 核心版验收 |
-| 2026-09 | 210 | 12.7% | 通用化改造 + Week 13–17 立项；标注员门户正式上线；首条发布线建立（r14） |
-| 2026-10 | 378 | 22.9% | **AutoML Agent 智能体 P1–P6 冲刺**；前端 v2 改版；r15/r17 |
-| 2026-11 | 540 | 32.6% | **峰值月**：补齐路线三批 + 四波修复；知识图谱五阶段；无监督一/二/三期；r18/r19 |
-| 2026-12 | 139 | 8.4% | 质量治理语义升级、通知体系、API 市场收口；r20 |
+| 2026-06 | 29 | 1.7% | 项目起步：v0.2~v0.6 六大模块骨架、算子协议、DAG 条件分支 |
+| 2026-07 | 167 | 9.9% | Week 1–6：基线治理、工作流可靠性、训练闭环、生产存储、实验管理 |
+| 2026-08 | 192 | 11.4% | Week 7–12：调度与权限、模型注册与推理服务化、MLOps 核心版验收 |
+| 2026-09 | 210 | 12.4% | 通用化改造 + Week 13–17 立项；标注员门户正式上线；首条发布线建立（r14） |
+| 2026-10 | 378 | 22.4% | **AutoML Agent 智能体 P1–P6 冲刺**；前端 v2 改版；r15/r17 |
+| 2026-11 | 540 | 32.0% | **峰值月**：补齐路线三批 + 四波修复；知识图谱五阶段；无监督一/二/三期；r18/r19 |
+| 2026-12 | 172 | 10.2% | 质量治理语义升级、通知体系、API 市场收口；r20；**技能管理四期、帮助中心体系、docs 产品文档树；r21** |
 
-**节奏特征**：2026-10 起进入「月均 300+」的高频迭代，11 月 540 次为历史峰值；12 月 139 次对应工作日较少（14 天中 11 天有提交）。全部 180 天里有 **132 天有提交**，平均每活跃日 **12.5 次**。
+**节奏特征**：2026-10 起进入「月均 300+」的高频迭代，11 月 540 次为历史峰值；12 月 172 次（前 17 天中 14 天有提交）。全部 183 天里有 **135 天有提交**，平均每活跃日 **12.5 次**。
 
 ### 2.2 月 × 类型矩阵
 
@@ -51,7 +51,7 @@
 | 2026-09 | 210 | 59 | 17 | 61 | 14 | 9 | 50 |
 | 2026-10 | 378 | 120 | 121 | 73 | 21 | 5 | 38 |
 | 2026-11 | 540 | 190 | 145 | 121 | 25 | 1 | 58 |
-| 2026-12 | 139 | 66 | 32 | 28 | 4 | — | 9 |
+| 2026-12 | 172 | 72 | 38 | 47 | 5 | — | 10 |
 
 > 「其他」= 无 conventional 前缀的提交（早期 v0.x 版本式描述、`Revert`、以及大量 `docs(plan)` 之外的自由格式）。
 
@@ -59,10 +59,10 @@
 
 | 星期 | 提交数 | | 星期 | 提交数 |
 |---|---:|---|---|---:|
-| 周一 | 271 | | 周五 | **305** |
-| 周二 | 269 | | 周六 | 195 |
-| 周三 | 204 | | 周日 | 132 |
-| 周四 | 279 | | | |
+| 周一 | 273 | | 周五 | **305** |
+| 周二 | 286 | | 周六 | 195 |
+| 周三 | 216 | | 周日 | 132 |
+| 周四 | 281 | | | |
 
 **单日提交 Top 10**：
 
@@ -85,34 +85,34 @@
 
 | 类型 | 次数 | 占比 | 说明 |
 |---|---:|---:|---|
-| `fix` | 542 | 32.8% | 缺陷修复第一大类 |
-| `feat` | 415 | 25.1% | 功能落地第二大类 |
-| `docs` | 366 | 22.1% | **含大量 `docs(plan)` 台账追加**——文档量级接近代码量的 1/5 |
-| （无前缀） | 141 | 8.5% | 早期版本式描述、自由格式 |
-| `test` | 84 | 5.1% | 测试与用例补充 |
+| `fix` | 551 | 32.6% | 缺陷修复第一大类 |
+| `feat` | 421 | 24.9% | 功能落地第二大类 |
+| `docs` | 386 | 22.9% | **含大量 `docs(plan)` 台账追加**——文档量级接近代码量的 1/5 |
+| （无前缀） | 136 | 8.1% | 早期版本式描述、自由格式 |
+| `test` | 87 | 5.2% | 测试与用例补充 |
 | `ci` | 30 | 1.8% | CI 门禁与工作流 |
 | `chore` | 24 | 1.4% | 杂项 |
 | `style` | 19 | 1.1% | 样式与排版 |
-| `perf` | 15 | 0.9% | 性能 |
+| `perf` | 16 | 0.9% | 性能 |
 | `refactor` | 12 | 0.7% | 重构 |
 | `build` | 4 | 0.2% | 构建 |
-| `Revert` | 3 | 0.2% | 回滚 |
+| `Revert` | 2 | 0.1% | 回滚 |
 
-**结构性观察**：`fix` 在 2026-08（66/192 = 34%）、2026-11（190/540 = 35%）、2026-12（66/139 = 47%）三个月占比显著升高，说明这三段是「真机实测 → 缺陷暴露 → 集中收敛」的循环；而 2026-09（`docs` 61 / `feat` 17）是典型的**规划与合同先行期**（通用化改造 + Week 13–17 立项）。
+**结构性观察**：`fix` 在 2026-08（66/192 = 34%）、2026-11（190/540 = 35%）、2026-12（72/172 = 42%）三个月占比显著升高，说明这三段是「真机实测 → 缺陷暴露 → 集中收敛」的循环；而 2026-09（`docs` 61 / `feat` 17）是典型的**规划与合同先行期**（通用化改造 + Week 13–17 立项）。
 
 ---
 
 ## 4. scope 维度（提交影响面标注）
 
-1655 次提交中，**1215 次**使用 `type(scope):` 形式标注影响面，440 次未标。TOP 20：
+1688 次提交中，**1247 次**使用 `type(scope):` 形式标注影响面，441 次未标。TOP 20：
 
 | scope | 次数 | 指向的工作面 |
 |---|---:|---|
-| （无 scope） | 440 | 早期版本式提交与自由格式 |
-| `agent` | 99 | **智能体中心**（向导、配方、经验、S3 验收） |
-| `plan` | 98 | **台账追加**（`docs(plan)` 为主） |
+| （无 scope） | 441 | 早期版本式提交与自由格式 |
+| `plan` | 104 | **台账追加**（`docs(plan)` 为主） |
+| `agent` | 99 | **智能体中心**（向导、配方、经验、S3 验收、技能管理另计 `agent-skills`） |
 | `ui` | 64 | 前端界面 |
-| `frontend` | 53 | 前端工程面 |
+| `frontend` | 54 | 前端工程面 |
 | `llm` | 49 | **LLM 网关与多供应商接入** |
 | `ci` | 45 | CI 与发布门禁 |
 | `development_plan` | 45 | 台账结构与快照 |
@@ -123,9 +123,9 @@
 | `acceptance` | 29 | 验收证据 |
 | `loop` | 22 | 闭环自动化 |
 | `kg` | 22 | **知识图谱** |
-| `packaging` | 21 | 离线安装包 |
+| `packaging` | 22 | 离线安装包 |
+| `e2e` | 21 | 浏览器端到端 |
 | `knowledge` | 20 | 知识中心 |
-| `e2e` | 20 | 浏览器端到端 |
 | `backend` | 19 | 后端工程面 |
 | `ledger` | 14 | 迁移 / 账目 |
 
@@ -135,22 +135,22 @@
 
 ## 5. 目录改动热点
 
-> 本节于 2026-12-14 以 HEAD `5c09d723` 按路径整表重算（`git log --numstat` 行数 / `git log --name-only` 文件数 / `git log --oneline` 次数，均含全部历史）。
+> 本节于 2026-12-17 以 HEAD `78e815f2` 按路径整表重算（`git log --numstat` 行数 / `git log --name-only` 文件数 / `git log --oneline` 次数，均含全部历史）。
 
 ### 5.1 顶层区域（累计行数）
 
 | 区域 | 新增 | 删除 | 触及文件 | 提交触及次数 |
 |---|---:|---:|---:|---:|
-| `ml-platform/` | 647,748 | 272,085 | 1643 | 1295 |
-| `docs/`（历史） | 23,532 | 22,393 | 78 | 101 |
+| `ml-platform/` | 662,530 | 274,355 | 1669 | 1314 |
+| `docs/`（历史归档 + 2026-12-15 起的产品文档树） | 51,516 | 22,603 | 164 | 111 |
 | `design-showcase/` | 14,985 | 14,985 | 13 | 3 |
-| `DEVELOPMENT_PLAN.md` | 13,997 | 12,263 | 1 | **850** |
+| `DEVELOPMENT_PLAN.md` | 14,181 | 12,281 | 1 | **875** |
 | `DEVELOPMENT_PLAN.history-2026-08-23.md` | 7,875 | 5,250 | 1 | 5 |
-| `DEVELOPMENT_PLAN.history-2026-09-24.md` | 5,748 | 3,832 | 1 | 4 |
+| `DEVELOPMENT_PLAN.history-2026-09-24.md` | 5,750 | 3,834 | 1 | 5 |
 | `DEVELOPMENT_PLAN.history-2026-09-03.md` | 2,652 | 1,768 | 1 | 4 |
-| `DEVELOPMENT_PLAN_ARCHIVE.md` | 3,247 | 0 | 1 | 1 |
+| `DEVELOPMENT_PLAN_ARCHIVE.md` | 3,254 | 7 | 1 | 2 |
 | `.github/` | 2,160 | 824 | 8 | 97 |
-| `packaging/` | 2,056 | 806 | 12 | 44 |
+| `packaging/` | 2,058 | 808 | 12 | 46 |
 | `README.md` | 363 | 199 | 1 | 16 |
 | `docker-compose.yml` | 633 | 79 | 1 | 52 |
 
@@ -158,16 +158,16 @@
 
 | 目录 | 新增 | 删除 | 触及文件 | 提交触及次数 |
 |---|---:|---:|---:|---:|
-| `backend/` | 419,236 | 169,389 | 823 | 829 |
-| `frontend/` | 166,287 | 80,039 | 486 | 642 |
+| `backend/` | 426,220 | 170,250 | 835 | 838 |
+| `frontend/` | 173,225 | 81,076 | 498 | 653 |
 | `annotator/` | 25,490 | 12,268 | 185 | 34 |
-| `docs/` | 32,792 | 9,412 | 129 | 223 |
+| `docs/` | 33,652 | 9,784 | 131 | 238 |
 | `scripts/` | 1,143 | 224 | 11 | 11 |
 
 **两个数字值得注意**：
 
-1. **`DEVELOPMENT_PLAN.md` 被 850 次提交触碰**，累计改动 26,260 行 —— 台账是全仓库被维护最频繁的单个文件，与代码同步提交已成制度。
-2. **后端 : 前端 = 588,625 : 246,326 行（增删合计）≈ 2.4 : 1**，与「前端 v2 改版集中在 2026-10 之后、后端持续承载引擎与合同」的结构吻合。
+1. **`DEVELOPMENT_PLAN.md` 被 875 次提交触碰**，累计改动 26,462 行 —— 台账是全仓库被维护最频繁的单个文件，与代码同步提交已成制度。
+2. **后端 : 前端 = 596,470 : 254,301 行（增删合计）≈ 2.3 : 1**，与「前端 v2 改版集中在 2026-10 之后、后端持续承载引擎与合同」的结构吻合。
 
 ---
 
@@ -181,7 +181,8 @@
 | `20261111-r18` | `dd466deb` | 2026-11-11 | r18（纳入 r17 后智能体全链与治理安全批次） |
 | `20261119-r19` | `140059c8` | 2026-11-24 | r19（知识图谱五阶段批次；2026-11-24 重打，tag 移指构建 HEAD） |
 | `baseline-pre-major-2026-11` | `140059c8` | 2026-11-24 | **语义基线锚点**（= 重打前原 r19 内容锚点，固化 2026-11-19 基线） |
-| `20261208-r20` | `199fa914` | 2026-12-10 | **最新发布**（补齐路线第一批与七波修复、标注门户大任务性能、弱监督聚类增强） |
+| `20261208-r20` | `199fa914` | 2026-12-10 | r20（补齐路线第一批与七波修复、标注门户大任务性能、弱监督聚类增强） |
+| `20261216-r21` | `2d39f1cc` | 2026-12-16 | **最新发布**（高频端点市场计数移出推理路径+内存聚合 5s 回刷终修连接池争抢；model-inference e2e 对齐；双资产同提交绑定） |
 | `archive/opt-20261103-chat-config-modal` | `1bfe0110` | 2026-11-05 | 归档标记：对话设置入口收拢 |
 
 > r16 编号被跳过；r19 因重打产生「同名资产原位替换」（GitHub Release 同名 tag 移指新 HEAD），所以 `20261119-r19` 与 `baseline-pre-major-2026-11` 指向同一 SHA——这是**有意为之的基线固化**，不是错误。
@@ -190,27 +191,27 @@
 
 ## 7. 工作轨道 ↔ 提交谱系
 
-按提交主题关键字客观定位各轨道的**首次落地**与**最近一次**（关键字见右列，可复现）：
+按提交主题关键字客观定位各轨道的**首次落地**与**最近一次**（计数命令 `git log --format=%s | grep -icE`，2026-12-17 以 HEAD `78e815f2` 全表统一重算；首次/最近端点同样由该命令实测）：
 
 | 工作轨道 | 匹配关键字 | 命中 | 首次落地 | 最近一次 |
 |---|---|---:|---|---|
-| AutoML 智能体 | `智能体\|automl\|agent\|配方\|经验` | 265 | `5d496f02` 2026-07-17 · `feat: track automl trials in mlflow` | `7d26aa36` 2026-12-09 · 采纳决策补落已物化 S3 冠军工件 id |
-| 无监督 / 异常检测 | `无监督\|异常检测\|聚类\|umap\|hdbscan\|anomaly\|漂移\|drift` | 77 | `15ec1ab3` 2026-10-11 · warm-inference 阈值对齐 | `bbfaf658` 2026-12-11 · 漂移报告同因合并 |
-| 知识图谱 / 知识中心 | `知识图谱\|知识中心\|kg\|图谱\|抽取` | 71 | `02f43be7` 2026-10-06 · AI对话RAG绑定 + Chat API发布 + 知识库自动图谱 | `140059c8` 2026-11-24 · 刷新摘要用例根修 |
-| 补齐路线 / 质量体系 | `补齐\|审批\|盲测\|发布门禁\|qms\|预警\|spc\|8d\|ncr\|质量` | 155 | `8c8de7ac` 2026-06-23 · v0.2 七大模块后端模型与前端页面 | `2d4d98d4` 2026-12-14 · 通知管理页 + 铃铛「全部删除」 |
-| 标注门户 | `标注\|门户\|annotat\|label\|批次` | 185 | `956d4f65` 2026-06-23 · v0.3 Dashboard增强 + 标注工具 | `f626fbc4` 2026-12-14 · 通知管理页二次迭代 |
-| 推理 / 部署 / API 市场 | `推理\|inference\|api市场\|market\|部署\|deploy` | 137 | `1dea9f12` 2026-06-24 · v0.6 DAG条件分支+Docker部署 | `41f0414f` 2026-12-11 · 外部调用统一收口 API 市场 |
-| 发布与安装包 | `发布\|打包\|安装包\|release\|离线` | 66 | `3f0d6958` 2026-07-27 · release operations UI | `db60fc71` 2026-12-10 · r20 重打终值回填 |
-| CI 与安全治理 | `ci\|security\|安全\|gitleaks\|audit\|豁免` | 249 | `cebff506` 2026-07-15 · preserve backend test tracebacks | `5c09d723` 2026-12-14 · 通知管理页参数签名误触 react-router route-action 检测致 CI 挂——改名避开 |
-| 闭环自动化与编排重训 | `闭环自动化\|编排\|orchestrat\|换模\|重训\|大屏\|retrain` | 94 | `8c8de7ac` 2026-06-23 · v0.2 AI模型训练编排平台七大模块 | `221466e7` 2026-12-01 · 特征工程可追溯与消费侧强制加载（闭环/编排一体加载） |
-| AI 对话与 LLM 网关 | `对话\|chat\|llm\|大模型` | 130 | `02f43be7` 2026-10-06 · AI对话RAG绑定 + Chat API发布 + 知识库自动图谱 | `454187cc` 2026-12-08 · r20 条目补 AI 对话三修（5c9e9fb1 折入） |
+| AutoML 智能体 | `智能体\|automl\|agent\|配方\|经验` | 282 | `5d496f02` 2026-07-17 · `feat: track automl trials in mlflow` | `3987d804` 2026-12-16 · 帮助中心章节目录按板块折叠分组 + AGENTS.md 增帮助同步纪律 |
+| 无监督 / 异常检测 | `无监督\|异常检测\|聚类\|umap\|hdbscan\|anomaly\|漂移\|drift` | 78 | `15ec1ab3` 2026-10-11 · warm-inference 阈值与 core-read 对齐 | `5c9d2fd1` 2026-12-15 · 技能运行时接入审核轮更正（含「零漂移」字样命中） |
+| 知识图谱 / 知识中心 | `知识图谱\|知识中心\|\bkg\b\|图谱\|抽取` | 71 | `02f43be7` 2026-10-06 · AI对话RAG绑定 + Chat API发布 + 知识库自动图谱 | `140059c8` 2026-11-24 · 刷新摘要用例根修 |
+| 补齐路线 / 质量体系 | `补齐\|审批\|盲测\|发布门禁\|qms\|预警\|spc\|8d\|ncr\|质量` | 107 | `8c8de7ac` 2026-06-23 · v0.2 七大模块后端模型与前端页面 | `a92b6f1f` 2026-12-15 · 质量管理使用手册补 §12 增补 |
+| 标注门户 | `标注\|门户\|annotat\|label\|批次` | 189 | `956d4f65` 2026-06-23 · v0.3 Dashboard增强 + 标注工具 | `de6579da` 2026-12-16 · r21 发布前置批次（README r21 化+迁移头 124） |
+| 推理 / 部署 / API 市场 | `推理\|inference\|api市场\|market\|部署\|deploy` | 139 | `1dea9f12` 2026-06-24 · v0.6 DAG条件分支+Docker部署 | `78e815f2` 2026-12-17 · vite 代理 key 尾斜杠（/api-marketplace 整页 404 修复） |
+| 发布与安装包 | `发布\|打包\|安装包\|release\|离线` | 69 | `3f0d6958` 2026-07-27 · release operations UI | `c017873c` 2026-12-17 · r21 台账回填终验六绿与 Release 发布链接 |
+| CI 与安全治理 | `ci\|security\|安全\|gitleaks\|audit\|豁免` | 285 | `cebff506` 2026-07-15 · preserve backend test tracebacks | `7671409d` 2026-12-16 · 台账补记技能仓库二批推送与 CI 双绿结论 |
+| 闭环自动化与编排重训 | `闭环自动化\|编排\|orchestrat\|换模\|重训\|大屏\|retrain` | 95 | `8c8de7ac` 2026-06-23 · v0.2 AI模型训练编排平台七大模块 | `d317847b` 2026-12-14 · 已安装技能管理面（「依赖编排」字样命中） |
+| AI 对话与 LLM 网关 | `对话\|chat\|llm\|大模型` | 133 | `02f43be7` 2026-10-06 · AI对话RAG绑定 + Chat API发布 + 知识库自动图谱 | `e99a06e2` 2026-12-15 · 技能复审修复（对话并集/直达持久化等） |
 | 工业域落地（拧紧/点焊） | `拧紧\|点焊\|tightening\|weld` | 66 | `49823bae` 2026-07-30 · add spot weld quality design | `e87acf6f` 2026-12-03 · 自动标注向导特征工程标注（点焊质量配置区实测） |
 
 > 关键字是粗粒度筛选（存在交叉命中），仅用于定位谱系端点，**不作为工作量统计口径**。
 
 ---
 
-## 8. 完整提交清单（1655 条，按月分组）
+## 8. 完整提交清单（1688 条，按月分组）
 
 > 字段：序号 · 日期 · 短 SHA · 类型 · 主题原文。倒序（最新在前）。
 > 可用 `git show <SHA>` 复核任意一条；SHA 为短哈希，唯一性在当前仓库内成立。
@@ -1765,143 +1766,176 @@
 
 | # | 日期 | SHA | 类型 | 主题 |
 |---:|---|---|---|---|
-| 1517 | 2026-12-14 | `5c09d723` | fix | fix(security-gate): 通知管理页参数签名误触 react-router route-action 检测致 CI 双平台 week12 挂——改名避开模式 |
-| 1518 | 2026-12-14 | `2eeef13f` | fix | fix(quality-ui): 通知管理 pageSize 受控修复 + 全平台 antd 文案随语言（es locale 路径） |
-| 1519 | 2026-12-14 | `f5c3c126` | feat | feat(notifications): 查看详细即已读 + 铃铛与通知管理状态实时一致（用户两点反馈） |
-| 1520 | 2026-12-14 | `2cba8aaa` | refactor | refactor(notifications): 通知管理页头全局批量按钮退役——与多选批量操作条冗余（用户裁定） |
-| 1521 | 2026-12-14 | `f626fbc4` | feat | feat(notifications): 通知管理页二次迭代——归属门户+筛选两项+多选批量+详情抽屉+彻底删除（用户四点反馈落地） |
-| 1522 | 2026-12-14 | `2d4d98d4` | feat | feat(notifications): 通知管理页 + 铃铛「全部删除」（用户需求：面板再补批量删除与全量管理入口） |
-| 1523 | 2026-12-14 | `c633e058` | fix | fix(security): react-router 豁免合同过期时间炸弹——夹具哨兵值+合同续期90天+同步合同期望值 |
-| 1524 | 2026-12-11 | `41f0414f` | feat | feat(market): 外部调用统一收口 API 市场——令牌/契约市场发放、v1 统计并入市场口径 |
-| 1525 | 2026-12-11 | `3bd861f9` | fix | fix(quality-ui): 预警中心列宽改百分比+处置工作台/计算资源表去强制横滚 |
-| 1526 | 2026-12-11 | `da00e615` | fix | fix(quality-ui): 预警中心表格重排——全部列进一屏，消灭右侧空白假列 |
-| 1527 | 2026-12-11 | `bbfaf658` | feat | feat(drift): 漂移报告同因合并——判定结果没变不重复落报告+severe 通知只发一次 |
-| 1528 | 2026-12-11 | `dff85261` | docs | docs(plan): 补记在线测试升级全量后端套件证据口径（94% 段 1 flake 隔离复跑通过非回归） |
-| 1529 | 2026-12-11 | `450d0c7c` | feat | feat(model-library): 在线测试抽屉升级——训练基线预填模板+特征参考范围+追溯信息落库 |
-| 1530 | 2026-12-11 | `d5ef76af` | feat | feat(frontend): 登录热切换构建版本比对——升级后已开标签页登录自动整页重载换新包（构建烙 __BUILD_ID__+产物 build-id.txt 比对，PROD only；全量 680 绿） |
-| 1531 | 2026-12-11 | `6097a645` | fix | fix(drift): 样本不足/无基线的部署跳过漂移扫描——不再落空转报告（用户质询「部署了就必须一直调用吗」） |
-| 1532 | 2026-12-11 | `9d5745c8` | docs | docs(plan): 登记合成测试项目删除——用户指令清光质量管理测试数据，项目级联删除并验证清零；可一键重建 |
-| 1533 | 2026-12-10 | `8f293b5a` | refactor | refactor(quality-ui): 预警中心颜色化严重级别 + 行级色带（用户需求：不只文字，用颜色区分严重性） |
-| 1534 | 2026-12-10 | `fdbb1c22` | feat | feat(quality-alerts): 预警同因合并语义升级——未修复跨窗口持续合并 + 触发次数驱动严重级别（用户设想落地） |
-| 1535 | 2026-12-10 | `e8b78e07` | refactor | refactor(quality-ui): 预警中心表格列重构——预警标题列给主宽度+两行截断，解决长标题竖排爆炸（用户反馈看不清） |
-| 1536 | 2026-12-10 | `dab03089` | refactor | refactor(quality-ui): 实时生产监控页工位卡重设计——信息分层解决拥挤（用户反馈看不清） |
-| 1537 | 2026-12-10 | `9f0384dc` | docs | docs(quality): 漂移告警「清了还发」的第二层根因——漂移专用直方图表漏清 + 手册清理路径补全四步 |
-| 1538 | 2026-12-10 | `1818c184` | docs | docs(quality): 演示灌数据恒定值触发漂移告警风暴的根因与清法——手册 §10 运维提醒 + 网关演示值改随机波动 |
-| 1539 | 2026-12-10 | `1a865e14` | docs | docs(development_plan): r20 重打终版字节数勘误（14951036/15996488，以 GitHub assets 为准） |
-| 1540 | 2026-12-10 | `db60fc71` | docs | docs(development_plan): r20 重打终值回填——SHA 625d4c43/991720c6 @ 199fa914、重打门禁三轮收敛实录、发布记录（首版作废） |
-| 1541 | 2026-12-10 | `199fa914` | fix | fix(app): lifespan 预热读 venv 目录改 getattr 容错——注入式最小 settings（测试缝隙）无该属性曾致 lifespan 崩（CI run 48262033487 实证） |
-| 1542 | 2026-12-09 | `3b4abfd8` | feat | feat(infra): 推理限流默认放大至 500/100每秒 + 网关 flush 窗口降 100ms（用户需求：0.5 秒延迟太长，产线每秒数百帧） |
-| 1543 | 2026-12-09 | `2fe4ce5f` | docs | docs(examples): 网关改凑批模式适配高频产线节拍（用户指出真实产线每秒数百帧）+ 实测 ~650 行/秒 |
-| 1544 | 2026-12-09 | `444f1fb2` | fix | fix(packaging): 升级路径初始口令变量未绑定崩溃——顶层显式置空绑定（set -u 严格模式，旧 .env 升级必现，现场实证） |
-| 1545 | 2026-12-09 | `f8985f00` | docs | docs(packaging): r20 重打前置批次——README 现场稳定性修复条目+台账现场缺陷二批登记（用户裁定重打 r20，旧资产作废） |
-| 1546 | 2026-12-09 | `b654aea6` | docs | docs(examples): 实时接入网关示例配置真实化——CONFIG 环境变量化 + FEATURE_MAP 对齐部署真实 11 特征列 |
-| 1547 | 2026-12-09 | `7d26aa36` | fix | fix(agent): 采纳决策补落已物化 S3 冠军工件 id 进 result_json——部署快路径读不到曾致「已随升级物化」与「验收时未物化」自相矛盾（r20 现场实证；产物按确定性命名找回） |
-| 1548 | 2026-12-09 | `d77183ea` | fix | fix(agent): 服务化部署冷 venv 超时两修——cast-deployment 超时放宽 300s+后端启动后台预热 venv（30s 全局超时先响而后端仍在执行，r20 现场实证） |
-| 1549 | 2026-12-09 | `f0bb81ab` | fix | fix(model-library): 部署信息抽屉补可复制的「部署 ID」行——外部集成必需参数此前 UI 不可见（用户实测找不到） |
-| 1550 | 2026-12-09 | `7b58e719` | docs | docs(quality): 新增实时产线数据接入示例网关 + 手册 §11 接入指南（用户需求） |
-| 1551 | 2026-12-09 | `22c7de19` | feat | feat(notifications): 通知「全部已读」一键操作（用户需求：数百条历史遗留通知逐条点不可行） |
-| 1552 | 2026-12-09 | `d32afe98` | docs | docs(quality): 手册 §2 重写为手把手首次上手教程 + FAQ Q10 通知遗留说明（用户实测反馈落地） |
-| 1553 | 2026-12-09 | `f686907d` | docs | docs(quality): 使用手册 FAQ 增 Q9——预警/处置/生产记录为何无删除（不可变设计与纠错姿势） |
-| 1554 | 2026-12-09 | `c2673ac4` | fix | fix(admin-ui): VIEW_ROUTES.admin 补 /admin/agent-audit 前缀——动作审计页侧栏缺失与顶栏高亮错位根修（用户截图实测） |
-| 1555 | 2026-12-09 | `5ea399dc` | fix | fix(admin-ui): 动作审计页对齐统一骨架——AppLayout+PageHeading（用户反馈样式与其他页面不同） |
-| 1556 | 2026-12-09 | `43daf01a` | fix | fix(runtime): venv 引导锁移入卷内根治 [Errno 13]——挂载父目录是容器内 root 属主目录，chown 卷/脚本都够不着（r20 现场实证；storage 脚本无效 hunk 回退） |
-| 1557 | 2026-12-09 | `b25017dd` | docs | docs(development_plan): 登记 r20 现场 venv 引导锁属主缺陷与修复 |
-| 1558 | 2026-12-09 | `3a6582a5` | fix | fix(packaging): 存储属主修复补 /data 卷根——venv 引导锁写父目录，root 属主致冒烟 [Errno 13] bootstrap.lock（r20 现场实证） |
-| 1559 | 2026-12-08 | `df3d32d1` | docs | docs(development_plan): r20 发布终值回填——双资产 SHA/tag/六轮门禁实录与发布记录 |
-| 1560 | 2026-12-08 | `454187cc` | docs | docs(packaging): r20 条目补 AI 对话三修（5c9e9fb1 折入） |
-| 1561 | 2026-12-08 | `5e5b146b` | docs | docs(plan): 登记三修批 CI success 收敛与 flake 判定闭环 |
-| 1562 | 2026-12-08 | `5c9e9fb1` | fix | fix(chat): AI 对话三修——附件随消息可视化/思考强度滑块白矩形/去焊接缺省提示词（用户反馈） |
-| 1563 | 2026-12-08 | `8f5a1311` | docs | docs(packaging): r20 条目补 S3 注册模型命名语义化（baee512a 折入） |
-| 1564 | 2026-12-08 | `baee512a` | feat | feat(models): 智能体 S3 注册模型命名语义化——名称带配方+算法、描述带任务类型/配方/目标列（用户反馈） |
-| 1565 | 2026-12-08 | `4f21bda1` | test | test(e2e): 两用例对齐今日两批次——agent 任务列表退役视图切换（be385c99）+数据集列表双请求路由容忍与语义互斥（32c6c9c5，本地 5/5 过） |
-| 1566 | 2026-12-08 | `99b83f32` | style | style(data): 分栏切换固定页头左置（用户要求）——视图级控制不与右侧操作组混排 |
-| 1567 | 2026-12-08 | `ba0810a1` | test | test(e2e): 聚类自动任务用例对齐卡片化向导——模型合同按需移入第二步（d8a8499a 后旧第一步控件已退役；本地真跑 7s 过） |
-| 1568 | 2026-12-08 | `32c6c9c5` | feat | feat(data): 数据管理分栏——智能体特征表专列展示（用户需求：不删但不混常规列表） |
-| 1569 | 2026-12-08 | `be385c99` | feat | feat(agent-center): 任务列表退役「AutoML」视图，只展示 Agent 运行记录（用户裁定） |
-| 1570 | 2026-12-08 | `e9d763ea` | fix | fix(ci): scheduler 补 BLAS 单线程四键对齐 worker 环境钉子（run 47961430208 双平台 Quality 失败根修） |
-| 1571 | 2026-12-08 | `dbe9fee9` | test | test(annotation): UMAP 范围提示断言对齐抽样文案——89d82e22 解锁大范围后旧「范围上限 2 万样本」文案已退役（本地全量保险抓到） |
-| 1572 | 2026-12-08 | `ab43705e` | docs | docs(packaging): r20 发布前置批次——README 版本示例/迁移头 119/三条 r20 变更条目+台账 r20 发布小节（升版口径：r19 基线保留不动） |
-| 1573 | 2026-12-08 | `ff86ebdd` | fix | fix(agent): S3 验收训练器类别编码两层守卫——高基数标识列剔除+展开列预算（任务 738e3ff5 71.8GiB OOM 根修） |
-| 1574 | 2026-12-07 | `694a1d58` | docs | docs(plan): 补记 UMAP 大范围抽样拟合活体验证结论（7 万样本 22 簇 completed） |
-| 1575 | 2026-12-07 | `89d82e22` | feat | feat(annotation): UMAP 大范围解锁（>2 万确定性抽样拟合+全量分配）+预览任务心跳线程+BLAS 单线程（用户实测 7 万样本 SCOPE_TOO_LARGE） |
-| 1576 | 2026-12-07 | `d69d07b3` | fix | fix(frontend): 耗时提示定时器 jsdom 拆除竞态防炸——CI ubuntu frontend 步骤未处理异常根修 |
-| 1577 | 2026-12-07 | `3c87b4aa` | feat | feat(annotation): 弱监督选择卡片化+统一预览进度显示（用户需求两项） |
-| 1578 | 2026-12-07 | `d8a8499a` | feat | feat(annotation): 模型与标签合同移入第二步按需出现+无模型自动簇发现任务（用户需求：raw 聚类不该被模型卡住） |
-| 1579 | 2026-12-04 | `b69ae77e` | feat | feat(annotation): 密度聚类参数可配——UMAP+HDBSCAN 五参数向导可选覆盖（用户拍板：固定参数对不同粒度数据不合理） |
-| 1580 | 2026-12-04 | `aee46909` | feat | feat(annotation): 向导簇数过多提示——UMAP+HDBSCAN 过碎预警（用户实测 121 簇问是否合理） |
-| 1581 | 2026-12-04 | `c8b6e510` | fix | fix(annotation): UMAP+HDBSCAN 发现预览四层修复+工件存储持久卷（用户实测卡 10% 后 CLUSTER_MODEL_UNAVAILABLE） |
-| 1582 | 2026-12-04 | `2bcbf705` | fix | fix(annotation): 发现预览真实进度——worker 批次进度回写+向导运行态卡片恢复（用户反馈：恒 10% 直接完成、长时间页面无进度） |
-| 1583 | 2026-12-04 | `0e98e540` | fix | fix(annotation): raw 聚类四层修复——整批弃用空矩阵崩溃+NaN 缺失行误弃用+分配补缺失+分配空批守卫（用户实测 7 万样本 shape=(0,6)） |
-| 1584 | 2026-12-04 | `20c0d0c2` | feat | feat(annotation): 弱监督=否自动任务标签列名称可选改名——不再全部固定 anomaly（用户需求：模型不动，仅新建任务处加改名入口） |
-| 1585 | 2026-12-04 | `1dbda6aa` | fix | fix(annotation): 一次新建只落一个任务——失败按钮原位切换+向导复用守卫+后端发现守卫放宽（用户裁定：出错修改配置不再堆新任务） |
-| 1586 | 2026-12-04 | `68661c86` | fix | fix(annotation): 聚类来源切换不再新建任务——配置原位更新+同任务重生成预览（用户反馈重复任务堆积）。来源卡片切换改 switchClusterSource：已有发现任务时 PUT configuration 原位更新 cluster_source（name/visible_columns/instructions 保持原值），任务返回新 config_hash 后回到「生成聚类预览」在【同一任务】上重新生成预览；无预览 ID 时（来源刚切换/上次失败）渲染同任务重新生成按钮；预览运行中与更新中禁用切换。向导 56 过、tsc 零错误，台账同步 |
-| 1587 | 2026-12-04 | `1ffcf5c0` | fix | fix(annotation): 簇发现预览空标签契约下的模型输出阶段根修——先聚类后定义标签的设计里，发现阶段任务快照的标签 schema 本就为空（columns=[]），而策略应用的模型输出阶段对空契约取目标键得 () → 期望形状 (n, 0) 与任何预测都不匹配 → MODEL_OUTPUT_INVALID 必现（用户实测：无监督模型+raw 聚类在前几层修复后走到此层）。修复：_model_outputs_from_package 对空标签契约早返回逐行空输出（仅作内部来源占位，跳过逐目标键推理与形状校验），决策保持待配置；标签定义并绑定后由最终预览生成真实模型输出（该路径不受影响）。测试：相关六套件 161 过 |
-| 1588 | 2026-12-04 | `83d51e39` | fix | fix(annotation): raw 聚类三轮修复——元组解包 TypeError（诊断日志透出后抓到的真根因）。前两轮修复部署后用户重试仍报通用 CLUSTERING_FAILED（3.1 秒即失败）：诊断日志（worker traceback 透出+原始错误入预览失败信息）抓到真根因——raw 分支把单返回值的 build_weighted_clusters_streaming 当成 (artifact, payload) 元组解包 → TypeError: cannot unpack non-iterable ClusterArtifact object；聚类本身每次都成功跑完（含 248 条 ±inf 行弃用），崩在解包行被通用映射掩盖，此前多轮下游修复均在此行之后从未被真正执行验证。修复：raw 分支改单赋值，payload 由 asdict(artifact) 现做（dataclasses.asdict 导入补齐；bash heredoc 曾致 import 块重复已清理）；worker 日志透出聚类失败 traceback+原始错误追加进预览失败信息；已知错误码中文映射提为模块级 _CLUSTER_ERROR_MESSAGES 两分支共用。测试：task_state 75 过；真实栈端到端：admin API 重触发预览 → worker traceback 确认真的根因 → 修复部署后重触发验证 |
-| 1589 | 2026-12-04 | `19ee2341` | chore | chore(annotation): 预览聚类失败映射补 worker 日志 traceback 与原始错误透出（诊断用户实测通用文案掩盖问题用） |
-| 1590 | 2026-12-04 | `7921fcb5` | fix | fix(annotation): raw 聚类二轮修复——补缺失广播 bug（自身代码缺陷）+ ±inf 行弃用 + 有界查询守卫 + 来源卡片化与自动切换（用户三项反馈与实测复现）。①补缺失赋值 np.where 三元广播形状不匹配（本日早前补缺失代码自身缺陷：所有测试均用干净数据，该路径从未真正执行，潜伏至用户真实缺失数据才暴露）——改布尔掩码定位赋值；②±inf/非法行直接弃用（用户裁定：不参与聚类与分配、原始数据不动，策略层按无簇→兜底值/needs_review，与噪声同路径）：excluded_sample_ids 入档+分配阶段过滤+_frozen_cluster_ids 容忍 NULL 簇决策行；kept=0→CLUSTER_INPUT_INVALID、kept<3→CLUSTER_TOO_FEW_ROWS（全不可用明确报错让用户换数据）；③ClusterArtifact 新增 excluded_sample_ids 与 imputation 字段（asdict 入档+payload 解析回读）；④_source_rows_for_sample_ids 归一化列表形态 values（用户通用聚类失败的最早根因：该数据版本样本值按 schema 列序数组存储，下游全按列名字典消费）；⑤schema 查询加防御性 LIMIT(1000)（有界查询守卫要求）；⑥来源两选项卡片化（边框高亮+✓+描述），错误按钮自动切到 raw。测试：五套件 130 过+±inf 弃用回归用例；真实栈端到端复现通过后回填 |
-| 1591 | 2026-12-04 | `c3d4213e` | docs | docs(plan): 登记 temp_test 历史产物清理——扫描降噪 340→60，真仓基准不变 |
-| 1592 | 2026-12-04 | `f134b3a2` | docs | docs(plan): 深扫两条遗留收口——temp_test 排除无仓库侧配置点；离线 advisory 匹配经独立证据判定不跟进 |
-| 1593 | 2026-12-04 | `3e36f671` | docs | docs(plan): 登记 Mimosa 完整深扫复核结论——scanner_enobufs 积压清偿，无新真缺口 |
-| 1594 | 2026-12-04 | `74fb3790` | docs | docs(plan): 登记全量 CI 收敛——run 47142861552 六 job 全绿 @ 4a0c1ea6 |
-| 1595 | 2026-12-03 | `4a0c1ea6` | fix | fix(test): test_ci_workflow 第三处合同版本钉子同口径刷新 7.18.7 |
-| 1596 | 2026-12-03 | `3af7deec` | fix | fix(security): react-router 豁免合同锚点刷新 7.18.7——week12_security_gates 双真实一致性用例根修 |
-| 1597 | 2026-12-03 | `9bdd2c90` | fix | fix(security): react-router-dom 7.18.7 + ws 8.23.1 清零前端 HIGH——Security 门最后一门修复 |
-| 1598 | 2026-12-03 | `a31cac0f` | fix | fix(test): 补登记 test_cluster_feature_replay 入 week_manifest——Quality 双平台 manifest 门禁根修 |
-| 1599 | 2026-12-03 | `fd4d69f5` | fix | fix(test): 补齐 1458c06b 漏网的第三个 task_state_api 用例 cluster_source 声明——Quality 双平台齐挂根修 |
-| 1600 | 2026-12-03 | `8a72749a` | fix | fix(docker): 恢复 inference/tensorboard 被 14ae969d 回退误伤的 RUN 行——experiment 构建失败根修 |
-| 1601 | 2026-12-03 | `d3e088ef` | fix | fix(annotation): 流式聚类缺失值列中位数补齐+单遍内存化——raw 聚类 CLUSTER_INPUT_INVALID 真因（全量复现：前 2500 行正常，后续批次源数据数值列存在缺失 None/脏值→NaN→isfinite 判 INPUT_INVALID；50 行冒烟未命中因缺失分布在更深批次）。重写 build_weighted_clusters_streaming 为单遍内存化：batches 只迭代一次，每批容忍矩阵（to_numeric coerce）与 sample_ids 驻留内存，nanmedian 列中位数补缺失（全 NaN 列兜底 0），两遍加权处理走内存矩阵不再重复读库；缺列仍 fail-closed 报 CLUSTER_FEATURE_MISSING。测试：streaming 用例断言放宽为单次迭代，五套件 130 过 |
-| 1602 | 2026-12-03 | `1458c06b` | fix | fix(annotation): raw 聚类真实数据修复（列表形态 values 归一+标识列剔除）+ 聚类来源卡片化与自动切换（用户三项反馈）。①选择「原始数据列」聚类报通用 CLUSTERING_FAILED——真因：该数据版本样本 values 按 schema 列序数组存储（非列名字典），聚类批次帧 from_dict 直接 AttributeError 被通用文案掩盖；且数值列筛选混入 ID(主键) 等标识列（行行不同毒害距离聚类）。修复：新增 _cluster_batch_frame（values 兼容列名字典/列序数组两形态，数组按 schema 列名 zip 归一）+ 标识列名正则剔除（^ID(、主键、序号、编号、时间戳），raw/model 两分支统一走归一化帧，AttributeError 补入捕获；默认 cluster_source 改 raw（用户裁定）。②来源两选项改卡片式（边框高亮选中态+✓+各自描述）。③「切换聚类特征来源并重新创建」自动切到 raw。测试：task_state 两用例补显式 cluster_source=model（模型模式意图），strategies 增 raw 模式与 fail-closed 用例——相关四套件 124 过 |
-| 1603 | 2026-12-03 | `14ae969d` | fix | fix(security): trivy 豁免合同补 openssl 两包 + Dockerfile pin 回退 16.14-r1（Security 门禁转绿） |
-| 1604 | 2026-12-03 | `448be1a7` | fix | fix(docker): CVE 升级层改单条 RUN 续行形态——experiment 构建解析失败根修（dockerfile parse error line 17: unknown instruction: if——独立 if/then/fi 块非 Dockerfile 指令；CI run 47060423369 Build experiment services 实证） |
-| 1605 | 2026-12-03 | `0ef34d85` | fix | fix(docker): 四镜像定点升级 openssl/postgresql-client 修 trivy HIGH——Security 门禁转绿 |
-| 1606 | 2026-12-03 | `abfa6c86` | fix | fix(annotation): 向导发现预览分状态渲染——假进度/无效重试/无重置入口三修（用户实测）。失败/取消的预览曾渲染成「生成中+已耗时+进度条」假运行态（占位符只排除 completed/ready，未排除 failed/cancelled；失败处理器把 progress 保底抬到 ≥10 更像真进度）：改为分状态 IIFE 渲染——仅 queued/running 显示运行态，failed/cancelled 显示失败信息块，completed/ready 显示簇预览与策略编辑器；FEATURE_IMPORTANCE_UNAVAILABLE 为永久性配置错误不再提供重试按钮，改「切换聚类特征来源并重新创建」（复位 discovery 状态，用户改选来源后创建新任务）；「聚类特征来源」从下拉改 Segmented 平铺互斥单选（两选项常驻可见），切换即复位发现状态；发现轮询错误显示优先 message（中文明细透出）。测试：向导 56 过；解析 0 诊断（completed 块恢复曾丢 fragment 闭合致全文件结构错，已修复），双端 tsc 零错误 |
-| 1607 | 2026-12-03 | `7822563f` | feat | feat(annotation): 聚类特征来源可选——默认原始数据列聚类，模型特征空间转可选项（用户裁定：无监督模型没有特征重要性，直接提示不能使用特征重要性聚类，不静默造权重）。①configuration.cluster_source：raw（默认，源数据数值列≥2 等权直接聚类，不依赖模型，build_weighted_clusters_streaming 支持 model=None+hint=uniform 快路径）/model（模型特征空间+重放+重要性加权，模型无重要性向量前置快失败并中文化已知错误码透出）；②向导新增「聚类特征来源」下拉（默认原始数据列，选项含两模式语义说明），发现轮询错误显示优先 message；③决策链路走冻结发现工件按工件权重，零改动。测试：strategies 新增 raw 模式 model=None 等权聚类与无向量模型 fail-closed 两用例（早前的等权兜底用例按用户裁定替换），strategies/replay/task_state 119 过、向导 56 过，双端 tsc 零错误 |
-| 1608 | 2026-12-03 | `22665766` | fix | fix(annotation): 无监督模型聚类重要性等权兜底——FEATURE_IMPORTANCE_UNAVAILABLE 语义细化（用户实测：特征重放修复后新自动任务又报此错）。根因：无监督冠军无 feature_importances_/coef_，置换重要性因 predict 对置换不敏感退化全零，归一化 sum<=0 抛错。修复：流式与非流式两条聚类路径统一——等权兜底（importance_method=uniform 如实入档）仅限「模型根本没有重要性向量」的无监督模型；自带向量但退化（全零）维持 fail-closed 不造权重（既有决策用例保留仍过），以 estimator 是否具有重要性属性区分。测试：新增无向量模型→uniform 等权回归用例，strategies/replay/umap 四套件 54 过 |
-| 1609 | 2026-12-03 | `cf7d4468` | fix | fix(annotation): 预览发现阶段流式聚类补特征重放——新自动任务 CLUSTER_FEATURE_MISSING 真因（用户实测复现）。2026-12-02 的修复只补了策略决策路径（_replay_feature_rows），预览「发现阶段」的流式聚类（build_streaming_cluster_artifact_from_package）批次帧没接重放——开启聚类的自动任务在原始数据缺 S2 生成列时 0.1 秒即失败（未走到重放）。修复：抽帧级重放助手 _replay_feature_frame（同冠军特征脚本同沙箱重放；产物须行数一致+特征列齐全+可数值化，失败/无脚本/无缺列原样返回保留真实报错），_replay_feature_rows 改为委托并保留两条快路径（无缺列/无脚本原对象透传），预览任务的 cluster_source_batches 批次帧统一过重放。测试：新增 test_cluster_feature_replay 四用例（重放补齐/列齐全不执行/失败原样返回/无脚本原样返回），replay+strategies 47 过 |
-| 1610 | 2026-12-03 | `363a2a13` | fix | fix(annotation): 回传冻结幂等根修——重投/恢复重派并发冻结不再 UNIQUE 崩溃（70087 样本任务实测复现）。用户发起回传后冻结操作两次失败：worker 日志证实同一 durable operation 被两个 delivery 并发执行（recovery 重派与投递积压叠加），两执行者同时冻结同一批次，页插入撞 uq_annotation_return_batch_sample 唯一键，批次卡 pending 无法验收。修复：①冻结页 IntegrityError 捕获——回退本页后重跑验证复用（已冻结行同修订同值即跳过、不一致仍报 FROZEN_REVISION_CONFLICT），与既有 retry 复用不可变行设计闭环；②页内重复样本行守卫（seen_in_page 集合）。测试：新增并发冻结行复用回归用例（预置已冻结行→冻结完成行数正确 operation completed），验收+并发套件 53 过 |
-| 1611 | 2026-12-03 | `d5aeb967` | fix | fix(e2e): 门户健康度断言同步 2026-12-02 假绿纠偏新口径——label 改 model_id 后无「· 已配置」尾缀，断言改『大模型 deepseek-chat』（并行提交 aa46f53f/1da496d5 只跑过轻量门禁，Chromium 旧断言首次全量暴露） |
-| 1612 | 2026-12-03 | `8946c882` | feat | feat(annotation): 验收数据列名改用标签名称 + 确认/回传大任务性能根修与进行中反馈。①列名语义反转（用户裁定，反转 84d20769 口径）：验收生成数据版本物理列名=快照 display_name（缺失回落 machine_key 兼容旧快照），DatasetSchemaColumn 与样本值键一致改写；标签名称重复与源列同名异型 fail-closed（RETURN_LABEL_COLUMN_NAME_CONFLICT/TYPE_MISMATCH，同型同名=原位覆盖）；导出 plan 增 physical_name、值按物理名读取，renames API 键保持 machine_key，中文列名未改名导出强制拦截（EXPORT_LABEL_NAME_REQUIRED）；手动任务来源列预填改按 display_name 匹配（恢复被打断的特性）；标签名称唯一性双端校验（pydantic 422 + 编辑器拦截）。②性能根修：confirm_assignment/_validate_assignment_for_return/_refresh_global_annotation_state 三处逐样本查询改分片元组 IN 集合查询（_batch_current_labels/_batch_confirmed_sample_ids/_batch_revision_ids），7 万样本确认/回传从分钟级到秒级，语义零变化。③进行中反馈：门户确认/回传按钮忙碌禁用+秒数提示防重复点击；平台向导聚类/预览运行态加已耗时+进度百分比+进度条（独立组件避免整页重渲染）。测试：验收 22+标注八套件 200+schema API 19 过（新增中文名冲突/快照重名/重复 display_name 422 三用例），门户 62+向导 65 过，双端 tsc 零错误 |
-| 1613 | 2026-12-03 | `c8f99164` | feat | feat(annotation): 验收数据列名改用标签名称 + 确认/回传大任务性能根修与进行中反馈。①列名语义反转（用户裁定，反转 84d20769 口径）：验收生成数据版本物理列名=快照 display_name（缺失回落 machine_key 兼容旧快照），DatasetSchemaColumn 与样本值键一致改写；标签名称重复与源列同名异型 fail-closed（RETURN_LABEL_COLUMN_NAME_CONFLICT/TYPE_MISMATCH，同型同名=原位覆盖）；导出 plan 增 physical_name、值按物理名读取，renames API 键保持 machine_key，中文列名未改名导出强制拦截（EXPORT_LABEL_NAME_REQUIRED）；手动任务来源列预填改按 display_name 匹配（恢复被打断的特性）；标签名称唯一性双端校验（pydantic 422 + 编辑器拦截）。②性能根修：confirm_assignment/_validate_assignment_for_return/_refresh_global_annotation_state 三处逐样本查询改分片元组 IN 集合查询（_batch_current_labels/_batch_confirmed_sample_ids/_batch_revision_ids），7 万样本确认/回传从分钟级到秒级，语义零变化。③进行中反馈：门户确认/回传按钮忙碌禁用+秒数提示防重复点击；平台向导聚类/预览运行态加已耗时+进度百分比+进度条（独立组件避免整页重渲染）。测试：验收 22+标注八套件 200+schema API 19 过（新增中文名冲突/快照重名/重复 display_name 422 三用例），门户 62+向导 65 过，双端 tsc 零错误 |
-| 1614 | 2026-12-03 | `e87acf6f` | feat | feat(annotation): 通用自动标注创建向导补「特征工程」标注（用户实测：昨天的提示加在了页面内另一套点焊质量配置区，截图的「新建自动标注任务」向导没有提示）——/annotation-model-versions 列表逐版本回查源工件 metadata 的 feature_script（与 generic 执行链重放读取同源，执行侧重放已由 869 行段覆盖）新增 feature_engineering 标记批量一次查询；前端 generic 向导「已启用模型版本」下拉选中智能体模型时蓝色提示+选项尾缀「· 特征工程」；栈内实测 agent-s3-e5c0d43a 四版本 fe=True / automl-job 引擎模型 fe=False；annotations 相关 51 用例+前端 tsc 0 错+DataAnnotationPage/models 65 用例全绿，backend/frontend 已重建部署 |
-| 1615 | 2026-12-03 | `9c5f46b9` | docs | docs(content): 手册/帮助新鲜度更新 + 平台账号口令全量清理（用户指令） |
-| 1616 | 2026-12-03 | `b4f329a5` | feat | feat(frontend): 帮助/审批中心重设计与主平台统一 + 返回主平台操作 |
-| 1617 | 2026-12-03 | `aa46f53f` | fix | fix(llm): 大模型管理左侧供应商圆点跟随启用开关（用户实测截图反馈：开关开着圆点仍是黄色）——圆点语义改为「开且已配 Key=绿（可调用）/已停用或配置不完整=黄/无档案=灰」，此前绿色只给含平台默认档案的供应商，开着开关也显示黄；悬停提示同步细分（默认在用/已启用/已停用/已配置/未配置）；开但缺 Key 保持黄不误导成可用；gateway 页 7 用例+tsc 全绿，frontend 已重建部署 |
-| 1618 | 2026-12-03 | `a207a210` | feat | feat(annotation): 自动标注配置页标注「会自动做特征工程」（用户需求：选智能体模型时页面可见提示）——/spot-weld/models 列表逐模型回查工件 metadata 的 feature_script（与消费路径 load_registered_annotation_model 同一事实源，不双源漂移）新增 feature_engineering 布尔标记，批量一次查询；前端两处展示：①第一步模型下拉选中智能体模型时蓝色提示「特征工程已随模型保存，创建后自动按训练时特征加工所选数据（缺特征列也能直接用）」+下拉选项尾缀「· 特征工程」②第二步已选模型摘要下方同款提示；栈内实测标记准确：agent-s3-e5c0d43a 四版本 True / 服务化铸造（引擎重铸，按原始列训练）False；前端 tsc 0 错+spotWeldQuality 6 用例+后端 annotation API 5 用例过，backend/frontend 已重建部署 |
-| 1619 | 2026-12-02 | `fb6c7f3d` | fix | fix(annotation): 弱监督聚类路径特征重放补齐——聚类在模型特征空间进行，原始数据缺生成列曾直接 CLUSTER_FEATURE_MISSING（用户实测「输入列不对」）；_replay_feature_rows 按随冠军工件的特征脚本同沙箱重放补齐（行数一致+特征列齐全+可数值化，失败透传保留真实报错），与模型输出路径同口径；如实登记组合约束：无监督冠军无特征重要性向量，聚类模式仍报 FEATURE_IMPORTANCE_UNAVAILABLE（弱监督聚类配监督平台模型/冠军配原始输出模式）；策略族 38 passed |
-| 1620 | 2026-12-02 | `5b4207ee` | fix | fix(quality): 注册模型加载 DISTINCT 在 PG 上崩（自动标注创建失败真因，任务 agent-s3-e5c0d43a 实测）——load_registered_quality_model/annotation_model 两处 join 后 .distinct().one_or_none() 把 model_libraries 整行（metrics/params/tags JSON 列）拉进等值去重，PostgreSQL json 类型无等值运算符直接 UndefinedFunction 崩（SQLite 无此差异测不出，用户实测=弱监督自动标注创建恒失败）；改两段查询（先 distinct 查 id 再取整行）；栈内真实 PG HTTP 复现全链验证：validate(weak_supervision+规则) 200 通过且特征工程重放生效（原始 17 列数据→S2 脚本重放产出 18 特征列——昨日修复的「模型+特征工程一体加载」本就正确，只是被这个 distinct 崩挡在门口）；排查其余 8 处 distinct 均单列/无 JSON 列安全；补源码级防回归断言（禁整行 distinct 模式），replay 5 用例全绿 |
-| 1621 | 2026-12-02 | `20c702ac` | fix | fix(agent): 无监督一键服务化 error_classes 兜底 + 部署注册去向可见（任务 e5c0d43a 实测两问题）——①无监督配方 target_semantics 恒空（无目标列）→ derive_error_classes 推导失败直接 raise「cannot derive error classes」阻断第③步：闭环对 anomaly 部署的报警判定走标定阈值（§6.6A）不消费 error_classes，取单一占位类 [anomaly] 满足闭环配置非空约束与阈值法对比回退口径；仅配方确属无监督时兜底，监督配方缺语义保持 fail-closed（不静默造类误导回流分类）；②第②步部署链本就同步注册（agent-s3-{run[:8]}+版本+批准，实测该任务 agent-s3-e5c0d43a 已有 4 版全 approved）但名字只在注册模型页可猜——s3_deploy 落 meta 记注册模型名/版本号，cast-deployment current/start deployed 态返回 registered 字段（meta 未记的旧部署从部署版本反查兜底），前端第②步完成文案展示「已同步注册模型「名」（版本 N，可在算法平台→注册模型查看）」；补 2 用例（无监督占位类/监督缺语义 fail-closed），servitize 19+cast/loop 54 全绿，前端 tsc 0 错+agent 两页 10 用例过，操作手册同步 |
-| 1622 | 2026-12-02 | `33cb88f7` | fix | fix(portal): 批量面板多必填列死锁根修——用户实测反馈。旧版「标签列」下拉每次只能批量一个标签列，但落库校验要求所有必填列齐全：对未标注样本填 A 列报 B 列必填、填 B 列报 A 列必填，批量在空样本上永远无法应用。改为每个标签列各一个选择器（默认「不修改」，枚举列下拉仍按映射文本显示），可逐列设置后一次应用；applyBatch 逐列合并（留空列与覆盖关闭时已有合法值的列保留样本原值，全跳过的样本不入清单），完整性校验语义不变；覆盖确认对话框逐列列出写入值；面板说明性文字按用户要求移除。测试：7 处旧用例迁移逐列 aria-label + 新增死锁回归（两必填列一次写入）与部分列保留原值两用例，门户 16 文件 145 通过 |
-| 1623 | 2026-12-02 | `a58b4f6f` | fix | fix(annotation): 标签映射交互重设计——用户实测四反馈。①开关对号跑到右上角：复选框被通用 input 样式撑成 34px 大方块+双层 label 挤压——checkbox 独立样式（16px、accent-color）+单层 label 紧跟文字；②「（空）」空白映射对：空占位枚举值也生成映射行——空值不再出映射行，全空时显示引导提示；③「新增」按钮点击无效：该按钮在全部标签值都有映射对时是禁用态但无视觉反馈——整组「删除/新增映射对」机制退役（清空映射文本=不映射，语义等价且更直白）；④映射对横向 flex-wrap 挤成一团分不清配对——改为每对独占一行（标签值 → 映射文本，行卡片化纵向堆叠）。枚举值改名迁移/删除清键/切范围关映射/保存归一化语义不变。台账与平台说明文档同步。前端全量 108 文件 681 通过 |
-| 1624 | 2026-12-02 | `18735708` | feat | feat(annotation): 标签映射升级为映射对编辑器——接续 84d20769 遗留未提交的 UI 改版。每枚举值自动成对出现（左=标签值只读、右=映射文本输入）；可删除单组映射对（枚举值保留、映射键清掉、门户回落显示原值），「新增」按钮补回（全部枚举值都有映射对时禁用）；枚举值改名→映射对左侧与映射键同步迁移，删枚举值→其映射对一并消失，切到范围约束→关闭映射；mapping_rows 仅编辑器 UI 态不下发后端；契约预填列不带映射初始值。上一会话该文件解析报错（TS1005）经整体重写消除：删除/新增/迁移逻辑抽为组件外纯辅助函数，JSX 只留单行表达式。台账与平台说明文档同步。前端全量 108 文件 682 通过 |
-| 1625 | 2026-12-02 | `84d20769` | feat | feat(annotation): 标签列机器键固定 + 「标签映射」显示层（手动/自动统一，用户需求）。①机器键固定按序生成 label-1/label-2…，不再随「标签名称」修改而变化（它是数据集列名与训练用标识，不能中文）；标签名称自由填写，任务与标注员门户展示该名称。②「列说明」上方新增列级「标签映射」开关（默认开启，仅枚举约束列）：每个枚举值可填一个更易识别的显示文本（可用中文），标注员门户的选项/批量下拉按映射文本显示、点选与保存仍是枚举值本身——映射只方便标注，不参与训练。后端：LabelColumnCreate.enum_mappings 校验（键须在枚举值内/非空/≤64 字符/范围列禁用）+ LabelColumn.enum_mappings JSON（迁移 20261202_119）+ label_schema_snapshot 与 get_label_schema 下发。门户：SampleStream 选项/批量下拉按映射显示、指南按「原值（映射）」列对照（enumDisplayText 辅助）。编辑器：枚举值改名→映射键迁移、删行→清键、切范围→关映射、保存时映射随枚举值归一化迁移。测试：后端映射校验/落库/冻结快照、编辑器映射编辑/迁移/关闭、门户映射显示与点选传原值 |
-| 1626 | 2026-12-02 | `b1839a7e` | test | test(agent): 泛化门禁桥断言翻转到异步化新架构——_deploy_s3_champion 迁出 agent_extras 后 AST 断言改三查（迁出函数不得残留=迁移回退检测/s3_deploy.deploy_s3_champion 存在且 return 后无死代码/celery 任务模块引用部署服务=异步链可达），原 2026-11-09 死代码缺陷史断言语义保留；CI run 46784319359 两平台同根因 |
-| 1627 | 2026-12-02 | `c6f0518c` | style | style(portal): 标注工作区枚举选项按钮去掉序号徽标——按钮只显示标签值（用户反馈数字序号与 0/1 这类标签值易混淆）；键盘数字 1-9 快捷选择保留（F1 帮助仍有说明），提示文案改为「按键盘数字 1-9 可快速选择对应选项」，容器 title 同步；测试改为断言按钮可见文本仅标签值+新提示 |
-| 1628 | 2026-12-02 | `99fa7cd8` | fix | fix(portal): 标注员门户登录 429 根修——sidecar 透传真实 IP + 门户独立限流容量。根因两层：①sidecar httpx 转发 login/register 不带任何头，主后端 client_ip() 只能看到 annotator 容器内网 IP，全体门户用户共享同一个限流桶（A-06 防「一人锁全站」的设计在门户链路被旁路）；②门户 IP 桶沿用平台口径 5 次/15min 且成败都计数，班组同一天然出口 IP 下几次登录就锁死整个门户。修复：①sidecar login/register 透传 X-Forwarded-For/X-Real-IP（nginx 8443 已还原，主后端对可信内网代理校验采用）；②配置新增 portal_login_ip_rate_limit_capacity（默认 30/15min，env PORTAL_LOGIN_IP_RATE_LIMIT_CAPACITY 可调），门户 IP 维度独立键独立容量，账号维度仍按平台口径 10/15min 防爆破。附带根修：annotator-frontend nginx proxy_pass 静态解析在 annotator 容器重建换 IP 后全站 502——照主前端 854e7e0c 模式改 resolver 127.0.0.11+变量 $annotator_upstream（真实栈实测强制换 IP .11→.16 全程可达自愈）。测试：sidecar login/register XFF 透传断言、后端门户限流独立容量+成功登录计数两用例（TestClient peer 非合法 IP 不采用 XFF，跨来源隔离由 client_ip 契约保证并真实栈验证）；真实验证：注册→激活→连错 6 次全部 401（旧配置第 5 次即 429）→正确口令 200 |
-| 1629 | 2026-12-02 | `6f4c30c8` | docs | docs(plan): Mimosa 完整审计重跑结论登记——seal 352fa2cd，334 findings 甄别无新增真缺口（噪音族 270+/既有形态/密封工件既有接受），scanner_enobufs 已由完整深扫补齐 |
-| 1630 | 2026-12-02 | `cf2b2cde` | fix | fix(agent): 两项遗留根修——②predict 500：通用 skl2onnx 转换的 probabilities/label 端口每行为向量（平台融合图为标量），标量化处理（单元素=decision_function 取负/多元素和≈1=类概率取首列 P(异常)）+向量量纲与标定阈值不可比改走 label 端口回退+归因同口径；①cast-deployment 段错误=部署链挪 celery worker（uvicorn 现场三次确定性崩、探针全通根因未定位——隔离即根治）：s3_deploy 服务模块+新任务+POST 入队返 queued+GET current 上报 running/failed+前端轮询续接；真 HTTP 全链验证 queued→21s→deployed→predict 200 联合过；幂等三补（模型模块路径/同名注册模型复用/部署名后缀）；推理 17+前端组件 200 passed |
-| 1631 | 2026-12-02 | `3739ec7a` | style | style(frontend): 门户 hero 状态胶囊改回竖排右对齐（用户裁定竖排形态）——列内 gap 6px、右对齐 flex-end，高度 121→144px 仍远小于初版 185，对齐与真实状态口径不变 |
-| 1632 | 2026-12-02 | `1da496d5` | fix | fix(frontend): 门户大模型状态胶囊假绿纠偏——只认 enabled!==false 的档案（enabled 已随供应商开关联动），全停用显黄点「不可用（全部已停用）」而非取第一个档案标绿（用户实测：停用 deepseek-flash+关闭供应商后仍假绿）；健康度面板行同步 warn 口径；新增全停用态用例，门户 8 用例全绿 |
-| 1633 | 2026-12-02 | `b1ec7be7` | style | style(frontend): 门户 hero 压矮——padding 26/16、标题 26→21px、说明与 overline 收紧、三枚状态胶囊竖排改横排（右列不再撑高），实测高度 185→121px，对齐与内容不变；门户 7 用例不受影响 |
-| 1634 | 2026-12-02 | `3e826568` | fix | fix(frontend): 门户 hero 左右凸出对齐修复——缺 box-sizing:border-box，max-width:1200 的内容盒加上 padding 56+边框 2 实宽 1258，左右各凸出下方区块 ~29px（用户反馈对齐问题根因）；补 border-box 后三区块（hero/快捷栏/卡片区）实测 left:116/right:1316/width:1200 完全对齐；门户 7 用例全绿 |
-| 1635 | 2026-12-01 | `d91b4a8e` | docs | docs(plan): 全流程终态——监督任务 completed（LightGBM AUC 0.9891/F1 0.9552/召回 0.9074，自动标注数据闭环产出高质量监督模型）；遗留登记：cast-deployment HTTP 段错误 P1 + 智能体冠军部署在线 predict 500（serving 层 IF ONNX 形状处理，自动标注链不受影响） |
-| 1636 | 2026-12-01 | `33bccdbe` | docs | docs(plan): 全流程贯通台账——无监督 e5c0d43a accepted（门禁放宽首例受益）→固化 04f93ea3→部署 280318e5/953f4d1d（cast-deployment HTTP 段错误 P1 立案，探针完成+幂等锚定）→自动标注 70087（三缺口修复）→确认回传（大任务超时放宽）→验收导出（ANALYZE 根治病态查询 4min→21s）→监督任务 249a4e13 训练中；坑清单五笔 |
-| 1637 | 2026-12-01 | `9e732e46` | fix | fix(portal): 标注门户大任务超时链路放宽——annotator-frontend nginx /portal/ 补 600s 读写超时（默认 60s 对数万样本级确认/回传致 504，服务端实际持续处理）；sidecar 内部调用超时 compose 缺省 600s（ANNOTATOR_INTERNAL_TIMEOUT_SECONDS）；台账登记 7 万样本确认纯 Python 逐样本校验约 7 分钟的实测形态与异步化留项 |
-| 1638 | 2026-12-01 | `e9583dc8` | fix | fix(annotation): 智能体冠军→自动标注链三处补齐——①创建校验放行随身特征脚本的可重放模型（数据集缺生成列不再硬拦 MODEL_INPUT_MISSING，执行期 annotation_feature_frame 既有验收兜底）；②预览链从 feature_schema 合成特征列合同+注入工件 metadata 特征脚本+缺列同沙箱重放（冠军 bundle 无 input_contract 键曾恒 MODEL_CONTRACT_INVALID）；③重放产物 RangeIndex 还原为预览样本键（否则输出键变 0/1/2 预览逐样本 miss MODEL_OUTPUT_INVALID）；流程实测推进：创建→预览完成 70087 样本/0 待复核；相关族 153+41 passed |
-| 1639 | 2026-12-01 | `665f46dc` | feat | feat(frontend): 首页门户重设计——hero 升级渐变横幅卡（日期 overline+大标题问候+slogan+三枚带状态点的服务状态胶囊）；快捷栏改 1 主 4 次（新建智能体建模任务蓝色渐变主按钮）；中心卡重造（顶部主题色带 --v2-band 变量/40px 图标/chips 限 4+「+N」追加/stat 徽章化/悬停显形进入）；末卡落单横条版式修复 4+1 布局右侧空缺；公告与健康度列表行样式；测试合同全保留（7 用例适配 deepseek-chat 双处展示），全量 675 passed+tsc 0 错 |
-| 1640 | 2026-12-01 | `9e0264c9` | fix | fix(agent): LLM 网络调用前强制提交事务——S2 阶段写状态后未提交即进分钟级 LLM 调用，事务跨网络调用打开持有 audit_chain_state 行锁，全平台带审计写的 POST（登录/回传/确认）在锁后排队冻死（任务 e0aa24ac 实证：事务 idle 6 分钟，pg_stat_activity 6 会话 Lock 排队；此前回传 14s 慢/确认 502/uvicorn 零访问日志同根因）；修=run_s1/s2/s4 三处调用入口先 commit（阶段进度先持久附带崩溃安全收益）；runner 19 passed |
-| 1641 | 2026-12-01 | `221466e7` | feat | feat(agent): 特征工程可追溯与消费侧强制加载——智能体模型的输入是 S2 特征工程后的表，四条消费链「模型+特征工程」一体加载闭环（用户反馈：自动标注/闭环/编排用智能体模型必须带特征工程，否则原始数据缺生成列报「输入列不对」）——①S3 全量重放成功后特征表落盘为 dataset 工件（source=agent_features 不受内部归一化过滤、metadata 带全量列 schema/生成列/剔除列/定稿脚本/row_count，项目数据集列表直接可选；含标签列 S2 输出原样；失败不阻断留痕 feature_dataset_note；无归属项目跳过留痕），新建自动建模任务选中即带出真实列 schema，根治「AutoML input columns are missing」；②S3 档案 rounds.s3.feature_dataset + memory 指针 + 前端档案面板「特征表工件」行展示；③S3 冠军工件 metadata 随身 feature_script→注册透传版本 conversion_metadata→自动标注 load_registered_annotation_model 塞 bundle→annotation_feature_frame 缺列时同沙箱重放（行数一致+特征列齐全才采纳，失败保留原报错不吞异常）——闭环/编排/服务化此前已经配方桥接，自动标注为本轮补齐；④runner 测试 harness 补冠军物化路径（trainer stub 带 champion_model+Project 挂靠，暴露此前 accepted 用例无 project 时冠军物化恒静默失败）；⑤过期断言对齐 2026-12-01 门禁放宽默认（loop_retrain 配方固化 0.85/0.03/0.8→0.65/0.06/0.6）；新模块 test_annotation_feature_replay 4 用例登记 week_manifest，runner 22+loop 52+注册/标注/导出消费链 33+前端 tsc 0 错+agent 三页 20 用例全绿 |
-| 1642 | 2026-12-01 | `b22e3d38` | fix | fix(portal): annotator sidecar 内部平台调用显式超时——httpx.AsyncClient 未传 timeout=默认 5s，回传链路（durable operation 批次创建等）实测可超 5s，sidecar ReadTimeout 后前端误报 internal portal request failed(502) 而平台侧实际已受理完成（实测 5 连点=批次 superseded 链+末批 operation completed，幂等设计正确吸收了重试风暴）；修=两处 AsyncClient 传 httpx.Timeout(ANNOTATOR_INTERNAL_TIMEOUT_SECONDS 默认 60, connect=5)；test_portal_api 31 passed |
-| 1643 | 2026-12-01 | `ce349c82` | fix | fix(anomaly): 含 NaN 列毒化合成基准根修（任务 c3cbd2fc 二段根因：标识符剔除后仍 OverflowError）——真根因=「二轴实际扭矩」列 55.6% NaN（单轴工位整批记录），min/max/quantile/std 传播 NaN → uniform(nan, nan) 报同一个「high - low range exceeds valid bounds」，与巨型数值溢出同形；①引擎无监督清洗行级 dropna 剔除不完整记录并留痕 dropped_nan_rows（不填充——中位数填充=为缺失行批量造值；推理侧仍 median_imputation，口径差异在 preprocessing 可见），38990 行剔除后 31097 行远超下限；②合成基准构造层 nan-safe（nanmin/nanmax/nanquantile/nanstd + 逐列非有限/零宽区间退化填充 + perturbation 基底只取有限行）——上游清洗失效也不崩任务；③anomaly_trainer 同口径行级剔除+留痕；补 5 用例（部分 NaN 列 uniform/全基准端到端/全 NaN 列 fence 退化/trainer 留痕/低于下限报错），anomaly 全套 86 项全绿；worker 容器内原任务路径复现验证通过，真实数据全链 ocsvm 冠军 AUC 0.9672/stability 1.0 |
-| 1644 | 2026-12-01 | `2c8d1ffa` | fix | fix(portal): 标注工作台 awaiting_return 刷新后「发起回传」永久禁用修复——confirmed 只存内存态，刷新后恒 false 而任务已是已确认待回传状态，回传按钮点不了、用户只能反复点「确认任务」被状态机正确拒绝（TASK_STATE_INVALID，awaiting_return 不允许重复确认）；修=任务加载时从 taskData.status 推导 confirmed 初值（任务视图早已返回 status 字段），确认后改标签场景由后端 ANNOTATION_NOT_READY 自动重确认兜底；另登记：用户所见 internal portal request failed=backend 镜像重建重启窗口 sidecar 502 兜底文案（瞬态非缺陷）；新用例 awaiting_return 刷新后直接可回传，标注前端 16 文件 140 passed |
-| 1645 | 2026-12-01 | `e13d1f8a` | fix | fix(anomaly): 合成异常构造数值溢出防御 + 标识符列剔除（AutoML 任务 c3cbd2fc 实测 AUTOML_FAILED「high - low range exceeds valid bounds」）——根因=数据集 ID(主键) 列 2.1e18 量级被当特征，numpy uniform 内部整数换算溢出；①引擎无监督清洗剔「标识符类列」（唯一值比例>0.98 且 absmax>1e12，留痕 identifier_like）；②_build_uniform_outliers 区间钳制 ±1e300 并逐列排序保证 low<high（防御 inf 与溢出）；③anomaly_trainer 同口径剔标识符列+留痕，纯字符串数据明确报错；补 3 用例（ID 列剔除/非数值剔除/纯字符串 ValueError） |
-| 1646 | 2026-12-01 | `ef8a074b` | fix | fix(registry): 无监督冠军注册两 bug 根修——①_registerable_items 回填 best_model.model_artifact_id 进对应族行（无监督引擎只持久化冠军一个产物、id 只在顶层 best_model，族行无产物 id → 注册恒 409/候选列表恒空/前端注册按钮不显示；回填后历史任务立即恢复可注册，产物归属校验仍由注册路径执行）；②_write_automl_registration 嵌套结构整列重建——浅拷贝+共享内层对象原地改写被 SQLAlchemy flush 判等省略 UPDATE，登记 id 从未落库（含监督任务），此前测试 expire_on_commit=False 断言内存态恒假绿；新增无监督冠军双路径回归测试含新会话重读落库断言（任务 347d16ea 用户实测：拧紧项目模型库注册成功，版本 approved+enabled） |
-| 1647 | 2026-12-01 | `e291eca3` | feat | feat(anomaly): 无监督默认门禁放宽（用户实测裁定：数据不可增，每个任务都判不合格=不可用）——①默认门禁改底线护栏：synthetic_auc 0.85→0.65、stability 0.8→0.6（只拦接近随机的完全崩坏；扰动检出低是数据特性非缺陷）；②normal_fpr 门禁改按污染率动态联动 ×3 容差（ANOMALY_ACCEPTANCE_FPR_TOLERANCE 1.5→3.0；contamination=0.001 时原 0.0015 门禁卡千分位波动，任务 417041e5 实测 0.0023 合理误报被判失败）；③S4 无监督评审提示词改观察导向——perturbation_recall 低不构成 fail（数据特性），仅 synthetic_auc<0.6 接近随机才 fail，局限如实进 hints 供人工裁决；用户显式 metric_gates 仍完全生效 |
-| 1648 | 2026-12-01 | `e38fbf6b` | fix | fix(agent): 评审保守升级转人工前物化 S3 冠军工件——verdict=escalate 且轮次耗尽转 AGENT_REVIEW_ESCALATE 时此前漏物化，人工采纳后部署报「未物化 S3 冠军模型」只能引擎重铸（任务 27b82af0 实测）；现升级时同步物化并把 artifact_id 写入升级详情（采纳后「直接部署本次模型」立即可用），物化失败不阻断升级回落引擎重铸 |
-| 1649 | 2026-12-01 | `5facb0e2` | fix | fix(agent): 无监督任务三项修复（用户实测任务 f5a79578/417041e5）——①anomaly_trainer 剔除非数值/全 NaN 列并留痕（S2 产出混入「底盘线」字符串列致 to_numpy(float) 崩溃，数值过滤必须最先做）+ 纯字符串数据明确报错；②AGENT_MAX_ROUNDS 文案精确化——区分硬门禁失败/评审打回/保守升级各轮次数量（此前统一写「均未通过硬门禁」误导归因：417041e5 实际前两轮是评审打回、末轮才是门禁）；③向导污染率参数加推荐范围提示 0.005–0.01（0.001 过严收紧误报门禁致验收易挂） |
-| 1650 | 2026-12-01 | `26a7ce8d` | fix | fix(knowledge): 检索绑定列表组内补 created_at 稳定排序键——原仅 is_system DESC 单键，非系统绑定组内顺序是 PG 堆序（无定义），总开关 PATCH 更新行后 MVCC 堆序变化导致列表位置跳变（用户实测：开启后跳到末尾/关闭后上下乱动） |
-| 1651 | 2026-12-01 | `4fdbad1b` | feat | feat(agent): 重连次数 10→30（用户裁定）——10 次对「分钟级断/通翻转」窗口偏紧；30 次×10s≈覆盖 5 分钟断窗口，叠加每次尝试自身最长 240s 超时后 1h 墙钟护栏仍兜底；连续同形态失败提前放弃规则与出口探测不变 |
-| 1652 | 2026-12-01 | `181c2a14` | feat | feat(agent): LLM 重连护栏收紧+重连状态可见——①重连次数 60→10（上游挂死形态 60 次零效果白挂 1h，用户实测「从未见一次失败后连回来」——重连仅对秒/分钟级瞬态抖动有效）；②提前放弃：连续 5 次同形态暂态失败触发一次出口探测（TCP 连上游 host:443），探测失败=环境级故障立即放弃不再挂满墙钟，探测成功=网络恢复重置计数继续；③on_retry 回调贯穿 run_s1/s2/s4→runner 写 run.memory_json.reconnect（独立 Session）；④任务详情页活动任务重连中显示黄色进行条「正在重连（第 N/10 次）」+错误摘要；测试 12 用例重写覆盖提前放弃/探测成功重置/间隔序列 |
-| 1653 | 2026-12-01 | `c0666012` | fix | fix(frontend): 质量中心处置直达 404 + 图表图例在 echarts 6 下不渲染 + KPI 卡响应式 |
-| 1654 | 2026-12-01 | `163c4db7` | fix | fix(frontend): 顶栏布局调整 + 质量管理默认落地改质量驾驶舱 |
-| 1655 | 2026-12-01 | `2c03116c` | docs | docs: 质量管理使用手册——4 组 20 页+发布治理/审计问答/标注质量/可信度面板+快速上手与 FAQ（对应 origin/main 8ac1b12f） |
+| 1517 | 2026-12-17 | `78e815f2` | fix | fix(frontend): vite 代理 key 带尾斜杠——/api-marketplace 整页加载不再被 /api 前缀吞 404 |
+| 1518 | 2026-12-17 | `c017873c` | docs | docs(plan): r21 台账回填终验六绿与 Release 发布链接 |
+| 1519 | 2026-12-16 | `436c149a` | docs | docs(plan): 台账登记执行者两项结论——run_suite 254/256(2 模块并发阻塞)+Mimosa 分诊 0 可行动高危 |
+| 1520 | 2026-12-16 | `192a660e` | docs | docs(plan): r21 台账回填三轮结论、终修提交与双资产终值 @2d39f1cc |
+| 1521 | 2026-12-16 | `2d39f1cc` | fix | fix(inference): 市场计数内存聚合+5s 后台回刷——连接池争抢终修 |
+| 1522 | 2026-12-16 | `5addfc74` | docs | docs(plan): r21 台账回填门禁二轮根因与修复提交、双资产终值 |
+| 1523 | 2026-12-16 | `832fecb5` | fix | fix(inference): 市场计数移出推理响应路径——r21 门禁 warm-inference p95 超门根修 |
+| 1524 | 2026-12-16 | `7fcfbf79` | fix | fix(e2e): model-inference 生命周期对齐 r21 现状——令牌发放迁 API 市场+存储根对齐+Close 双语+异常可诊断 |
+| 1525 | 2026-12-16 | `de6579da` | docs | docs(packaging): r21 发布前置批次——README r21 化（版本示例/迁移头 124/技能管理与帮助中心变更条目）+台账 r21 小节 |
+| 1526 | 2026-12-16 | `7671409d` | docs | docs(plan): 台账补记技能仓库二批推送与 CI 49711484595 双绿结论 |
+| 1527 | 2026-12-16 | `15cea4d9` | merge | merge: 汇合已推送的技能仓库页(3e5a9b54)与本地帮助中心/技能仓库二批(441ed710) |
+| 1528 | 2026-12-16 | `441ed710` | feat | feat(skill-repos): 二批——内置库改名「平台内置技能库」+ 自建仓重命名 + 数据标注/自动建模帮助章 |
+| 1529 | 2026-12-16 | `3987d804` | fix | fix(help): 帮助中心章节目录按板块折叠分组 + 阅读导航 + AGENTS.md 增帮助同步纪律 |
+| 1530 | 2026-12-16 | `3e5a9b54` | feat | feat(agent-skills): 技能仓库独立管理页——侧边栏「技能」分组新增「技能仓库」 |
+| 1531 | 2026-12-15 | `a92b6f1f` | docs | docs(product): 质量管理使用手册补 §12 增补（部署 ID 复制/预警色带/登录热切换/归档说明） |
+| 1532 | 2026-12-15 | `c42f4846` | docs | docs(product): 补齐五大板块使用手册并迁入质量管理手册（docs/08 六手册成套） |
+| 1533 | 2026-12-15 | `355728a4` | feat | feat(agent-skills): 自建技能仓库四期——建仓/发布目录条目/条目与仓库删除 + 界面 |
+| 1534 | 2026-12-15 | `cc06ff54` | docs | docs(agent-skills): 复审修复补记——主线 CI 转绿（49471503120）与重试轮数更正 |
+| 1535 | 2026-12-15 | `e99a06e2` | fix | fix(agent-skills): 复审修复——对话并集、直达持久化、解析告警回传、统计时机、时间格式与审计链锁 |
+| 1536 | 2026-12-15 | `ce3f29f5` | docs | docs(plan): 台账补记 docs/ 产品文档树整理与智能体中心使用手册交付批次 |
+| 1537 | 2026-12-15 | `4ea7b601` | docs | docs(agent-skills): 第二轮复审补记——主线 CI 红的根因定位、C6 定级更正与用户手册过期 |
+| 1538 | 2026-12-15 | `3771d1d1` | docs | docs(product): 智能体中心使用手册去掉「约 N 分钟」类时长估计字样 |
+| 1539 | 2026-12-15 | `309a1019` | docs | docs(agent-skills): 已安装技能运行时接入第二轮复审——登记计划偏差、实现缺陷与补做的验证 |
+| 1540 | 2026-12-15 | `87c51be1` | docs | docs(product): 追补归集根目录两份导航文档至 docs/01-项目总览 |
+| 1541 | 2026-12-15 | `5c9d2fd1` | docs | docs(agent-skills): 审核轮更正——运行时接入计划状态行对齐推送事实（origin/main=5a08ca25），补记 PG alembic check 零漂移与 run_suite 未重跑遗留 |
+| 1542 | 2026-12-15 | `11450968` | docs | docs(product): 文档树整理批次——目录导览、过期副本同步、断链修复与全树脱敏 |
+| 1543 | 2026-12-15 | `5a08ca25` | feat | feat(agent-skills): 已安装技能运行时接入——智能体任务 S1/S2 与 AI 对话可真正使用技能 |
+| 1544 | 2026-12-15 | `0b55cdf1` | test | test(agent-skills): 整包文件夹预填技能名用例改等待式断言，修 CI ubuntu 时序竞争 |
+| 1545 | 2026-12-15 | `bbdaed7b` | docs | docs(product): 新增《智能体中心使用手册》并纳入根 docs/ 产品文档树 |
+| 1546 | 2026-12-15 | `c8e8632e` | docs | docs(agent-skills): 立项「已安装技能运行时接入」实施计划（智能体任务 + AI 对话），planned 未开工 |
+| 1547 | 2026-12-15 | `b2497ddc` | docs | docs(agent-skills): 补记技能管理二期全量回归结论——255 模块全过，两个门禁模块本机超时属环境因素 |
+| 1548 | 2026-12-14 | `9fdbf1c8` | feat | feat(agent-skills): 技能管理二期——左栏栏内滚动+三栏等高，整体功能实测修复 9 项缺陷 |
+| 1549 | 2026-12-14 | `d317847b` | feat | feat(agent-skills): 智能体中心新增「已安装技能」管理面（技能仓库/文件树/在线编辑/规范校验/依赖编排） |
+| 1550 | 2026-12-14 | `5c09d723` | fix | fix(security-gate): 通知管理页参数签名误触 react-router route-action 检测致 CI 双平台 week12 挂——改名避开模式 |
+| 1551 | 2026-12-14 | `2eeef13f` | fix | fix(quality-ui): 通知管理 pageSize 受控修复 + 全平台 antd 文案随语言（es locale 路径） |
+| 1552 | 2026-12-14 | `f5c3c126` | feat | feat(notifications): 查看详细即已读 + 铃铛与通知管理状态实时一致（用户两点反馈） |
+| 1553 | 2026-12-14 | `2cba8aaa` | refactor | refactor(notifications): 通知管理页头全局批量按钮退役——与多选批量操作条冗余（用户裁定） |
+| 1554 | 2026-12-14 | `f626fbc4` | feat | feat(notifications): 通知管理页二次迭代——归属门户+筛选两项+多选批量+详情抽屉+彻底删除（用户四点反馈落地） |
+| 1555 | 2026-12-14 | `2d4d98d4` | feat | feat(notifications): 通知管理页 + 铃铛「全部删除」（用户需求：面板再补批量删除与全量管理入口） |
+| 1556 | 2026-12-14 | `c633e058` | fix | fix(security): react-router 豁免合同过期时间炸弹——夹具哨兵值+合同续期90天+同步合同期望值 |
+| 1557 | 2026-12-11 | `41f0414f` | feat | feat(market): 外部调用统一收口 API 市场——令牌/契约市场发放、v1 统计并入市场口径 |
+| 1558 | 2026-12-11 | `3bd861f9` | fix | fix(quality-ui): 预警中心列宽改百分比+处置工作台/计算资源表去强制横滚 |
+| 1559 | 2026-12-11 | `da00e615` | fix | fix(quality-ui): 预警中心表格重排——全部列进一屏，消灭右侧空白假列 |
+| 1560 | 2026-12-11 | `bbfaf658` | feat | feat(drift): 漂移报告同因合并——判定结果没变不重复落报告+severe 通知只发一次 |
+| 1561 | 2026-12-11 | `dff85261` | docs | docs(plan): 补记在线测试升级全量后端套件证据口径（94% 段 1 flake 隔离复跑通过非回归） |
+| 1562 | 2026-12-11 | `450d0c7c` | feat | feat(model-library): 在线测试抽屉升级——训练基线预填模板+特征参考范围+追溯信息落库 |
+| 1563 | 2026-12-11 | `d5ef76af` | feat | feat(frontend): 登录热切换构建版本比对——升级后已开标签页登录自动整页重载换新包（构建烙 __BUILD_ID__+产物 build-id.txt 比对，PROD only；全量 680 绿） |
+| 1564 | 2026-12-11 | `6097a645` | fix | fix(drift): 样本不足/无基线的部署跳过漂移扫描——不再落空转报告（用户质询「部署了就必须一直调用吗」） |
+| 1565 | 2026-12-11 | `9d5745c8` | docs | docs(plan): 登记合成测试项目删除——用户指令清光质量管理测试数据，项目级联删除并验证清零；可一键重建 |
+| 1566 | 2026-12-10 | `8f293b5a` | refactor | refactor(quality-ui): 预警中心颜色化严重级别 + 行级色带（用户需求：不只文字，用颜色区分严重性） |
+| 1567 | 2026-12-10 | `fdbb1c22` | feat | feat(quality-alerts): 预警同因合并语义升级——未修复跨窗口持续合并 + 触发次数驱动严重级别（用户设想落地） |
+| 1568 | 2026-12-10 | `e8b78e07` | refactor | refactor(quality-ui): 预警中心表格列重构——预警标题列给主宽度+两行截断，解决长标题竖排爆炸（用户反馈看不清） |
+| 1569 | 2026-12-10 | `dab03089` | refactor | refactor(quality-ui): 实时生产监控页工位卡重设计——信息分层解决拥挤（用户反馈看不清） |
+| 1570 | 2026-12-10 | `9f0384dc` | docs | docs(quality): 漂移告警「清了还发」的第二层根因——漂移专用直方图表漏清 + 手册清理路径补全四步 |
+| 1571 | 2026-12-10 | `1818c184` | docs | docs(quality): 演示灌数据恒定值触发漂移告警风暴的根因与清法——手册 §10 运维提醒 + 网关演示值改随机波动 |
+| 1572 | 2026-12-10 | `1a865e14` | docs | docs(development_plan): r20 重打终版字节数勘误（14951036/15996488，以 GitHub assets 为准） |
+| 1573 | 2026-12-10 | `db60fc71` | docs | docs(development_plan): r20 重打终值回填——SHA 625d4c43/991720c6 @ 199fa914、重打门禁三轮收敛实录、发布记录（首版作废） |
+| 1574 | 2026-12-10 | `199fa914` | fix | fix(app): lifespan 预热读 venv 目录改 getattr 容错——注入式最小 settings（测试缝隙）无该属性曾致 lifespan 崩（CI run 48262033487 实证） |
+| 1575 | 2026-12-09 | `3b4abfd8` | feat | feat(infra): 推理限流默认放大至 500/100每秒 + 网关 flush 窗口降 100ms（用户需求：0.5 秒延迟太长，产线每秒数百帧） |
+| 1576 | 2026-12-09 | `2fe4ce5f` | docs | docs(examples): 网关改凑批模式适配高频产线节拍（用户指出真实产线每秒数百帧）+ 实测 ~650 行/秒 |
+| 1577 | 2026-12-09 | `444f1fb2` | fix | fix(packaging): 升级路径初始口令变量未绑定崩溃——顶层显式置空绑定（set -u 严格模式，旧 .env 升级必现，现场实证） |
+| 1578 | 2026-12-09 | `f8985f00` | docs | docs(packaging): r20 重打前置批次——README 现场稳定性修复条目+台账现场缺陷二批登记（用户裁定重打 r20，旧资产作废） |
+| 1579 | 2026-12-09 | `b654aea6` | docs | docs(examples): 实时接入网关示例配置真实化——CONFIG 环境变量化 + FEATURE_MAP 对齐部署真实 11 特征列 |
+| 1580 | 2026-12-09 | `7d26aa36` | fix | fix(agent): 采纳决策补落已物化 S3 冠军工件 id 进 result_json——部署快路径读不到曾致「已随升级物化」与「验收时未物化」自相矛盾（r20 现场实证；产物按确定性命名找回） |
+| 1581 | 2026-12-09 | `d77183ea` | fix | fix(agent): 服务化部署冷 venv 超时两修——cast-deployment 超时放宽 300s+后端启动后台预热 venv（30s 全局超时先响而后端仍在执行，r20 现场实证） |
+| 1582 | 2026-12-09 | `f0bb81ab` | fix | fix(model-library): 部署信息抽屉补可复制的「部署 ID」行——外部集成必需参数此前 UI 不可见（用户实测找不到） |
+| 1583 | 2026-12-09 | `7b58e719` | docs | docs(quality): 新增实时产线数据接入示例网关 + 手册 §11 接入指南（用户需求） |
+| 1584 | 2026-12-09 | `22c7de19` | feat | feat(notifications): 通知「全部已读」一键操作（用户需求：数百条历史遗留通知逐条点不可行） |
+| 1585 | 2026-12-09 | `d32afe98` | docs | docs(quality): 手册 §2 重写为手把手首次上手教程 + FAQ Q10 通知遗留说明（用户实测反馈落地） |
+| 1586 | 2026-12-09 | `f686907d` | docs | docs(quality): 使用手册 FAQ 增 Q9——预警/处置/生产记录为何无删除（不可变设计与纠错姿势） |
+| 1587 | 2026-12-09 | `c2673ac4` | fix | fix(admin-ui): VIEW_ROUTES.admin 补 /admin/agent-audit 前缀——动作审计页侧栏缺失与顶栏高亮错位根修（用户截图实测） |
+| 1588 | 2026-12-09 | `5ea399dc` | fix | fix(admin-ui): 动作审计页对齐统一骨架——AppLayout+PageHeading（用户反馈样式与其他页面不同） |
+| 1589 | 2026-12-09 | `43daf01a` | fix | fix(runtime): venv 引导锁移入卷内根治 [Errno 13]——挂载父目录是容器内 root 属主目录，chown 卷/脚本都够不着（r20 现场实证；storage 脚本无效 hunk 回退） |
+| 1590 | 2026-12-09 | `b25017dd` | docs | docs(development_plan): 登记 r20 现场 venv 引导锁属主缺陷与修复 |
+| 1591 | 2026-12-09 | `3a6582a5` | fix | fix(packaging): 存储属主修复补 /data 卷根——venv 引导锁写父目录，root 属主致冒烟 [Errno 13] bootstrap.lock（r20 现场实证） |
+| 1592 | 2026-12-08 | `df3d32d1` | docs | docs(development_plan): r20 发布终值回填——双资产 SHA/tag/六轮门禁实录与发布记录 |
+| 1593 | 2026-12-08 | `454187cc` | docs | docs(packaging): r20 条目补 AI 对话三修（5c9e9fb1 折入） |
+| 1594 | 2026-12-08 | `5e5b146b` | docs | docs(plan): 登记三修批 CI success 收敛与 flake 判定闭环 |
+| 1595 | 2026-12-08 | `5c9e9fb1` | fix | fix(chat): AI 对话三修——附件随消息可视化/思考强度滑块白矩形/去焊接缺省提示词（用户反馈） |
+| 1596 | 2026-12-08 | `8f5a1311` | docs | docs(packaging): r20 条目补 S3 注册模型命名语义化（baee512a 折入） |
+| 1597 | 2026-12-08 | `baee512a` | feat | feat(models): 智能体 S3 注册模型命名语义化——名称带配方+算法、描述带任务类型/配方/目标列（用户反馈） |
+| 1598 | 2026-12-08 | `4f21bda1` | test | test(e2e): 两用例对齐今日两批次——agent 任务列表退役视图切换（be385c99）+数据集列表双请求路由容忍与语义互斥（32c6c9c5，本地 5/5 过） |
+| 1599 | 2026-12-08 | `99b83f32` | style | style(data): 分栏切换固定页头左置（用户要求）——视图级控制不与右侧操作组混排 |
+| 1600 | 2026-12-08 | `ba0810a1` | test | test(e2e): 聚类自动任务用例对齐卡片化向导——模型合同按需移入第二步（d8a8499a 后旧第一步控件已退役；本地真跑 7s 过） |
+| 1601 | 2026-12-08 | `32c6c9c5` | feat | feat(data): 数据管理分栏——智能体特征表专列展示（用户需求：不删但不混常规列表） |
+| 1602 | 2026-12-08 | `be385c99` | feat | feat(agent-center): 任务列表退役「AutoML」视图，只展示 Agent 运行记录（用户裁定） |
+| 1603 | 2026-12-08 | `e9d763ea` | fix | fix(ci): scheduler 补 BLAS 单线程四键对齐 worker 环境钉子（run 47961430208 双平台 Quality 失败根修） |
+| 1604 | 2026-12-08 | `dbe9fee9` | test | test(annotation): UMAP 范围提示断言对齐抽样文案——89d82e22 解锁大范围后旧「范围上限 2 万样本」文案已退役（本地全量保险抓到） |
+| 1605 | 2026-12-08 | `ab43705e` | docs | docs(packaging): r20 发布前置批次——README 版本示例/迁移头 119/三条 r20 变更条目+台账 r20 发布小节（升版口径：r19 基线保留不动） |
+| 1606 | 2026-12-08 | `ff86ebdd` | fix | fix(agent): S3 验收训练器类别编码两层守卫——高基数标识列剔除+展开列预算（任务 738e3ff5 71.8GiB OOM 根修） |
+| 1607 | 2026-12-07 | `694a1d58` | docs | docs(plan): 补记 UMAP 大范围抽样拟合活体验证结论（7 万样本 22 簇 completed） |
+| 1608 | 2026-12-07 | `89d82e22` | feat | feat(annotation): UMAP 大范围解锁（>2 万确定性抽样拟合+全量分配）+预览任务心跳线程+BLAS 单线程（用户实测 7 万样本 SCOPE_TOO_LARGE） |
+| 1609 | 2026-12-07 | `d69d07b3` | fix | fix(frontend): 耗时提示定时器 jsdom 拆除竞态防炸——CI ubuntu frontend 步骤未处理异常根修 |
+| 1610 | 2026-12-07 | `3c87b4aa` | feat | feat(annotation): 弱监督选择卡片化+统一预览进度显示（用户需求两项） |
+| 1611 | 2026-12-07 | `d8a8499a` | feat | feat(annotation): 模型与标签合同移入第二步按需出现+无模型自动簇发现任务（用户需求：raw 聚类不该被模型卡住） |
+| 1612 | 2026-12-04 | `b69ae77e` | feat | feat(annotation): 密度聚类参数可配——UMAP+HDBSCAN 五参数向导可选覆盖（用户拍板：固定参数对不同粒度数据不合理） |
+| 1613 | 2026-12-04 | `aee46909` | feat | feat(annotation): 向导簇数过多提示——UMAP+HDBSCAN 过碎预警（用户实测 121 簇问是否合理） |
+| 1614 | 2026-12-04 | `c8b6e510` | fix | fix(annotation): UMAP+HDBSCAN 发现预览四层修复+工件存储持久卷（用户实测卡 10% 后 CLUSTER_MODEL_UNAVAILABLE） |
+| 1615 | 2026-12-04 | `2bcbf705` | fix | fix(annotation): 发现预览真实进度——worker 批次进度回写+向导运行态卡片恢复（用户反馈：恒 10% 直接完成、长时间页面无进度） |
+| 1616 | 2026-12-04 | `0e98e540` | fix | fix(annotation): raw 聚类四层修复——整批弃用空矩阵崩溃+NaN 缺失行误弃用+分配补缺失+分配空批守卫（用户实测 7 万样本 shape=(0,6)） |
+| 1617 | 2026-12-04 | `20c0d0c2` | feat | feat(annotation): 弱监督=否自动任务标签列名称可选改名——不再全部固定 anomaly（用户需求：模型不动，仅新建任务处加改名入口） |
+| 1618 | 2026-12-04 | `1dbda6aa` | fix | fix(annotation): 一次新建只落一个任务——失败按钮原位切换+向导复用守卫+后端发现守卫放宽（用户裁定：出错修改配置不再堆新任务） |
+| 1619 | 2026-12-04 | `68661c86` | fix | fix(annotation): 聚类来源切换不再新建任务——配置原位更新+同任务重生成预览（用户反馈重复任务堆积）。来源卡片切换改 switchClusterSource：已有发现任务时 PUT configuration 原位更新 cluster_source（name/visible_columns/instructions 保持原值），任务返回新 config_hash 后回到「生成聚类预览」在【同一任务】上重新生成预览；无预览 ID 时（来源刚切换/上次失败）渲染同任务重新生成按钮；预览运行中与更新中禁用切换。向导 56 过、tsc 零错误，台账同步 |
+| 1620 | 2026-12-04 | `1ffcf5c0` | fix | fix(annotation): 簇发现预览空标签契约下的模型输出阶段根修——先聚类后定义标签的设计里，发现阶段任务快照的标签 schema 本就为空（columns=[]），而策略应用的模型输出阶段对空契约取目标键得 () → 期望形状 (n, 0) 与任何预测都不匹配 → MODEL_OUTPUT_INVALID 必现（用户实测：无监督模型+raw 聚类在前几层修复后走到此层）。修复：_model_outputs_from_package 对空标签契约早返回逐行空输出（仅作内部来源占位，跳过逐目标键推理与形状校验），决策保持待配置；标签定义并绑定后由最终预览生成真实模型输出（该路径不受影响）。测试：相关六套件 161 过 |
+| 1621 | 2026-12-04 | `83d51e39` | fix | fix(annotation): raw 聚类三轮修复——元组解包 TypeError（诊断日志透出后抓到的真根因）。前两轮修复部署后用户重试仍报通用 CLUSTERING_FAILED（3.1 秒即失败）：诊断日志（worker traceback 透出+原始错误入预览失败信息）抓到真根因——raw 分支把单返回值的 build_weighted_clusters_streaming 当成 (artifact, payload) 元组解包 → TypeError: cannot unpack non-iterable ClusterArtifact object；聚类本身每次都成功跑完（含 248 条 ±inf 行弃用），崩在解包行被通用映射掩盖，此前多轮下游修复均在此行之后从未被真正执行验证。修复：raw 分支改单赋值，payload 由 asdict(artifact) 现做（dataclasses.asdict 导入补齐；bash heredoc 曾致 import 块重复已清理）；worker 日志透出聚类失败 traceback+原始错误追加进预览失败信息；已知错误码中文映射提为模块级 _CLUSTER_ERROR_MESSAGES 两分支共用。测试：task_state 75 过；真实栈端到端：admin API 重触发预览 → worker traceback 确认真的根因 → 修复部署后重触发验证 |
+| 1622 | 2026-12-04 | `19ee2341` | chore | chore(annotation): 预览聚类失败映射补 worker 日志 traceback 与原始错误透出（诊断用户实测通用文案掩盖问题用） |
+| 1623 | 2026-12-04 | `7921fcb5` | fix | fix(annotation): raw 聚类二轮修复——补缺失广播 bug（自身代码缺陷）+ ±inf 行弃用 + 有界查询守卫 + 来源卡片化与自动切换（用户三项反馈与实测复现）。①补缺失赋值 np.where 三元广播形状不匹配（本日早前补缺失代码自身缺陷：所有测试均用干净数据，该路径从未真正执行，潜伏至用户真实缺失数据才暴露）——改布尔掩码定位赋值；②±inf/非法行直接弃用（用户裁定：不参与聚类与分配、原始数据不动，策略层按无簇→兜底值/needs_review，与噪声同路径）：excluded_sample_ids 入档+分配阶段过滤+_frozen_cluster_ids 容忍 NULL 簇决策行；kept=0→CLUSTER_INPUT_INVALID、kept<3→CLUSTER_TOO_FEW_ROWS（全不可用明确报错让用户换数据）；③ClusterArtifact 新增 excluded_sample_ids 与 imputation 字段（asdict 入档+payload 解析回读）；④_source_rows_for_sample_ids 归一化列表形态 values（用户通用聚类失败的最早根因：该数据版本样本值按 schema 列序数组存储，下游全按列名字典消费）；⑤schema 查询加防御性 LIMIT(1000)（有界查询守卫要求）；⑥来源两选项卡片化（边框高亮+✓+描述），错误按钮自动切到 raw。测试：五套件 130 过+±inf 弃用回归用例；真实栈端到端复现通过后回填 |
+| 1624 | 2026-12-04 | `c3d4213e` | docs | docs(plan): 登记 temp_test 历史产物清理——扫描降噪 340→60，真仓基准不变 |
+| 1625 | 2026-12-04 | `f134b3a2` | docs | docs(plan): 深扫两条遗留收口——temp_test 排除无仓库侧配置点；离线 advisory 匹配经独立证据判定不跟进 |
+| 1626 | 2026-12-04 | `3e36f671` | docs | docs(plan): 登记 Mimosa 完整深扫复核结论——scanner_enobufs 积压清偿，无新真缺口 |
+| 1627 | 2026-12-04 | `74fb3790` | docs | docs(plan): 登记全量 CI 收敛——run 47142861552 六 job 全绿 @ 4a0c1ea6 |
+| 1628 | 2026-12-03 | `4a0c1ea6` | fix | fix(test): test_ci_workflow 第三处合同版本钉子同口径刷新 7.18.7 |
+| 1629 | 2026-12-03 | `3af7deec` | fix | fix(security): react-router 豁免合同锚点刷新 7.18.7——week12_security_gates 双真实一致性用例根修 |
+| 1630 | 2026-12-03 | `9bdd2c90` | fix | fix(security): react-router-dom 7.18.7 + ws 8.23.1 清零前端 HIGH——Security 门最后一门修复 |
+| 1631 | 2026-12-03 | `a31cac0f` | fix | fix(test): 补登记 test_cluster_feature_replay 入 week_manifest——Quality 双平台 manifest 门禁根修 |
+| 1632 | 2026-12-03 | `fd4d69f5` | fix | fix(test): 补齐 1458c06b 漏网的第三个 task_state_api 用例 cluster_source 声明——Quality 双平台齐挂根修 |
+| 1633 | 2026-12-03 | `8a72749a` | fix | fix(docker): 恢复 inference/tensorboard 被 14ae969d 回退误伤的 RUN 行——experiment 构建失败根修 |
+| 1634 | 2026-12-03 | `d3e088ef` | fix | fix(annotation): 流式聚类缺失值列中位数补齐+单遍内存化——raw 聚类 CLUSTER_INPUT_INVALID 真因（全量复现：前 2500 行正常，后续批次源数据数值列存在缺失 None/脏值→NaN→isfinite 判 INPUT_INVALID；50 行冒烟未命中因缺失分布在更深批次）。重写 build_weighted_clusters_streaming 为单遍内存化：batches 只迭代一次，每批容忍矩阵（to_numeric coerce）与 sample_ids 驻留内存，nanmedian 列中位数补缺失（全 NaN 列兜底 0），两遍加权处理走内存矩阵不再重复读库；缺列仍 fail-closed 报 CLUSTER_FEATURE_MISSING。测试：streaming 用例断言放宽为单次迭代，五套件 130 过 |
+| 1635 | 2026-12-03 | `1458c06b` | fix | fix(annotation): raw 聚类真实数据修复（列表形态 values 归一+标识列剔除）+ 聚类来源卡片化与自动切换（用户三项反馈）。①选择「原始数据列」聚类报通用 CLUSTERING_FAILED——真因：该数据版本样本 values 按 schema 列序数组存储（非列名字典），聚类批次帧 from_dict 直接 AttributeError 被通用文案掩盖；且数值列筛选混入 ID(主键) 等标识列（行行不同毒害距离聚类）。修复：新增 _cluster_batch_frame（values 兼容列名字典/列序数组两形态，数组按 schema 列名 zip 归一）+ 标识列名正则剔除（^ID(、主键、序号、编号、时间戳），raw/model 两分支统一走归一化帧，AttributeError 补入捕获；默认 cluster_source 改 raw（用户裁定）。②来源两选项改卡片式（边框高亮选中态+✓+各自描述）。③「切换聚类特征来源并重新创建」自动切到 raw。测试：task_state 两用例补显式 cluster_source=model（模型模式意图），strategies 增 raw 模式与 fail-closed 用例——相关四套件 124 过 |
+| 1636 | 2026-12-03 | `14ae969d` | fix | fix(security): trivy 豁免合同补 openssl 两包 + Dockerfile pin 回退 16.14-r1（Security 门禁转绿） |
+| 1637 | 2026-12-03 | `448be1a7` | fix | fix(docker): CVE 升级层改单条 RUN 续行形态——experiment 构建解析失败根修（dockerfile parse error line 17: unknown instruction: if——独立 if/then/fi 块非 Dockerfile 指令；CI run 47060423369 Build experiment services 实证） |
+| 1638 | 2026-12-03 | `0ef34d85` | fix | fix(docker): 四镜像定点升级 openssl/postgresql-client 修 trivy HIGH——Security 门禁转绿 |
+| 1639 | 2026-12-03 | `abfa6c86` | fix | fix(annotation): 向导发现预览分状态渲染——假进度/无效重试/无重置入口三修（用户实测）。失败/取消的预览曾渲染成「生成中+已耗时+进度条」假运行态（占位符只排除 completed/ready，未排除 failed/cancelled；失败处理器把 progress 保底抬到 ≥10 更像真进度）：改为分状态 IIFE 渲染——仅 queued/running 显示运行态，failed/cancelled 显示失败信息块，completed/ready 显示簇预览与策略编辑器；FEATURE_IMPORTANCE_UNAVAILABLE 为永久性配置错误不再提供重试按钮，改「切换聚类特征来源并重新创建」（复位 discovery 状态，用户改选来源后创建新任务）；「聚类特征来源」从下拉改 Segmented 平铺互斥单选（两选项常驻可见），切换即复位发现状态；发现轮询错误显示优先 message（中文明细透出）。测试：向导 56 过；解析 0 诊断（completed 块恢复曾丢 fragment 闭合致全文件结构错，已修复），双端 tsc 零错误 |
+| 1640 | 2026-12-03 | `7822563f` | feat | feat(annotation): 聚类特征来源可选——默认原始数据列聚类，模型特征空间转可选项（用户裁定：无监督模型没有特征重要性，直接提示不能使用特征重要性聚类，不静默造权重）。①configuration.cluster_source：raw（默认，源数据数值列≥2 等权直接聚类，不依赖模型，build_weighted_clusters_streaming 支持 model=None+hint=uniform 快路径）/model（模型特征空间+重放+重要性加权，模型无重要性向量前置快失败并中文化已知错误码透出）；②向导新增「聚类特征来源」下拉（默认原始数据列，选项含两模式语义说明），发现轮询错误显示优先 message；③决策链路走冻结发现工件按工件权重，零改动。测试：strategies 新增 raw 模式 model=None 等权聚类与无向量模型 fail-closed 两用例（早前的等权兜底用例按用户裁定替换），strategies/replay/task_state 119 过、向导 56 过，双端 tsc 零错误 |
+| 1641 | 2026-12-03 | `22665766` | fix | fix(annotation): 无监督模型聚类重要性等权兜底——FEATURE_IMPORTANCE_UNAVAILABLE 语义细化（用户实测：特征重放修复后新自动任务又报此错）。根因：无监督冠军无 feature_importances_/coef_，置换重要性因 predict 对置换不敏感退化全零，归一化 sum<=0 抛错。修复：流式与非流式两条聚类路径统一——等权兜底（importance_method=uniform 如实入档）仅限「模型根本没有重要性向量」的无监督模型；自带向量但退化（全零）维持 fail-closed 不造权重（既有决策用例保留仍过），以 estimator 是否具有重要性属性区分。测试：新增无向量模型→uniform 等权回归用例，strategies/replay/umap 四套件 54 过 |
+| 1642 | 2026-12-03 | `cf7d4468` | fix | fix(annotation): 预览发现阶段流式聚类补特征重放——新自动任务 CLUSTER_FEATURE_MISSING 真因（用户实测复现）。2026-12-02 的修复只补了策略决策路径（_replay_feature_rows），预览「发现阶段」的流式聚类（build_streaming_cluster_artifact_from_package）批次帧没接重放——开启聚类的自动任务在原始数据缺 S2 生成列时 0.1 秒即失败（未走到重放）。修复：抽帧级重放助手 _replay_feature_frame（同冠军特征脚本同沙箱重放；产物须行数一致+特征列齐全+可数值化，失败/无脚本/无缺列原样返回保留真实报错），_replay_feature_rows 改为委托并保留两条快路径（无缺列/无脚本原对象透传），预览任务的 cluster_source_batches 批次帧统一过重放。测试：新增 test_cluster_feature_replay 四用例（重放补齐/列齐全不执行/失败原样返回/无脚本原样返回），replay+strategies 47 过 |
+| 1643 | 2026-12-03 | `363a2a13` | fix | fix(annotation): 回传冻结幂等根修——重投/恢复重派并发冻结不再 UNIQUE 崩溃（70087 样本任务实测复现）。用户发起回传后冻结操作两次失败：worker 日志证实同一 durable operation 被两个 delivery 并发执行（recovery 重派与投递积压叠加），两执行者同时冻结同一批次，页插入撞 uq_annotation_return_batch_sample 唯一键，批次卡 pending 无法验收。修复：①冻结页 IntegrityError 捕获——回退本页后重跑验证复用（已冻结行同修订同值即跳过、不一致仍报 FROZEN_REVISION_CONFLICT），与既有 retry 复用不可变行设计闭环；②页内重复样本行守卫（seen_in_page 集合）。测试：新增并发冻结行复用回归用例（预置已冻结行→冻结完成行数正确 operation completed），验收+并发套件 53 过 |
+| 1644 | 2026-12-03 | `d5aeb967` | fix | fix(e2e): 门户健康度断言同步 2026-12-02 假绿纠偏新口径——label 改 model_id 后无「· 已配置」尾缀，断言改『大模型 deepseek-chat』（并行提交 aa46f53f/1da496d5 只跑过轻量门禁，Chromium 旧断言首次全量暴露） |
+| 1645 | 2026-12-03 | `8946c882` | feat | feat(annotation): 验收数据列名改用标签名称 + 确认/回传大任务性能根修与进行中反馈。①列名语义反转（用户裁定，反转 84d20769 口径）：验收生成数据版本物理列名=快照 display_name（缺失回落 machine_key 兼容旧快照），DatasetSchemaColumn 与样本值键一致改写；标签名称重复与源列同名异型 fail-closed（RETURN_LABEL_COLUMN_NAME_CONFLICT/TYPE_MISMATCH，同型同名=原位覆盖）；导出 plan 增 physical_name、值按物理名读取，renames API 键保持 machine_key，中文列名未改名导出强制拦截（EXPORT_LABEL_NAME_REQUIRED）；手动任务来源列预填改按 display_name 匹配（恢复被打断的特性）；标签名称唯一性双端校验（pydantic 422 + 编辑器拦截）。②性能根修：confirm_assignment/_validate_assignment_for_return/_refresh_global_annotation_state 三处逐样本查询改分片元组 IN 集合查询（_batch_current_labels/_batch_confirmed_sample_ids/_batch_revision_ids），7 万样本确认/回传从分钟级到秒级，语义零变化。③进行中反馈：门户确认/回传按钮忙碌禁用+秒数提示防重复点击；平台向导聚类/预览运行态加已耗时+进度百分比+进度条（独立组件避免整页重渲染）。测试：验收 22+标注八套件 200+schema API 19 过（新增中文名冲突/快照重名/重复 display_name 422 三用例），门户 62+向导 65 过，双端 tsc 零错误 |
+| 1646 | 2026-12-03 | `c8f99164` | feat | feat(annotation): 验收数据列名改用标签名称 + 确认/回传大任务性能根修与进行中反馈。①列名语义反转（用户裁定，反转 84d20769 口径）：验收生成数据版本物理列名=快照 display_name（缺失回落 machine_key 兼容旧快照），DatasetSchemaColumn 与样本值键一致改写；标签名称重复与源列同名异型 fail-closed（RETURN_LABEL_COLUMN_NAME_CONFLICT/TYPE_MISMATCH，同型同名=原位覆盖）；导出 plan 增 physical_name、值按物理名读取，renames API 键保持 machine_key，中文列名未改名导出强制拦截（EXPORT_LABEL_NAME_REQUIRED）；手动任务来源列预填改按 display_name 匹配（恢复被打断的特性）；标签名称唯一性双端校验（pydantic 422 + 编辑器拦截）。②性能根修：confirm_assignment/_validate_assignment_for_return/_refresh_global_annotation_state 三处逐样本查询改分片元组 IN 集合查询（_batch_current_labels/_batch_confirmed_sample_ids/_batch_revision_ids），7 万样本确认/回传从分钟级到秒级，语义零变化。③进行中反馈：门户确认/回传按钮忙碌禁用+秒数提示防重复点击；平台向导聚类/预览运行态加已耗时+进度百分比+进度条（独立组件避免整页重渲染）。测试：验收 22+标注八套件 200+schema API 19 过（新增中文名冲突/快照重名/重复 display_name 422 三用例），门户 62+向导 65 过，双端 tsc 零错误 |
+| 1647 | 2026-12-03 | `e87acf6f` | feat | feat(annotation): 通用自动标注创建向导补「特征工程」标注（用户实测：昨天的提示加在了页面内另一套点焊质量配置区，截图的「新建自动标注任务」向导没有提示）——/annotation-model-versions 列表逐版本回查源工件 metadata 的 feature_script（与 generic 执行链重放读取同源，执行侧重放已由 869 行段覆盖）新增 feature_engineering 标记批量一次查询；前端 generic 向导「已启用模型版本」下拉选中智能体模型时蓝色提示+选项尾缀「· 特征工程」；栈内实测 agent-s3-e5c0d43a 四版本 fe=True / automl-job 引擎模型 fe=False；annotations 相关 51 用例+前端 tsc 0 错+DataAnnotationPage/models 65 用例全绿，backend/frontend 已重建部署 |
+| 1648 | 2026-12-03 | `9c5f46b9` | docs | docs(content): 手册/帮助新鲜度更新 + 平台账号口令全量清理（用户指令） |
+| 1649 | 2026-12-03 | `b4f329a5` | feat | feat(frontend): 帮助/审批中心重设计与主平台统一 + 返回主平台操作 |
+| 1650 | 2026-12-03 | `aa46f53f` | fix | fix(llm): 大模型管理左侧供应商圆点跟随启用开关（用户实测截图反馈：开关开着圆点仍是黄色）——圆点语义改为「开且已配 Key=绿（可调用）/已停用或配置不完整=黄/无档案=灰」，此前绿色只给含平台默认档案的供应商，开着开关也显示黄；悬停提示同步细分（默认在用/已启用/已停用/已配置/未配置）；开但缺 Key 保持黄不误导成可用；gateway 页 7 用例+tsc 全绿，frontend 已重建部署 |
+| 1651 | 2026-12-03 | `a207a210` | feat | feat(annotation): 自动标注配置页标注「会自动做特征工程」（用户需求：选智能体模型时页面可见提示）——/spot-weld/models 列表逐模型回查工件 metadata 的 feature_script（与消费路径 load_registered_annotation_model 同一事实源，不双源漂移）新增 feature_engineering 布尔标记，批量一次查询；前端两处展示：①第一步模型下拉选中智能体模型时蓝色提示「特征工程已随模型保存，创建后自动按训练时特征加工所选数据（缺特征列也能直接用）」+下拉选项尾缀「· 特征工程」②第二步已选模型摘要下方同款提示；栈内实测标记准确：agent-s3-e5c0d43a 四版本 True / 服务化铸造（引擎重铸，按原始列训练）False；前端 tsc 0 错+spotWeldQuality 6 用例+后端 annotation API 5 用例过，backend/frontend 已重建部署 |
+| 1652 | 2026-12-02 | `fb6c7f3d` | fix | fix(annotation): 弱监督聚类路径特征重放补齐——聚类在模型特征空间进行，原始数据缺生成列曾直接 CLUSTER_FEATURE_MISSING（用户实测「输入列不对」）；_replay_feature_rows 按随冠军工件的特征脚本同沙箱重放补齐（行数一致+特征列齐全+可数值化，失败透传保留真实报错），与模型输出路径同口径；如实登记组合约束：无监督冠军无特征重要性向量，聚类模式仍报 FEATURE_IMPORTANCE_UNAVAILABLE（弱监督聚类配监督平台模型/冠军配原始输出模式）；策略族 38 passed |
+| 1653 | 2026-12-02 | `5b4207ee` | fix | fix(quality): 注册模型加载 DISTINCT 在 PG 上崩（自动标注创建失败真因，任务 agent-s3-e5c0d43a 实测）——load_registered_quality_model/annotation_model 两处 join 后 .distinct().one_or_none() 把 model_libraries 整行（metrics/params/tags JSON 列）拉进等值去重，PostgreSQL json 类型无等值运算符直接 UndefinedFunction 崩（SQLite 无此差异测不出，用户实测=弱监督自动标注创建恒失败）；改两段查询（先 distinct 查 id 再取整行）；栈内真实 PG HTTP 复现全链验证：validate(weak_supervision+规则) 200 通过且特征工程重放生效（原始 17 列数据→S2 脚本重放产出 18 特征列——昨日修复的「模型+特征工程一体加载」本就正确，只是被这个 distinct 崩挡在门口）；排查其余 8 处 distinct 均单列/无 JSON 列安全；补源码级防回归断言（禁整行 distinct 模式），replay 5 用例全绿 |
+| 1654 | 2026-12-02 | `20c702ac` | fix | fix(agent): 无监督一键服务化 error_classes 兜底 + 部署注册去向可见（任务 e5c0d43a 实测两问题）——①无监督配方 target_semantics 恒空（无目标列）→ derive_error_classes 推导失败直接 raise「cannot derive error classes」阻断第③步：闭环对 anomaly 部署的报警判定走标定阈值（§6.6A）不消费 error_classes，取单一占位类 [anomaly] 满足闭环配置非空约束与阈值法对比回退口径；仅配方确属无监督时兜底，监督配方缺语义保持 fail-closed（不静默造类误导回流分类）；②第②步部署链本就同步注册（agent-s3-{run[:8]}+版本+批准，实测该任务 agent-s3-e5c0d43a 已有 4 版全 approved）但名字只在注册模型页可猜——s3_deploy 落 meta 记注册模型名/版本号，cast-deployment current/start deployed 态返回 registered 字段（meta 未记的旧部署从部署版本反查兜底），前端第②步完成文案展示「已同步注册模型「名」（版本 N，可在算法平台→注册模型查看）」；补 2 用例（无监督占位类/监督缺语义 fail-closed），servitize 19+cast/loop 54 全绿，前端 tsc 0 错+agent 两页 10 用例过，操作手册同步 |
+| 1655 | 2026-12-02 | `33cb88f7` | fix | fix(portal): 批量面板多必填列死锁根修——用户实测反馈。旧版「标签列」下拉每次只能批量一个标签列，但落库校验要求所有必填列齐全：对未标注样本填 A 列报 B 列必填、填 B 列报 A 列必填，批量在空样本上永远无法应用。改为每个标签列各一个选择器（默认「不修改」，枚举列下拉仍按映射文本显示），可逐列设置后一次应用；applyBatch 逐列合并（留空列与覆盖关闭时已有合法值的列保留样本原值，全跳过的样本不入清单），完整性校验语义不变；覆盖确认对话框逐列列出写入值；面板说明性文字按用户要求移除。测试：7 处旧用例迁移逐列 aria-label + 新增死锁回归（两必填列一次写入）与部分列保留原值两用例，门户 16 文件 145 通过 |
+| 1656 | 2026-12-02 | `a58b4f6f` | fix | fix(annotation): 标签映射交互重设计——用户实测四反馈。①开关对号跑到右上角：复选框被通用 input 样式撑成 34px 大方块+双层 label 挤压——checkbox 独立样式（16px、accent-color）+单层 label 紧跟文字；②「（空）」空白映射对：空占位枚举值也生成映射行——空值不再出映射行，全空时显示引导提示；③「新增」按钮点击无效：该按钮在全部标签值都有映射对时是禁用态但无视觉反馈——整组「删除/新增映射对」机制退役（清空映射文本=不映射，语义等价且更直白）；④映射对横向 flex-wrap 挤成一团分不清配对——改为每对独占一行（标签值 → 映射文本，行卡片化纵向堆叠）。枚举值改名迁移/删除清键/切范围关映射/保存归一化语义不变。台账与平台说明文档同步。前端全量 108 文件 681 通过 |
+| 1657 | 2026-12-02 | `18735708` | feat | feat(annotation): 标签映射升级为映射对编辑器——接续 84d20769 遗留未提交的 UI 改版。每枚举值自动成对出现（左=标签值只读、右=映射文本输入）；可删除单组映射对（枚举值保留、映射键清掉、门户回落显示原值），「新增」按钮补回（全部枚举值都有映射对时禁用）；枚举值改名→映射对左侧与映射键同步迁移，删枚举值→其映射对一并消失，切到范围约束→关闭映射；mapping_rows 仅编辑器 UI 态不下发后端；契约预填列不带映射初始值。上一会话该文件解析报错（TS1005）经整体重写消除：删除/新增/迁移逻辑抽为组件外纯辅助函数，JSX 只留单行表达式。台账与平台说明文档同步。前端全量 108 文件 682 通过 |
+| 1658 | 2026-12-02 | `84d20769` | feat | feat(annotation): 标签列机器键固定 + 「标签映射」显示层（手动/自动统一，用户需求）。①机器键固定按序生成 label-1/label-2…，不再随「标签名称」修改而变化（它是数据集列名与训练用标识，不能中文）；标签名称自由填写，任务与标注员门户展示该名称。②「列说明」上方新增列级「标签映射」开关（默认开启，仅枚举约束列）：每个枚举值可填一个更易识别的显示文本（可用中文），标注员门户的选项/批量下拉按映射文本显示、点选与保存仍是枚举值本身——映射只方便标注，不参与训练。后端：LabelColumnCreate.enum_mappings 校验（键须在枚举值内/非空/≤64 字符/范围列禁用）+ LabelColumn.enum_mappings JSON（迁移 20261202_119）+ label_schema_snapshot 与 get_label_schema 下发。门户：SampleStream 选项/批量下拉按映射显示、指南按「原值（映射）」列对照（enumDisplayText 辅助）。编辑器：枚举值改名→映射键迁移、删行→清键、切范围→关映射、保存时映射随枚举值归一化迁移。测试：后端映射校验/落库/冻结快照、编辑器映射编辑/迁移/关闭、门户映射显示与点选传原值 |
+| 1659 | 2026-12-02 | `b1839a7e` | test | test(agent): 泛化门禁桥断言翻转到异步化新架构——_deploy_s3_champion 迁出 agent_extras 后 AST 断言改三查（迁出函数不得残留=迁移回退检测/s3_deploy.deploy_s3_champion 存在且 return 后无死代码/celery 任务模块引用部署服务=异步链可达），原 2026-11-09 死代码缺陷史断言语义保留；CI run 46784319359 两平台同根因 |
+| 1660 | 2026-12-02 | `c6f0518c` | style | style(portal): 标注工作区枚举选项按钮去掉序号徽标——按钮只显示标签值（用户反馈数字序号与 0/1 这类标签值易混淆）；键盘数字 1-9 快捷选择保留（F1 帮助仍有说明），提示文案改为「按键盘数字 1-9 可快速选择对应选项」，容器 title 同步；测试改为断言按钮可见文本仅标签值+新提示 |
+| 1661 | 2026-12-02 | `99fa7cd8` | fix | fix(portal): 标注员门户登录 429 根修——sidecar 透传真实 IP + 门户独立限流容量。根因两层：①sidecar httpx 转发 login/register 不带任何头，主后端 client_ip() 只能看到 annotator 容器内网 IP，全体门户用户共享同一个限流桶（A-06 防「一人锁全站」的设计在门户链路被旁路）；②门户 IP 桶沿用平台口径 5 次/15min 且成败都计数，班组同一天然出口 IP 下几次登录就锁死整个门户。修复：①sidecar login/register 透传 X-Forwarded-For/X-Real-IP（nginx 8443 已还原，主后端对可信内网代理校验采用）；②配置新增 portal_login_ip_rate_limit_capacity（默认 30/15min，env PORTAL_LOGIN_IP_RATE_LIMIT_CAPACITY 可调），门户 IP 维度独立键独立容量，账号维度仍按平台口径 10/15min 防爆破。附带根修：annotator-frontend nginx proxy_pass 静态解析在 annotator 容器重建换 IP 后全站 502——照主前端 854e7e0c 模式改 resolver 127.0.0.11+变量 $annotator_upstream（真实栈实测强制换 IP .11→.16 全程可达自愈）。测试：sidecar login/register XFF 透传断言、后端门户限流独立容量+成功登录计数两用例（TestClient peer 非合法 IP 不采用 XFF，跨来源隔离由 client_ip 契约保证并真实栈验证）；真实验证：注册→激活→连错 6 次全部 401（旧配置第 5 次即 429）→正确口令 200 |
+| 1662 | 2026-12-02 | `6f4c30c8` | docs | docs(plan): Mimosa 完整审计重跑结论登记——seal 352fa2cd，334 findings 甄别无新增真缺口（噪音族 270+/既有形态/密封工件既有接受），scanner_enobufs 已由完整深扫补齐 |
+| 1663 | 2026-12-02 | `cf2b2cde` | fix | fix(agent): 两项遗留根修——②predict 500：通用 skl2onnx 转换的 probabilities/label 端口每行为向量（平台融合图为标量），标量化处理（单元素=decision_function 取负/多元素和≈1=类概率取首列 P(异常)）+向量量纲与标定阈值不可比改走 label 端口回退+归因同口径；①cast-deployment 段错误=部署链挪 celery worker（uvicorn 现场三次确定性崩、探针全通根因未定位——隔离即根治）：s3_deploy 服务模块+新任务+POST 入队返 queued+GET current 上报 running/failed+前端轮询续接；真 HTTP 全链验证 queued→21s→deployed→predict 200 联合过；幂等三补（模型模块路径/同名注册模型复用/部署名后缀）；推理 17+前端组件 200 passed |
+| 1664 | 2026-12-02 | `3739ec7a` | style | style(frontend): 门户 hero 状态胶囊改回竖排右对齐（用户裁定竖排形态）——列内 gap 6px、右对齐 flex-end，高度 121→144px 仍远小于初版 185，对齐与真实状态口径不变 |
+| 1665 | 2026-12-02 | `1da496d5` | fix | fix(frontend): 门户大模型状态胶囊假绿纠偏——只认 enabled!==false 的档案（enabled 已随供应商开关联动），全停用显黄点「不可用（全部已停用）」而非取第一个档案标绿（用户实测：停用 deepseek-flash+关闭供应商后仍假绿）；健康度面板行同步 warn 口径；新增全停用态用例，门户 8 用例全绿 |
+| 1666 | 2026-12-02 | `b1ec7be7` | style | style(frontend): 门户 hero 压矮——padding 26/16、标题 26→21px、说明与 overline 收紧、三枚状态胶囊竖排改横排（右列不再撑高），实测高度 185→121px，对齐与内容不变；门户 7 用例不受影响 |
+| 1667 | 2026-12-02 | `3e826568` | fix | fix(frontend): 门户 hero 左右凸出对齐修复——缺 box-sizing:border-box，max-width:1200 的内容盒加上 padding 56+边框 2 实宽 1258，左右各凸出下方区块 ~29px（用户反馈对齐问题根因）；补 border-box 后三区块（hero/快捷栏/卡片区）实测 left:116/right:1316/width:1200 完全对齐；门户 7 用例全绿 |
+| 1668 | 2026-12-01 | `d91b4a8e` | docs | docs(plan): 全流程终态——监督任务 completed（LightGBM AUC 0.9891/F1 0.9552/召回 0.9074，自动标注数据闭环产出高质量监督模型）；遗留登记：cast-deployment HTTP 段错误 P1 + 智能体冠军部署在线 predict 500（serving 层 IF ONNX 形状处理，自动标注链不受影响） |
+| 1669 | 2026-12-01 | `33bccdbe` | docs | docs(plan): 全流程贯通台账——无监督 e5c0d43a accepted（门禁放宽首例受益）→固化 04f93ea3→部署 280318e5/953f4d1d（cast-deployment HTTP 段错误 P1 立案，探针完成+幂等锚定）→自动标注 70087（三缺口修复）→确认回传（大任务超时放宽）→验收导出（ANALYZE 根治病态查询 4min→21s）→监督任务 249a4e13 训练中；坑清单五笔 |
+| 1670 | 2026-12-01 | `9e732e46` | fix | fix(portal): 标注门户大任务超时链路放宽——annotator-frontend nginx /portal/ 补 600s 读写超时（默认 60s 对数万样本级确认/回传致 504，服务端实际持续处理）；sidecar 内部调用超时 compose 缺省 600s（ANNOTATOR_INTERNAL_TIMEOUT_SECONDS）；台账登记 7 万样本确认纯 Python 逐样本校验约 7 分钟的实测形态与异步化留项 |
+| 1671 | 2026-12-01 | `e9583dc8` | fix | fix(annotation): 智能体冠军→自动标注链三处补齐——①创建校验放行随身特征脚本的可重放模型（数据集缺生成列不再硬拦 MODEL_INPUT_MISSING，执行期 annotation_feature_frame 既有验收兜底）；②预览链从 feature_schema 合成特征列合同+注入工件 metadata 特征脚本+缺列同沙箱重放（冠军 bundle 无 input_contract 键曾恒 MODEL_CONTRACT_INVALID）；③重放产物 RangeIndex 还原为预览样本键（否则输出键变 0/1/2 预览逐样本 miss MODEL_OUTPUT_INVALID）；流程实测推进：创建→预览完成 70087 样本/0 待复核；相关族 153+41 passed |
+| 1672 | 2026-12-01 | `665f46dc` | feat | feat(frontend): 首页门户重设计——hero 升级渐变横幅卡（日期 overline+大标题问候+slogan+三枚带状态点的服务状态胶囊）；快捷栏改 1 主 4 次（新建智能体建模任务蓝色渐变主按钮）；中心卡重造（顶部主题色带 --v2-band 变量/40px 图标/chips 限 4+「+N」追加/stat 徽章化/悬停显形进入）；末卡落单横条版式修复 4+1 布局右侧空缺；公告与健康度列表行样式；测试合同全保留（7 用例适配 deepseek-chat 双处展示），全量 675 passed+tsc 0 错 |
+| 1673 | 2026-12-01 | `9e0264c9` | fix | fix(agent): LLM 网络调用前强制提交事务——S2 阶段写状态后未提交即进分钟级 LLM 调用，事务跨网络调用打开持有 audit_chain_state 行锁，全平台带审计写的 POST（登录/回传/确认）在锁后排队冻死（任务 e0aa24ac 实证：事务 idle 6 分钟，pg_stat_activity 6 会话 Lock 排队；此前回传 14s 慢/确认 502/uvicorn 零访问日志同根因）；修=run_s1/s2/s4 三处调用入口先 commit（阶段进度先持久附带崩溃安全收益）；runner 19 passed |
+| 1674 | 2026-12-01 | `221466e7` | feat | feat(agent): 特征工程可追溯与消费侧强制加载——智能体模型的输入是 S2 特征工程后的表，四条消费链「模型+特征工程」一体加载闭环（用户反馈：自动标注/闭环/编排用智能体模型必须带特征工程，否则原始数据缺生成列报「输入列不对」）——①S3 全量重放成功后特征表落盘为 dataset 工件（source=agent_features 不受内部归一化过滤、metadata 带全量列 schema/生成列/剔除列/定稿脚本/row_count，项目数据集列表直接可选；含标签列 S2 输出原样；失败不阻断留痕 feature_dataset_note；无归属项目跳过留痕），新建自动建模任务选中即带出真实列 schema，根治「AutoML input columns are missing」；②S3 档案 rounds.s3.feature_dataset + memory 指针 + 前端档案面板「特征表工件」行展示；③S3 冠军工件 metadata 随身 feature_script→注册透传版本 conversion_metadata→自动标注 load_registered_annotation_model 塞 bundle→annotation_feature_frame 缺列时同沙箱重放（行数一致+特征列齐全才采纳，失败保留原报错不吞异常）——闭环/编排/服务化此前已经配方桥接，自动标注为本轮补齐；④runner 测试 harness 补冠军物化路径（trainer stub 带 champion_model+Project 挂靠，暴露此前 accepted 用例无 project 时冠军物化恒静默失败）；⑤过期断言对齐 2026-12-01 门禁放宽默认（loop_retrain 配方固化 0.85/0.03/0.8→0.65/0.06/0.6）；新模块 test_annotation_feature_replay 4 用例登记 week_manifest，runner 22+loop 52+注册/标注/导出消费链 33+前端 tsc 0 错+agent 三页 20 用例全绿 |
+| 1675 | 2026-12-01 | `b22e3d38` | fix | fix(portal): annotator sidecar 内部平台调用显式超时——httpx.AsyncClient 未传 timeout=默认 5s，回传链路（durable operation 批次创建等）实测可超 5s，sidecar ReadTimeout 后前端误报 internal portal request failed(502) 而平台侧实际已受理完成（实测 5 连点=批次 superseded 链+末批 operation completed，幂等设计正确吸收了重试风暴）；修=两处 AsyncClient 传 httpx.Timeout(ANNOTATOR_INTERNAL_TIMEOUT_SECONDS 默认 60, connect=5)；test_portal_api 31 passed |
+| 1676 | 2026-12-01 | `ce349c82` | fix | fix(anomaly): 含 NaN 列毒化合成基准根修（任务 c3cbd2fc 二段根因：标识符剔除后仍 OverflowError）——真根因=「二轴实际扭矩」列 55.6% NaN（单轴工位整批记录），min/max/quantile/std 传播 NaN → uniform(nan, nan) 报同一个「high - low range exceeds valid bounds」，与巨型数值溢出同形；①引擎无监督清洗行级 dropna 剔除不完整记录并留痕 dropped_nan_rows（不填充——中位数填充=为缺失行批量造值；推理侧仍 median_imputation，口径差异在 preprocessing 可见），38990 行剔除后 31097 行远超下限；②合成基准构造层 nan-safe（nanmin/nanmax/nanquantile/nanstd + 逐列非有限/零宽区间退化填充 + perturbation 基底只取有限行）——上游清洗失效也不崩任务；③anomaly_trainer 同口径行级剔除+留痕；补 5 用例（部分 NaN 列 uniform/全基准端到端/全 NaN 列 fence 退化/trainer 留痕/低于下限报错），anomaly 全套 86 项全绿；worker 容器内原任务路径复现验证通过，真实数据全链 ocsvm 冠军 AUC 0.9672/stability 1.0 |
+| 1677 | 2026-12-01 | `2c8d1ffa` | fix | fix(portal): 标注工作台 awaiting_return 刷新后「发起回传」永久禁用修复——confirmed 只存内存态，刷新后恒 false 而任务已是已确认待回传状态，回传按钮点不了、用户只能反复点「确认任务」被状态机正确拒绝（TASK_STATE_INVALID，awaiting_return 不允许重复确认）；修=任务加载时从 taskData.status 推导 confirmed 初值（任务视图早已返回 status 字段），确认后改标签场景由后端 ANNOTATION_NOT_READY 自动重确认兜底；另登记：用户所见 internal portal request failed=backend 镜像重建重启窗口 sidecar 502 兜底文案（瞬态非缺陷）；新用例 awaiting_return 刷新后直接可回传，标注前端 16 文件 140 passed |
+| 1678 | 2026-12-01 | `e13d1f8a` | fix | fix(anomaly): 合成异常构造数值溢出防御 + 标识符列剔除（AutoML 任务 c3cbd2fc 实测 AUTOML_FAILED「high - low range exceeds valid bounds」）——根因=数据集 ID(主键) 列 2.1e18 量级被当特征，numpy uniform 内部整数换算溢出；①引擎无监督清洗剔「标识符类列」（唯一值比例>0.98 且 absmax>1e12，留痕 identifier_like）；②_build_uniform_outliers 区间钳制 ±1e300 并逐列排序保证 low<high（防御 inf 与溢出）；③anomaly_trainer 同口径剔标识符列+留痕，纯字符串数据明确报错；补 3 用例（ID 列剔除/非数值剔除/纯字符串 ValueError） |
+| 1679 | 2026-12-01 | `ef8a074b` | fix | fix(registry): 无监督冠军注册两 bug 根修——①_registerable_items 回填 best_model.model_artifact_id 进对应族行（无监督引擎只持久化冠军一个产物、id 只在顶层 best_model，族行无产物 id → 注册恒 409/候选列表恒空/前端注册按钮不显示；回填后历史任务立即恢复可注册，产物归属校验仍由注册路径执行）；②_write_automl_registration 嵌套结构整列重建——浅拷贝+共享内层对象原地改写被 SQLAlchemy flush 判等省略 UPDATE，登记 id 从未落库（含监督任务），此前测试 expire_on_commit=False 断言内存态恒假绿；新增无监督冠军双路径回归测试含新会话重读落库断言（任务 347d16ea 用户实测：拧紧项目模型库注册成功，版本 approved+enabled） |
+| 1680 | 2026-12-01 | `e291eca3` | feat | feat(anomaly): 无监督默认门禁放宽（用户实测裁定：数据不可增，每个任务都判不合格=不可用）——①默认门禁改底线护栏：synthetic_auc 0.85→0.65、stability 0.8→0.6（只拦接近随机的完全崩坏；扰动检出低是数据特性非缺陷）；②normal_fpr 门禁改按污染率动态联动 ×3 容差（ANOMALY_ACCEPTANCE_FPR_TOLERANCE 1.5→3.0；contamination=0.001 时原 0.0015 门禁卡千分位波动，任务 417041e5 实测 0.0023 合理误报被判失败）；③S4 无监督评审提示词改观察导向——perturbation_recall 低不构成 fail（数据特性），仅 synthetic_auc<0.6 接近随机才 fail，局限如实进 hints 供人工裁决；用户显式 metric_gates 仍完全生效 |
+| 1681 | 2026-12-01 | `e38fbf6b` | fix | fix(agent): 评审保守升级转人工前物化 S3 冠军工件——verdict=escalate 且轮次耗尽转 AGENT_REVIEW_ESCALATE 时此前漏物化，人工采纳后部署报「未物化 S3 冠军模型」只能引擎重铸（任务 27b82af0 实测）；现升级时同步物化并把 artifact_id 写入升级详情（采纳后「直接部署本次模型」立即可用），物化失败不阻断升级回落引擎重铸 |
+| 1682 | 2026-12-01 | `5facb0e2` | fix | fix(agent): 无监督任务三项修复（用户实测任务 f5a79578/417041e5）——①anomaly_trainer 剔除非数值/全 NaN 列并留痕（S2 产出混入「底盘线」字符串列致 to_numpy(float) 崩溃，数值过滤必须最先做）+ 纯字符串数据明确报错；②AGENT_MAX_ROUNDS 文案精确化——区分硬门禁失败/评审打回/保守升级各轮次数量（此前统一写「均未通过硬门禁」误导归因：417041e5 实际前两轮是评审打回、末轮才是门禁）；③向导污染率参数加推荐范围提示 0.005–0.01（0.001 过严收紧误报门禁致验收易挂） |
+| 1683 | 2026-12-01 | `26a7ce8d` | fix | fix(knowledge): 检索绑定列表组内补 created_at 稳定排序键——原仅 is_system DESC 单键，非系统绑定组内顺序是 PG 堆序（无定义），总开关 PATCH 更新行后 MVCC 堆序变化导致列表位置跳变（用户实测：开启后跳到末尾/关闭后上下乱动） |
+| 1684 | 2026-12-01 | `4fdbad1b` | feat | feat(agent): 重连次数 10→30（用户裁定）——10 次对「分钟级断/通翻转」窗口偏紧；30 次×10s≈覆盖 5 分钟断窗口，叠加每次尝试自身最长 240s 超时后 1h 墙钟护栏仍兜底；连续同形态失败提前放弃规则与出口探测不变 |
+| 1685 | 2026-12-01 | `181c2a14` | feat | feat(agent): LLM 重连护栏收紧+重连状态可见——①重连次数 60→10（上游挂死形态 60 次零效果白挂 1h，用户实测「从未见一次失败后连回来」——重连仅对秒/分钟级瞬态抖动有效）；②提前放弃：连续 5 次同形态暂态失败触发一次出口探测（TCP 连上游 host:443），探测失败=环境级故障立即放弃不再挂满墙钟，探测成功=网络恢复重置计数继续；③on_retry 回调贯穿 run_s1/s2/s4→runner 写 run.memory_json.reconnect（独立 Session）；④任务详情页活动任务重连中显示黄色进行条「正在重连（第 N/10 次）」+错误摘要；测试 12 用例重写覆盖提前放弃/探测成功重置/间隔序列 |
+| 1686 | 2026-12-01 | `c0666012` | fix | fix(frontend): 质量中心处置直达 404 + 图表图例在 echarts 6 下不渲染 + KPI 卡响应式 |
+| 1687 | 2026-12-01 | `163c4db7` | fix | fix(frontend): 顶栏布局调整 + 质量管理默认落地改质量驾驶舱 |
+| 1688 | 2026-12-01 | `2c03116c` | docs | docs: 质量管理使用手册——4 组 20 页+发布治理/审计问答/标注质量/可信度面板+快速上手与 FAQ（对应 origin/main 8ac1b12f） |
 

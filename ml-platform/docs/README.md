@@ -1,7 +1,7 @@
 # ml-platform 文档索引
 
-> 最后更新：2026-11-16。过时历史文档统一归档于 [archive/](archive/)，仅供追溯、不再维护。
-> 仓库根入口：[README](../../README.md)（项目总览）与 [DEVELOPMENT_PLAN](../../DEVELOPMENT_PLAN.md)（当前权威开发台账）。
+> 最后更新：2026-12-17。过时历史文档统一归档于 [archive/](archive/)，仅供追溯、不再维护。
+> 仓库根入口：[README](../../README.md)（项目总览）、[PROJECT_OVERVIEW](../../PROJECT_OVERVIEW.md)（工作总览与台账版本链索引）、[GIT_HISTORY](../../GIT_HISTORY.md)（提交史台账）与 [DEVELOPMENT_PLAN](../../DEVELOPMENT_PLAN.md)（当前权威开发台账）。
 
 ## 产品与功能说明
 
