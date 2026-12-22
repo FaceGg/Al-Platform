@@ -234,18 +234,18 @@ class TestSeedAndList(AgentSkillsApiCase):
 
     def test_uninstalled_seed_skill_is_not_resurrected(self):
         """卸载必须粘住：2026-12-14 整体测试发现旧播种逻辑每次列表都把卸载的种子技能装回。"""
-        skill = self.seeded_skill("vision-defect-review")
-        self.reinstall_on_cleanup("vision-defect-review")
+        skill = self.seeded_skill("smart-mfg-maturity-diagnosis")
+        self.reinstall_on_cleanup("smart-mfg-maturity-diagnosis")
         deleted = self.client.delete(f"/api/agent-skills/{skill['id']}")
         self.assertEqual(deleted.status_code, 204)
         for _ in range(3):
             names = {item["name"] for item in self.list_skills()}
-            self.assertNotIn("vision-defect-review", names)
+            self.assertNotIn("smart-mfg-maturity-diagnosis", names)
         # 仓库目录里仍可再装回（显式注册）
         catalog = self.client.get(
             f"/api/agent-skills/repositories/{self.default_repo_id()}/catalog"
         ).json()
-        entry = next(item for item in catalog if item["name"] == "vision-defect-review")
+        entry = next(item for item in catalog if item["name"] == "smart-mfg-maturity-diagnosis")
         self.assertFalse(entry["installed"])
 
 
@@ -318,12 +318,12 @@ class TestSkillCrud(AgentSkillsApiCase):
 
 class TestSkillFiles(AgentSkillsApiCase):
     def test_file_tree_and_read(self):
+        # 2026-12-16 目录替换后种子技能为单 SKILL.md（references/scripts 由
+        # test_save_new_file_and_skill_md_syncs_version 覆盖文件功能）
         skill = self.seeded_skill("agent-skill-eval-governance")
         tree = self.client.get(f"/api/agent-skills/{skill['id']}/files").json()
         paths = [entry["path"] for entry in tree]
-        self.assertEqual(paths[0], "SKILL.md")
-        self.assertIn("references/评测指标基线表.md", paths)
-        self.assertIn("scripts/validate_pack.py", paths)
+        self.assertEqual(paths, ["SKILL.md"])
         content = self.client.get(
             f"/api/agent-skills/{skill['id']}/file", params={"path": "SKILL.md"}
         )
@@ -610,7 +610,7 @@ class TestExportInstallAndDeps(AgentSkillsApiCase):
         exported = bundle["skills"][0]
         self.assertEqual(exported["name"], "agent-skill-eval-governance")
         self.assertIn("skill_md", exported)
-        self.assertIn("references/评测指标基线表.md", exported["files"])
+        self.assertEqual(exported["files"], {})  # 原始版单 SKILL.md，无附加文件
 
     def test_zip_export_default_with_manifest(self):
         skill = self.seeded_skill("agent-skill-eval-governance")
@@ -621,7 +621,6 @@ class TestExportInstallAndDeps(AgentSkillsApiCase):
         archive = zipfile.ZipFile(BytesIO(response.content))
         names = archive.namelist()
         self.assertIn("agent-skill-eval-governance/SKILL.md", names)
-        self.assertIn("agent-skill-eval-governance/references/评测指标基线表.md", names)
         self.assertIn("manifest.json", names)
         self.assertFalse(any(".." in name for name in names))
         expected_md = self.client.get(
@@ -633,8 +632,8 @@ class TestExportInstallAndDeps(AgentSkillsApiCase):
         manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
         self.assertEqual(manifest["format"], "agent-skills-bundle")
         self.assertEqual(len(manifest["skills"]), 1)  # 重复 id 去重
-        self.assertEqual(manifest["skills"][0]["dependencies"], ["agent-skill-authoring"])
-        self.assertIn("scripts/validate_pack.py", manifest["skills"][0]["files"])
+        self.assertEqual(manifest["skills"][0]["dependencies"], [])  # 原始版无预置依赖
+        self.assertEqual(list(manifest["skills"][0]["files"]), ["SKILL.md"])
 
     def test_export_unknown_id_404(self):
         response = self.client.post(
@@ -660,7 +659,7 @@ class TestExportInstallAndDeps(AgentSkillsApiCase):
         )
         self.assertEqual(install.status_code, 201, install.text)
         self.assertEqual(install.json()["source_detail"], f"仓库 · {REPOSITORY_NAME}")
-        self.assertIn("ISA-95", install.json()["skill_md"])
+        self.assertIn("Agent Skills 开放标准", install.json()["skill_md"])
 
     def test_repo_update_overwrites_local_edit(self):
         skill = self.seeded_skill("agent-skill-authoring")
@@ -673,7 +672,7 @@ class TestExportInstallAndDeps(AgentSkillsApiCase):
             json={"name": "agent-skill-authoring"},
         )
         self.assertEqual(install.status_code, 201, install.text)
-        self.assertIn("封装方法", install.json()["skill_md"])
+        self.assertIn("Agent Skills 开放标准", install.json()["skill_md"])
         self.assertNotIn("本地改动", install.json()["skill_md"])
 
     def test_install_unknown_entry_and_requires_admin(self):
@@ -693,6 +692,18 @@ class TestExportInstallAndDeps(AgentSkillsApiCase):
 
 class TestDependencyGraph(AgentSkillsApiCase):
     def test_seed_graph_has_known_edge_without_missing(self):
+        # 新目录（2026-12-16 用户原始版）无预置依赖边：动态构造一条——
+        # 给 eval-governance 声明对 authoring 的依赖，断言边/拓扑/无缺失
+        eval_skill = self.seeded_skill("agent-skill-eval-governance")
+        self.reinstall_on_cleanup("agent-skill-eval-governance")
+        patched = self.client.put(
+            f"/api/agent-skills/{eval_skill['id']}/file",
+            json={"path": "SKILL.md", "content": (
+                "---\nname: agent-skill-eval-governance\ndescription: 治理\nversion: v1.0.0\n"
+                "dependencies:\n  - agent-skill-authoring\n---\n正文"
+            )},
+        )
+        self.assertEqual(patched.status_code, 200, patched.text)
         graph = self.client.get("/api/agent-skills/dependencies").json()
         nodes = {node["name"] for node in graph["nodes"]}
         self.assertIn("agent-skill-eval-governance", nodes)
@@ -712,10 +723,22 @@ class TestDependencyGraph(AgentSkillsApiCase):
         self.assertEqual(graph["cyclic"], [])
 
     def test_missing_dependency_detected_with_repo_source(self):
-        # 卸载 agent-skill-authoring → eval-governance 的依赖缺失，且仓库目录可补装
+        # 给 eval-governance 声明对 authoring 的依赖 → 卸载 authoring →
+        # 缺失被检出且仓库目录可补装
+        eval_skill = self.seeded_skill("agent-skill-eval-governance")
+        self.reinstall_on_cleanup("agent-skill-eval-governance")
+        patched = self.client.put(
+            f"/api/agent-skills/{eval_skill['id']}/file",
+            json={"path": "SKILL.md", "content": (
+                "---\nname: agent-skill-eval-governance\ndescription: 治理\nversion: v1.0.0\n"
+                "dependencies:\n  - agent-skill-authoring\n---\n正文"
+            )},
+        )
+        self.assertEqual(patched.status_code, 200, patched.text)
         skill = self.seeded_skill("agent-skill-authoring")
         self.reinstall_on_cleanup("agent-skill-authoring")
-        self.client.delete(f"/api/agent-skills/{skill['id']}")
+        deleted = self.client.delete(f"/api/agent-skills/{skill['id']}")
+        self.assertEqual(deleted.status_code, 204)
         graph = self.client.get("/api/agent-skills/dependencies").json()
         self.assertIn("agent-skill-authoring", graph["missing"])
         sources = graph["missing_sources"]["agent-skill-authoring"]

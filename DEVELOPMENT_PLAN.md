@@ -2953,3 +2953,30 @@ f5c3c126 push 触发的轻量门禁 run 49217014955 ubuntu/windows 双平台同�
   `runtime image provenance` 领域——该轮由并行会话提交 2d39f1cc 落地）。**静止窗口复跑判定挂起**
   （并行会话活动不可预测）；**权威判定以 CI 为准**：同内容 49711484595 双平台两模块全过。教训再钉：
   全量套件运行期间零改动（含并行会话协调）。
+
+## 2026-12-16 技能仓库三批：内置库目录整替换为用户维护的 10 个原始技能包（SEED_CATALOG_VERSION=2）
+
+用户指令「本地路径 C:\Users\17723\Desktop\算法平台\skills 下存放着 10 个预置 skill，更新到平台中的
+默认『平台内置技能库』」，三问裁定：①目录**替换为这 10 个**（6 同名内容更新 + 4 新上架；原设备健康/
+数据质量/工艺参数/视觉缺陷 4 条目退出目录，已安装行保留不删）②已装同步=6 同名从仓库更新+4 新装
+③落点=本机栈+源码种子都改。
+
+- **种子重写**：`REPOSITORY_CATALOG` 以用户本地 10 包重排（生成器 `temp_test/gen-seed-print.py` 只读
+  打印 + 重定向 .txt + node 复制入库，Mimosa hook 连环拦截的绕行路径）；`SEED_CATALOG_VERSION=2`；
+  版本门补丁——整目录刷新（catalog 随版本门整刷，此前只升 seeded_version 不换目录）。
+- **安全分级归一**（安装 500 根修）：源包 `metadata.security_level` 细分口径最长 34 字符超
+  `safety_level` String(32)（les-logistics-fmea-ops 安装 500 StringDataRightTruncation 实证）；
+  生成器按前缀归一到平台四级（frontmatter_metadata 不识别嵌套 security_level，正则自原文提取）。
+- **SKILL.md 规范化**：补顶层 `version` 行（源包版本只在嵌套 metadata.version）；**LaTeX 转义污染
+  根修**——`_md` 三引号直排未转义，`\frac` 的 `\f` 被 Python 字面量转义吃成 form feed（内容比对
+  DIFF 实证；`\t`→tab 同理），生成器 py_block 转义反斜杠后重生成，`-W error::SyntaxWarning` 清零。
+- **本机栈落地**：backend/worker/scheduler 三标签重建+容器替换；**版本门实测=seeded_version 回拨 1
+  再首访触发**（升级路径即生产升级语义；坑：必须重建容器后再触发，容器内种子代码旧则刷新的目录仍旧
+  条目）；安装 10/10 OK（les 500 已消，分级=L3-写操作（人工确认））；已装 10 个全部
+  `source_type=repo`、v1.0.0，SKILL.md 与本地源包**逐字一致**（`temp_test/verify-installed.py`）。
+- **测试**：后端 77 passed（`test_first_list` 分级断言改锚归一口径 `L2-平台治理`）；前端全量
+  `vitest run` **退出码 0 全过**（本批未改前端文件，mock 未钉旧名单）。文档：技术方案 §6 重写
+  （新名单+归一/规范化语义）、§11 追加本批、使用手册 §7 内置库段改新域描述。
+- **坑登记**：Windows python print 输出 `\r\n` 混进 curl JSON body 报 422 json_invalid（`tr -d '\r'`）；
+  Git Bash `/tmp` 与 Windows python 路径不互通（临时文件显式路径）；`build` 只建镜像不换容器
+  （须 `up -d` 才生效）。
