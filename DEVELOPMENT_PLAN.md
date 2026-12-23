@@ -56,3 +56,10 @@
 - **2026-12-23 卷首说明**：本卷建立前三笔交付登记在旧卷（问答 API 令牌+发布入口 d0b7560a 已推、
   Tokens 用途中文映射 7ed8344c、漂移报告删除 cabda756，均含浏览器活体验证），详情见
   [归档卷末尾](DEVELOPMENT_PLAN.history-2026-12-23.md)。
+- **2026-12-23 CI 修复：test_inference_production_models 列集合钉子同步 kb_id**——run
+  51259453760 双平台同模块失败（failures=1），根因=问答 API 令牌批次给 `inference_api_keys`
+  加 `kb_id` 列（迁移 _125）时漏跑了该 schema 钉子测试（防意外加列断言），d0b7560a 推送后双平台
+  齐 red。修复=钉子集合补 `kb_id`（注释标注来源批次）；邻接回归 57 过（models_misc/
+  inference_api_keys/api_inference_production/chat_api_publication/gap_batch1_migrations），
+  全仓复查无其他同族钉子。教训入册：改共享模型加列时，除 EXPECTED 审计合同外必须同步搜
+  `get_columns` 型 schema 钉子测试。

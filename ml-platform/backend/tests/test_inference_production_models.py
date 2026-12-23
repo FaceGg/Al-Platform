@@ -203,6 +203,8 @@ class TestInferenceProductionModels(unittest.TestCase):
             "deployment_id",
             # B1-13/D43：项目级只读 Key 的归属与轮换宽限期（F5）
             "project_id",
+            # 2026-12-23 问答 API 令牌：第三型归属 kb_id（chat.invoke，迁移 _125）
+            "kb_id",
             "grace_until",
             "prefix",
             "secret_hash",
