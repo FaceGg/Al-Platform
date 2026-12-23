@@ -29,6 +29,37 @@ const fmtTokens = (value: number): string =>
   : value >= 1_000 ? `${(value / 1_000).toFixed(1)}K`
   : String(value);
 
+// 用途标识 → 模块名展示翻译（2026-12-23 用户反馈：原始标识对非技术用户不可读）。
+// 只做展示层翻译，网关审计里的原始 purpose 值不变；未登记的新标识兜底显示原文。
+const PURPOSE_LABELS: Record<string, { zh: string; en: string }> = {
+  chat: { zh: "AI 对话", en: "AI chat" },
+  chat_stream: { zh: "AI 对话（流式）", en: "AI chat (stream)" },
+  chat_stream2: { zh: "AI 对话（流式）", en: "AI chat (stream)" },
+  chat_compress: { zh: "AI 对话（上下文压缩）", en: "AI chat (context compression)" },
+  chat_tool_route: { zh: "AI 对话（工具路由）", en: "AI chat (tool routing)" },
+  chat_tool_summary: { zh: "AI 对话（工具摘要）", en: "AI chat (tool summary)" },
+  knowledge_rag: { zh: "知识库检索（RAG）", en: "KB retrieval (RAG)" },
+  knowledge_rag_enhanced: { zh: "知识库检索（增强）", en: "KB retrieval (enhanced)" },
+  knowledge_chat: { zh: "知识库问答", en: "KB chat" },
+  kg_extraction: { zh: "知识图谱抽取", en: "KG extraction" },
+  kg_fusion: { zh: "知识图谱融合", en: "KG fusion" },
+  orchestration: { zh: "应用编排", en: "Orchestration" },
+  agent_run: { zh: "智能体建模（主流程）", en: "Agent modeling (main)" },
+  agent_report: { zh: "智能体建模（分析报告）", en: "Agent modeling (report)" },
+  agent_distill: { zh: "智能体经验蒸馏", en: "Agent experience distillation" },
+  agent_s1: { zh: "智能体建模 S1（数据分析）", en: "Agent S1 (data analysis)" },
+  agent_s1_repair: { zh: "智能体建模 S1（契约自修）", en: "Agent S1 (repair)" },
+  agent_s2: { zh: "智能体建模 S2（特征工程）", en: "Agent S2 (feature engineering)" },
+  agent_s4: { zh: "智能体建模 S4（评审）", en: "Agent S4 (review)" },
+  agent_s4_repair: { zh: "智能体建模 S4（修复）", en: "Agent S4 (repair)" },
+  audit_report: { zh: "审计问答（报告）", en: "Audit QA (report)" },
+  ask_metrics: { zh: "审计问答（指标取数）", en: "Audit QA (metrics)" },
+  d8_draft: { zh: "质量 D8 报告草稿", en: "D8 report draft" },
+  release_final_validation: { zh: "发布治理（终验）", en: "Release (final validation)" },
+  no_regression_check: { zh: "发布治理（无回归检查）", en: "Release (no-regression check)" },
+  rich_layout_recognition: { zh: "文档解析（富版式识别）", en: "Doc parsing (layout)" },
+};
+
 export default function LLMUsageStatsPage() {
   const { lang } = useI18n();
   const zh = lang === "zh";
@@ -162,13 +193,21 @@ export default function LLMUsageStatsPage() {
               <tbody>
                 {(stats?.by_purpose ?? []).length === 0 ? (
                   <tr><td colSpan={3} className="v2-empty">—</td></tr>
-                ) : stats?.by_purpose.map((row) => (
-                  <tr key={row.purpose}>
-                    <td>{row.purpose}</td>
-                    <td>{row.calls}</td>
-                    <td>{fmtTokens(row.prompt_tokens + row.completion_tokens)}</td>
-                  </tr>
-                ))}
+                ) : stats?.by_purpose.map((row) => {
+                  const mapped = PURPOSE_LABELS[row.purpose];
+                  return (
+                    <tr key={row.purpose}>
+                      <td>
+                        <div>{mapped ? mapped[zh ? "zh" : "en"] : row.purpose}</div>
+                        {mapped && (
+                          <div style={{ fontSize: 10.5, color: "var(--v2-dim)" }}>{row.purpose}</div>
+                        )}
+                      </td>
+                      <td>{row.calls}</td>
+                      <td>{fmtTokens(row.prompt_tokens + row.completion_tokens)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

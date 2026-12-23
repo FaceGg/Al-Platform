@@ -121,6 +121,8 @@ const weekTestFiles: Record<number | string, string[]> = {
   p1: [
     "./api/llmProfiles.test.ts",
     "./pages/LLMGatewayPage.test.tsx",
+    // Tokens 用量页按用途展示翻译（2026-12-23 用户反馈：原始标识不可读）
+    "./pages/LLMUsageStatsPage.test.tsx",
   ],
   p6: [
     "./pages/KnowledgeCenterPage.test.tsx",
