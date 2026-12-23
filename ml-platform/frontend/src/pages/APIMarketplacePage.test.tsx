@@ -14,6 +14,9 @@ const listInferenceApiKeys = vi.hoisted(() => vi.fn());
 const createInferenceApiKey = vi.hoisted(() => vi.fn());
 const rotateInferenceApiKey = vi.hoisted(() => vi.fn());
 const revokeInferenceApiKey = vi.hoisted(() => vi.fn());
+// 对话 API 令牌（2026-12-23 问答 API 访问令牌）
+const listChatApiKeys = vi.hoisted(() => vi.fn());
+const createChatApiKey = vi.hoisted(() => vi.fn());
 
 vi.mock("../api/client", () => ({
   default: { request: apiRequest },
@@ -28,6 +31,8 @@ vi.mock("../api/modelRegistry", () => ({
   createInferenceApiKey,
   rotateInferenceApiKey,
   revokeInferenceApiKey,
+  listChatApiKeys,
+  createChatApiKey,
 }));
 vi.mock("../components/AppLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock("../i18n", () => ({
@@ -168,6 +173,30 @@ describe("APIMarketplacePage", () => {
     expect(screen.getByText(/X-Inference-Api-Key/)).toBeInTheDocument();
   });
 
+  it("manages chat API access tokens with the chat contract in details", async () => {    // 2026-12-23 问答 API 访问令牌：chat 条目也有令牌按钮，scope=chat.invoke
+    const chatApi = {
+      id: "chat-1", name: "焊接工艺知识库 对话", api_type: "chat", source_kind: "chat", source_id: "kb-1",
+      status: "published", endpoint: "/api/platform/apis/chat/kb-1/invoke", method: "POST",
+      version: "v1", total_calls: 0, success_calls: 0, failed_calls: 0,
+    };
+    apiGet.mockResolvedValue({ items: [chatApi] });
+    listChatApiKeys.mockResolvedValue({ items: [{ id: "ck1", prefix: "pk_chat_1", scopes: ["chat.invoke"], revoked_at: null }] });
+    createChatApiKey.mockResolvedValue({ id: "ck2", prefix: "pk_chat_2", plaintext: "chat-once-only" });
+
+    render(<MemoryRouter><APIMarketplacePage /></MemoryRouter>);
+    fireEvent.click(await screen.findByTestId("keys-chat-1"));
+
+    expect(await screen.findByText("pk_chat_1")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("create-key"));
+    await waitFor(() => expect(createChatApiKey).toHaveBeenCalledWith("kb-1", { scopes: ["chat.invoke"] }));
+    expect(await screen.findByText("chat-once-only")).toBeInTheDocument();
+
+    // 详情弹窗展示对话 API 机器契约（invoke 端点 + 令牌头）；POST 前缀区分 endpoint 字段
+    fireEvent.click(screen.getByRole("button", { name: /详情/ }));
+    expect(await screen.findByText(/POST .*platform\/apis\/chat\/kb-1\/invoke/)).toBeInTheDocument();
+    expect(screen.getAllByText(/X-Inference-Api-Key/).length).toBeGreaterThanOrEqual(1);
+  });
+
   it("edits a custom API with only mutable fields", async () => {
     apiGet.mockResolvedValue({
       items: [{
@@ -261,6 +290,19 @@ describe("APIMarketplacePage", () => {
     await waitFor(() =>
       expect(apiPost).toHaveBeenCalledWith("/platform/apis/model-1/offline"),
     );
+  });
+
+  it("orchestration APIs keep no token button (token chain is model/chat only)", async () => {
+    apiGet.mockResolvedValue({
+      items: [{
+        id: "orch-9", name: "编排闭环 v1", api_type: "orchestration", source_kind: "orchestration",
+        source_id: "wf-v1", version: "v1", status: "published", method: "POST",
+        endpoint: "/api/platform/apis/orchestration/wf-v1/invoke", total_calls: 0, success_calls: 0,
+      }],
+    });
+    render(<MemoryRouter><APIMarketplacePage /></MemoryRouter>);
+    await screen.findByText("编排闭环 v1");
+    expect(screen.queryByTestId("keys-orch-9")).not.toBeInTheDocument();
   });
 
   it("shows response field explanations after sending (orchestration)", async () => {

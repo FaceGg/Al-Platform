@@ -429,9 +429,13 @@ class InferenceApiKey(Base):
             "length(prefix) = 12",
             name="ck_inference_api_keys_prefix_length",
         ),
-        # B1-13/D43：部署级推理 Key 与项目级只读 Key 两型——恰好一个归属
+        # B1-13/D43：部署级推理 Key 与项目级只读 Key 两型——恰好一个归属；
+        # 2026-12-23 问答 API 令牌：扩第三型 kb_id（chat.invoke），仍恰好一个归属。
+        # CASE 写法兼容 PG 与 SQLite（`::int` 转换是 PG 专用，SQLite 会解析失败）
         CheckConstraint(
-            "(deployment_id IS NOT NULL) <> (project_id IS NOT NULL)",
+            "(CASE WHEN deployment_id IS NOT NULL THEN 1 ELSE 0 END"
+            " + CASE WHEN project_id IS NOT NULL THEN 1 ELSE 0 END"
+            " + CASE WHEN kb_id IS NOT NULL THEN 1 ELSE 0 END) = 1",
             name="ck_inference_api_keys_owner_exclusive",
         ),
         Index(
@@ -441,6 +445,7 @@ class InferenceApiKey(Base):
             unique=True,
         ),
         Index("ix_inference_api_keys_project_id", "project_id"),
+        Index("ix_inference_api_keys_kb_id", "kb_id"),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -453,6 +458,12 @@ class InferenceApiKey(Base):
     project_id = Column(
         UUID(as_uuid=True),
         ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    # 对话 API 令牌（chat.invoke）的归属（2026-12-23）；其余两型此列为空
+    kb_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("knowledge_bases.id", ondelete="CASCADE"),
         nullable=True,
     )
     prefix = Column(String(12), nullable=False)

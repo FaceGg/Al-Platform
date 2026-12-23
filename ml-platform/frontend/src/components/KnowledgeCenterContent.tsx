@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Table, Tag, Button, Input, message, Popconfirm, Space, Card, Switch, Form, Modal, Select, Drawer, InputNumber, Alert } from 'antd'
-import { ReloadOutlined, StopOutlined, PlusOutlined, DeleteOutlined, EditOutlined, FileTextOutlined, EyeOutlined } from '@ant-design/icons'
+import { ReloadOutlined, StopOutlined, PlusOutlined, DeleteOutlined, EditOutlined, FileTextOutlined, EyeOutlined, ApiOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useI18n } from '../i18n'
 import apiClient from '../api/client'
@@ -32,6 +32,18 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   // 知识库名称/描述行内编辑（用户需求 2026-11-19；系统分区不在此表，不可改名）
   const [kbEdit, setKbEdit] = useState<{ id: string; name: string; text: string } | null>(null)
   const [kbSaving, setKbSaving] = useState(false)
+  // 发布为 API（2026-12-23）：kb_id → 对话 API 条目状态（published/offline）
+  const [kbApiStatus, setKbApiStatus] = useState<Record<string, string>>({})
+
+  const toggleKbPublish = async (kb: Record<string, unknown>, publish: boolean) => {
+    try {
+      await apiClient.post(`/platform/apis/publish/chat/${kb.id}${publish ? '' : '/offline'}`)
+      message.success(publish ? text.kb_publish_ok : text.kb_unpublish_ok)
+      load()
+    } catch (error) {
+      message.error(formatApiError(error, text.updateFailed))
+    }
+  }
 
   const saveKb = async () => {
     if (!kbEdit) return
@@ -71,12 +83,19 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
       listExperience(),
       apiClient.get('/knowledge/bases'),
       apiClient.get('/projects').catch(() => ({ data: { items: [] } })),
+      apiClient.get('/platform/apis').catch(() => ({ data: { items: [] } })),
     ])
-      .then(([bindingList, entryList, kbRes, projRes]) => {
+      .then(([bindingList, entryList, kbRes, projRes, marketRes]) => {
         setBindings(bindingList)
         setEntries(entryList)
         setKbs(kbRes.data?.items || kbRes.data || [])
         setProjects(projRes.data?.items || projRes.data || [])
+        const next: Record<string, string> = {}
+        const entries_: any[] = marketRes.data?.items || (Array.isArray(marketRes.data) ? marketRes.data : [])
+        for (const a of entries_) {
+          if (a.source_kind === 'chat' && a.source_id) next[a.source_id] = a.status
+        }
+        setKbApiStatus(next)
       })
       .catch((error) => message.error(formatApiError(error, text.loadFailed)))
       .finally(() => setLoading(false))
@@ -380,14 +399,21 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
             {
               title: text.colName,
               dataIndex: 'name',
-              render: (value: string) => <span className="tt">{value}</span>,
+              render: (value: string, record: Record<string, unknown>) => (
+                <Space>
+                  <span className="tt">{value}</span>
+                  {kbApiStatus[String(record.id)] === 'published' && (
+                    <Tag color="green" icon={<ApiOutlined />} style={{ marginRight: 0 }}>{text.kb_api_published}</Tag>
+                  )}
+                </Space>
+              ),
             },
             { title: text.col_desc, dataIndex: 'description', ellipsis: true, render: (v: string) => v || '—' },
             { title: text.col_doc_count, dataIndex: 'document_count', width: 80, render: (v: number) => v ?? 0 },
             {
               title: text.colActions,
               key: 'actions',
-              width: 260,
+              width: 340,
               render: (_: unknown, record: Record<string, unknown>) => {
                 const isSystemKb = systemKbIds.has(String(record.id));
                 return (
@@ -411,6 +437,23 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
                   >
                     {text.manage_docs}
                   </Button>
+                  {kbApiStatus[String(record.id)] === 'published' ? (
+                    <Button
+                      size="small"
+                      icon={<ApiOutlined />}
+                      onClick={() => void toggleKbPublish(record, false)}
+                    >
+                      {text.kb_unpublish_api}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="small"
+                      icon={<ApiOutlined />}
+                      onClick={() => void toggleKbPublish(record, true)}
+                    >
+                      {text.kb_publish_api}
+                    </Button>
+                  )}
                   <Popconfirm
                     title={text.kb_delete_confirm}
                     description={text.kb_delete_desc}

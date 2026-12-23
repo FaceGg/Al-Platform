@@ -1,0 +1,70 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import KnowledgeCenterContent from "./KnowledgeCenterContent";
+
+const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+
+vi.mock("../api/client", () => ({ default: { get, post, patch: vi.fn(), delete: vi.fn() } }));
+vi.mock("../api/knowledgeCenter", () => ({
+  listBindings: vi.fn(() => Promise.resolve([])),
+  listExperience: vi.fn(() => Promise.resolve([])),
+  patchBinding: vi.fn(),
+  annotateExperience: vi.fn(),
+  retireExperience: vi.fn(),
+}));
+vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("../i18n", () => ({
+  useI18n: () => ({
+    lang: "zh",
+    t: {
+      common: { cancel: "取消" },
+      kbcenter: new Proxy({}, { get: (_t, key: string) => (key === "systemPartitionName" ? "系统分区" : String(key)) }),
+    },
+  }),
+}));
+
+// i18n mock 用 Proxy 回键名——断言按键名走，不写中文文案
+const tStub = { common: { cancel: "取消" }, kbcenter: new Proxy({}, { get: (_t: any, key: string) => (key === "systemPartitionName" ? "系统分区" : String(key)) }) } as any;
+
+const baseGets = (kbStatus = "published") => {
+  get.mockImplementation((url: string) => {
+    if (url === "/knowledge/bases") {
+      return Promise.resolve({ data: { items: [{ id: "kb-1", name: "工艺知识库", description: "点焊", document_count: 3 }] } });
+    }
+    if (url === "/platform/apis") {
+      return Promise.resolve({ data: { items: kbStatus
+        ? [{ id: "api-1", source_kind: "chat", source_id: "kb-1", status: kbStatus }]
+        : [] } });
+    }
+    return Promise.resolve({ data: { items: [] } });
+  });
+};
+
+describe("KnowledgeCenterContent 对话 API 发布入口", () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+  });
+
+  it("已发布的知识库显示发布标签与「下线 API」，点击调 offline", async () => {
+    baseGets("published");
+    post.mockResolvedValue({ data: {} });
+    render(<KnowledgeCenterContent t={tStub} />);
+
+    expect(await screen.findByText("工艺知识库")).toBeInTheDocument();
+    expect(await screen.findByText("kb_api_published")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /kb_unpublish_api/ }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/platform/apis/publish/chat/kb-1/offline"));
+  });
+
+  it("未发布的知识库显示「发布为 API」，点击调 publish", async () => {
+    baseGets("");
+    post.mockResolvedValue({ data: { id: "api-new" } });
+    render(<KnowledgeCenterContent t={tStub} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /kb_publish_api/ }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/platform/apis/publish/chat/kb-1"));
+    expect(await screen.findByText("kb_publish_ok")).toBeInTheDocument();
+  });
+});

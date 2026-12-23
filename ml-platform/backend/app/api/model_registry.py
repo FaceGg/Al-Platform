@@ -1497,27 +1497,51 @@ def build_model_registry_router(
         key = db.query(InferenceApiKey).filter(InferenceApiKey.id == key_uuid).first()
         if key is None:
             raise HTTPException(404, {"code": "INFERENCE_API_KEY_NOT_FOUND"})
+        if key.kb_id is not None:
+            # 对话 API 令牌（2026-12-23）：归属=知识库所有者，无项目上下文；
+            # 404 隐藏与发布/调用口径一致。access=None 供端点分流属主动作审计。
+            from app.models.knowledge import KnowledgeBase
+            kb = db.query(KnowledgeBase).filter(KnowledgeBase.id == key.kb_id).first()
+            if kb is None or kb.owner_id != user_id:
+                raise HTTPException(404, {"code": "INFERENCE_API_KEY_NOT_FOUND"})
+            return key, kb, None
         deployment, access = _deployment_access(db, key.deployment_id, user_id)
         return key, deployment, access
 
     @router.post("/api/inference-api-keys/{key_id}/rotate")
     def rotate_api_key(key_id: str, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-        key, deployment, access = key_access(db, key_id, current_user.id)
+        key, owner, access = key_access(db, key_id, current_user.id)
+        if access is None:
+            # 对话 API 令牌：kb 所有者路径（owner 即知识库），属主动作审计
+            with audit_service(db).owner_action(
+                db, request=request, actor=current_user,
+                intent=AuditIntent(project_id=None, action="chat_api_key.rotate", resource_type="inference_api_key", resource_id=str(key.id), changes={}), allowed_changes=set(),
+            ):
+                created = InferenceApiKeyService().rotate(db, key.id, current_user.id)
+            return {**_api_key_view(created.record), "plaintext": created.plaintext}
         _require_role(access, {"owner", "editor"})
         with audit_service(db).project_action(
             db, request=request, actor=current_user, access=access, permission="inference.operate",
-            intent=AuditIntent(project_id=deployment.project_id, action="inference_api_key.rotate", resource_type="inference_api_key", resource_id=str(key.id), changes={}), allowed_changes=set(),
+            intent=AuditIntent(project_id=owner.project_id, action="inference_api_key.rotate", resource_type="inference_api_key", resource_id=str(key.id), changes={}), allowed_changes=set(),
         ):
             created = InferenceApiKeyService().rotate(db, key.id, current_user.id)
         return {**_api_key_view(created.record), "plaintext": created.plaintext}
 
     @router.post("/api/inference-api-keys/{key_id}/revoke")
     def revoke_api_key(key_id: str, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-        key, deployment, access = key_access(db, key_id, current_user.id)
+        key, owner, access = key_access(db, key_id, current_user.id)
+        if access is None:
+            # 对话 API 令牌：kb 所有者路径（owner 即知识库），属主动作审计
+            with audit_service(db).owner_action(
+                db, request=request, actor=current_user,
+                intent=AuditIntent(project_id=None, action="chat_api_key.revoke", resource_type="inference_api_key", resource_id=str(key.id), changes={}), allowed_changes=set(),
+            ):
+                record = InferenceApiKeyService().revoke(db, key.id, current_user.id)
+            return _api_key_view(record)
         _require_role(access, {"owner", "editor"})
         with audit_service(db).project_action(
             db, request=request, actor=current_user, access=access, permission="inference.operate",
-            intent=AuditIntent(project_id=deployment.project_id, action="inference_api_key.revoke", resource_type="inference_api_key", resource_id=str(key.id), changes={}), allowed_changes=set(),
+            intent=AuditIntent(project_id=owner.project_id, action="inference_api_key.revoke", resource_type="inference_api_key", resource_id=str(key.id), changes={}), allowed_changes=set(),
         ):
             record = InferenceApiKeyService().revoke(db, key.id, current_user.id)
         return _api_key_view(record)

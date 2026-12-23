@@ -616,6 +616,21 @@ export async function revokeInferenceApiKey(keyId: string): Promise<InferenceApi
   return response.data;
 }
 
+// 对话 API 令牌（2026-12-23 问答 API 访问令牌）：scope=chat.invoke，绑定知识库；
+// 轮换/吊销与部署级令牌共用 /inference-api-keys/{id}/* 端点
+export async function createChatApiKey(
+  kbId: string,
+  payload: { scopes: ["chat.invoke"]; expires_at?: string | null },
+): Promise<CreatedInferenceApiKey> {
+  const response = await apiClient.post(`/platform/apis/chat/${kbId}/api-keys`, payload);
+  return response.data;
+}
+
+export async function listChatApiKeys(kbId: string): Promise<ListResponse<InferenceApiKey>> {
+  const response = await apiClient.get(`/platform/apis/chat/${kbId}/api-keys`);
+  return normalizePagedList<InferenceApiKey>(response.data);
+}
+
 export async function listInferenceMetrics(deploymentId: string, query: InferenceQuery): Promise<InferenceMetricPage> {
   const response = await apiClient.get(`/inference-deployments/${deploymentId}/metrics`, { params: query });
   const data = response.data as Partial<InferenceMetricPage> | null;

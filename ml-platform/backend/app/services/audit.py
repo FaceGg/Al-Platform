@@ -198,3 +198,50 @@ class AuditService:
                 error_code=error_code,
             )
             raise
+
+    @contextmanager
+    def owner_action(
+        self,
+        db,
+        *,
+        request,
+        actor,
+        intent: AuditIntent,
+        allowed_changes: set[str],
+    ):
+        """属主资源动作审计（2026-12-23 对话 API 令牌）：无项目上下文的
+        owner-private 资源（知识库）。归属校验由端点自己完成（404 隐藏语义），
+        这里只负责事件落库——project_id 为空，失败走 _record_failed 同链。
+        """
+        actor_id = actor.id
+        actor_username = actor.username
+        request_id, source_ip = audit_request_context(request)
+        changes = redact_changes(intent.changes, allowed=allowed_changes)
+
+        try:
+            yield
+            success_event = self._event(
+                intent=intent,
+                actor_id=actor_id,
+                actor_username=actor_username,
+                request_id=request_id,
+                source_ip=source_ip,
+                result="success",
+                changes=changes,
+            )
+            append_chain(db, "audit_events", success_event)
+            db.add(success_event)
+            db.commit()
+        except Exception as error:
+            db.rollback()
+            error_code = getattr(error, "code", "OWNER_ACTION_FAILED")
+            self._record_failed(
+                intent=intent,
+                actor_id=actor_id,
+                actor_username=actor_username,
+                request_id=request_id,
+                source_ip=source_ip,
+                changes=changes,
+                error_code=error_code,
+            )
+            raise

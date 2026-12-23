@@ -8,9 +8,10 @@ import { useI18n } from "../i18n";
 import { notifyDashboardStatsChanged } from "../events/dashboardStats";
 import DeleteConfirmation from "../components/DeleteConfirmation";
 // 模型 API 的访问令牌管理（2026-12-11 用户裁定：外部调用统一收口 API 市场）
+// 2026-12-23 扩到对话 API（问答 API 访问令牌，scope=chat.invoke 绑定知识库）
 import {
-  createInferenceApiKey, type CreatedInferenceApiKey, type InferenceApiKey,
-  listInferenceApiKeys, revokeInferenceApiKey, rotateInferenceApiKey,
+  createInferenceApiKey, createChatApiKey, type CreatedInferenceApiKey, type InferenceApiKey,
+  listInferenceApiKeys, listChatApiKeys, revokeInferenceApiKey, rotateInferenceApiKey,
 } from "../api/modelRegistry";
 
 const { Text } = Typography;
@@ -129,14 +130,16 @@ export default function APIMarketplacePage() {
     setShowEditor(true);
   };
 
-  // ---- 访问令牌管理（模型 API 条目）----
+  // ---- 访问令牌管理（模型 API = 推理部署凭据；对话 API = 知识库凭据）----
+  const isChatApi = (api: any) => api?.source_kind === "chat";
+
   const openKeys = async (api: any) => {
     setKeysApi(api);
     setShowKeys(true);
     setCreatedKey(undefined);
     setKeysLoading(true);
     try {
-      const res = await listInferenceApiKeys(api.source_id);
+      const res = isChatApi(api) ? await listChatApiKeys(api.source_id) : await listInferenceApiKeys(api.source_id);
       setKeys(res.items || []);
     } catch (error) {
       message.error(formatApiError(error, lang === "zh" ? "访问令牌加载失败" : "Failed to load access tokens"));
@@ -144,14 +147,21 @@ export default function APIMarketplacePage() {
     } finally { setKeysLoading(false); }
   };
 
+  const reloadKeys = async () => {
+    if (!keysApi) return;
+    const res = isChatApi(keysApi) ? await listChatApiKeys(keysApi.source_id) : await listInferenceApiKeys(keysApi.source_id);
+    setKeys(res.items || []);
+  };
+
   const handleCreateKey = async () => {
     if (!keysApi) return;
     try {
-      const created = await createInferenceApiKey(keysApi.source_id, { scopes: ["inference.predict"] });
+      const created = isChatApi(keysApi)
+        ? await createChatApiKey(keysApi.source_id, { scopes: ["chat.invoke"] })
+        : await createInferenceApiKey(keysApi.source_id, { scopes: ["inference.predict"] });
       setCreatedKey(created);
       message.success(lang === "zh" ? "令牌已创建：明文仅本次可见" : "Token created: shown once");
-      const res = await listInferenceApiKeys(keysApi.source_id);
-      setKeys(res.items || []);
+      await reloadKeys();
     } catch (error) { message.error(formatApiError(error, lang === "zh" ? "令牌创建失败" : "Failed to create token")); }
   };
 
@@ -160,8 +170,7 @@ export default function APIMarketplacePage() {
       const created = await rotateInferenceApiKey(key.id);
       setCreatedKey(created);
       message.success(lang === "zh" ? "已轮换：新明文仅本次可见" : "Rotated: shown once");
-      const res = await listInferenceApiKeys(keysApi.source_id);
-      setKeys(res.items || []);
+      await reloadKeys();
     } catch (error) { message.error(formatApiError(error, lang === "zh" ? "轮换失败" : "Failed to rotate")); }
   };
 
@@ -169,8 +178,7 @@ export default function APIMarketplacePage() {
     try {
       await revokeInferenceApiKey(key.id);
       message.success(t.common?.success || "OK");
-      const res = await listInferenceApiKeys(keysApi.source_id);
-      setKeys(res.items || []);
+      await reloadKeys();
     } catch (error) { message.error(formatApiError(error, lang === "zh" ? "吊销失败" : "Failed to revoke")); }
   };
 
@@ -358,7 +366,7 @@ export default function APIMarketplacePage() {
         <Space size="small" wrap>
           <Button size="small" icon={<EyeOutlined />} onClick={() => { setDetail(r); setShowDetail(true); }}>{tr.detail}</Button>
           <Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={() => openTest(r)}>{tr.test}</Button>
-          {r.source_kind === "model" && r.source_id && (
+          {(r.source_kind === "model" || r.source_kind === "chat") && r.source_id && (
             <Button size="small" icon={<KeyOutlined />} data-testid={`keys-${r.id}`} onClick={() => void openKeys(r)}>
               {lang === "zh" ? "访问令牌" : "Tokens"}
             </Button>
@@ -435,9 +443,13 @@ export default function APIMarketplacePage() {
             )}
             <Space style={{ width: "100%", justifyContent: "space-between", marginBottom: 12 }} wrap>
               <Text type="secondary">
-                {lang === "zh"
-                  ? "外部系统调用本模型 API 的凭据（X-Inference-Api-Key）。发放/轮换/吊销统一在市场进行。"
-                  : "Credentials for external systems (X-Inference-Api-Key). Issued, rotated and revoked here in the marketplace."}
+                {isChatApi(keysApi)
+                  ? (lang === "zh"
+                    ? "外部系统调用本问答 API 的凭据（X-Inference-Api-Key，scope=chat.invoke）。发放/轮换/吊销统一在市场进行。"
+                    : "Credentials for external callers of this chat API (X-Inference-Api-Key, scope=chat.invoke). Issued, rotated and revoked here.")
+                  : (lang === "zh"
+                    ? "外部系统调用本模型 API 的凭据（X-Inference-Api-Key）。发放/轮换/吊销统一在市场进行。"
+                    : "Credentials for external systems (X-Inference-Api-Key). Issued, rotated and revoked here in the marketplace.")}
               </Text>
               <Button icon={<PlusOutlined />} data-testid="create-key" onClick={() => void handleCreateKey()}>
                 {lang === "zh" ? "新建令牌" : "Create token"}
@@ -464,6 +476,20 @@ export default function APIMarketplacePage() {
             <Descriptions.Item label={tr.col_type}>{typeLabel(detail.api_type)}</Descriptions.Item>
             <Descriptions.Item label={tr.d_algorithm}>{detail.algorithm_type || "-"}</Descriptions.Item>
             <Descriptions.Item label={tr.d_endpoint} span={2}><Text code>{detail.endpoint || "-"}</Text></Descriptions.Item>
+            {detail.source_kind === "chat" && detail.source_id && (
+              <Descriptions.Item label={lang === "zh" ? "机器调用契约（对话 API）" : "Machine contract"} span={2}>
+                <div style={{ fontSize: 12 }}>
+                  <Text code copyable>{`POST ${window.location.origin}/api/platform/apis/chat/${detail.source_id}/invoke`}</Text>
+                  <div style={{ marginTop: 4 }}>
+                    <Text type="secondary">
+                      {lang === "zh"
+                        ? "Header：X-Inference-Api-Key: <访问令牌>（scope=chat.invoke）；按令牌限流。外部调用统一走此契约（点「访问令牌」发放凭据），调用计数并入本条目统计。"
+                        : "Header: X-Inference-Api-Key: <token> (scope=chat.invoke); rate limited per token. External calls go through this contract (issue tokens via the Tokens button); call counts roll into this entry."}
+                    </Text>
+                  </div>
+                </div>
+              </Descriptions.Item>
+            )}
             {detail.source_kind === "model" && detail.source_id && (
               <Descriptions.Item label={lang === "zh" ? "机器调用契约（生产）" : "Machine contract"} span={2}>
                 <div style={{ fontSize: 12 }}>

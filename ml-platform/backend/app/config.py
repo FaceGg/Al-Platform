@@ -201,6 +201,12 @@ class Settings(BaseSettings):
     # API Key 轮换宽限期（B1-13/D44，C19）：轮换后旧 Key 在宽限期内仍可验证，期满 401；
     # 0 = 立即失效（旧行为）
     api_key_rotation_grace_hours: int = Field(default=24, ge=0, le=720)
+    # 对话 API 令牌限流（2026-12-23 问答 API 访问令牌）：按令牌桶限，容量/回速
+    # 默认比推理保守——chat 每次调用烧 LLM 费用；仅作用于令牌路径，JWT 路径不设此限
+    chat_api_rate_limit_capacity: int = Field(default=20, ge=1, le=100000)
+    chat_api_rate_limit_refill_per_second: float = Field(
+        default=2.0, gt=0, le=10000
+    )
     # Kafka 实时接入（B1-07/D51）：默认关闭——不配置 Kafka 就完全不启动，
     # 页脚如实显示「实时链路未启用」（诚实设计⑤）
     kafka_ingest_enabled: bool = False

@@ -3015,3 +3015,51 @@ TestClient 级用例（服务层直调假绿教训）；帮助中心同步。
 **范围裁定参考（2026-12-23 建议，未拍板）**：编排 API 令牌化缓做（invoke 是写动作+长耗时，
 须先异步化+状态查询端点）；servitize 闭环不做（演示性质+含自动重训，外部暴露风险大收益小）；
 custom 不适用（登记条目无统一处理端点可挂鉴权）。两项均建议在有真实外部接入场景时启动。
+
+## 2026-12-23 问答 API 访问令牌 + 知识库发布入口交付（用户指示「开工」，前条 planned 两项落地）
+
+**后端**：①`inference_api_keys.py` 扩第三型——`ALLOWED_SCOPES` 加 `chat.invoke`、`create/verify/rotate`
+带 `kb_id`（轮换透传防丢归属触发 CHECK）、`create_chat_key/list_for_kb`；②模型 `InferenceApiKey` 加
+`kb_id`（FK knowledge_bases CASCADE + 索引），归属互斥 CHECK 扩三型「恰好一个」——**CASE 写法兼容
+PG/SQLite（`::int` 是 PG 专用，SQLite 会炸）**；迁移 `_125`（显式命名 FK，batch 语义同 _112）；
+③`auth.py` 加 `oauth2_scheme_optional`/`get_optional_user`（无 Authorization 返 None，带了但无效仍
+401）；④chat invoke（`platform_api.py:962`）双轨鉴权——带 `X-Inference-Api-Key` 走令牌
+（scope=chat.invoke+绑定校验+touch 提交防外呼 rollback 丢弃+按令牌限流 `chat_api_rate_limit_*`
+保守默认 20/2rps+limiter 不可用 fail-closed 503 与推理同口径），否则 JWT（非属主 404 隐藏语义保留，
+无凭据 401 CHAT_API_UNAUTHORIZED）；401 码沿用 INFERENCE_API_KEY_* 族；429 带 Retry-After；
+⑤令牌管理端点 `GET/POST /api/platform/apis/chat/{kb}/api-keys`（属主 404 隐藏+scope 锁
+chat.invoke 422+`owner_action` 审计——AuditService 新增无项目上下文的属主动作 contextmanager，
+事件 project_id 空可空）；轮换/吊销走共享 `/api/inference-api-keys/{id}/*`（`key_access` 加 kb 分支，
+owner_action 审计 `chat_api_key.rotate/revoke`）；CHAT_KEY_ACTIONS 登记（platform_api 不在审计合同
+EXPECTED 内，合同测试不扩）。
+
+**前端**：①市场「访问令牌」按钮扩到 chat 条目+令牌弹窗按 source_kind 分流（chat 走
+createChatApiKey/listChatApiKeys 新函数，scope=chat.invoke）+详情弹窗加对话类机器契约行
+（invoke 端点+令牌头+按令牌限流说明）；②知识库发布入口双落点——现行知识中心表格
+（`KnowledgeCenterContent`：行操作「发布为 API/下线 API」+名称旁「已发布 API」标签，市场状态
+映射并入 load）与旧版 `/knowledge` 卡片页（卡片按钮+Tag）；i18n 双语齐备。
+③帮助中心两章新挂（`api-marketplace.md` order=34、`knowledge.md` order=35，navPrefixes 定位 +
+chapterGroupKey 扩 `/knowledge`→agent 组），帮助中心进度 N/35（测试硬编码同步）。
+
+**手册**：算法平台使用手册 §12（行操作/机器契约/来源说明）+FAQ Q5 扩 Q8（为什么有的条目没令牌）；
+智能体中心使用手册 §6.1①（发布为 API 行操作+标签+旧版页入口）。
+
+**测试**：后端 chat 套件 18/18（既有 9 回归+新 9：发放/属主隔离/scope 锁/令牌调用成功计量/无凭据
+401/无效 JWT 401/无效令牌 401/跨库令牌 401/非属主 JWT 404/轮换新旧行宽/吊销 401/限流 429
+Retry-After/后端不可用 503——LLM 出站 mock+limiter 桩）；回归 inference_api_keys+open_api+审计合同
+34 过、model_registry+inference_production 43 过、迁移合同+审计修复 28 过（1 skip）；alembic 单头
+`20261223_125`。前端全量 vitest **789 passed**（新增 chat 令牌管理+编排无令牌负断言+知识中心发布
+入口 2 例+知识库页发布流程 2 例；周验收清单 p6 登记 KnowledgeCenterContent.test；帮助中心
+进度断言 16/33→18/35）+tsc 0 错。
+
+**部署与活体验证（本机栈）**：四镜像 compose build 重建（首跑失败——**backend 目录里的 3GB 陈旧
+测试库 `ml_platform.db.bak-20261223` 被 COPY 进镜像层把 WSL 盘塞爆 no space left**，备份移出仓库
++builder prune 11G 后重跑成功）；migrate 容器执行 `20261216_124 -> 20261223_125` 成功；前端按
+docker cp dist+commit 口径换 bundle（容器内 grep `chat.invoke`/`publish/chat` 验证）。浏览器实测：
+知识中心「点焊工艺」发布 → 成功消息+「已发布 API」标签+按钮切「下线 API」→ 市场出现「点焊工艺 对话」
+条目（对话筛选生效）→ 访问令牌弹窗（chat 凭据说明+明文仅一次）→ 无凭据 401、错误令牌 401
+INFERENCE_API_KEY_INVALID → 令牌调用 **200+真实 RAG 回答**（点焊飞溅归因，引用知识库内容）→
+条目计量 total=1/success=1 → 帮助中心两章本页帮助定位（8/35、14/35）全通。
+
+**未验证/遗留**：令牌限流 429 真实 redis 路径未活体触发（桩验证覆盖）；「下线 API」后外部 409 未在
+浏览器复点（TestClient 已覆盖）；推送未做（等用户指示）；CI 全量未派发。

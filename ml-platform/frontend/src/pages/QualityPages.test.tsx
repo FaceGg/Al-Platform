@@ -153,7 +153,9 @@ describe("HelpCenterPage（帮助中心）", () => {
     // 阅读头标题与进度指示都随切换更新
     fireEvent.click(screen.getByRole("button", { name: /下一章/ }));
     expect(screen.getAllByText("预警中心").length).toBeGreaterThan(0);
-    expect(screen.getByText("16 / 33")).toBeInTheDocument();
+    // 总节数随章节增长变化（2026-12-23 新增 API 市场/知识库两章 33→35），
+    // 预警中心在质量组内序不变，但全局序随前序组（算法/智能体）增章右移 2
+    expect(screen.getByText("18 / 35")).toBeInTheDocument();
   });
 
   it("searches chapters by body substring", async () => {

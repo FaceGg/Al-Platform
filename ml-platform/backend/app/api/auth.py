@@ -46,6 +46,10 @@ pwd_context = PasswordHasher()
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
+# 令牌调用双轨（2026-12-23 问答 API 访问令牌）：外部调用带 X-Inference-Api-Key
+# 时无 JWT；auto_error=False 让缺失 Authorization 返回 None 而不是 401。
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
+
 
 def _client_key(request: Request) -> str:
     # A-06：经 nginx 时 request.client.host 恒为容器 IP（全站共享限流桶）；
@@ -94,6 +98,49 @@ def get_current_user(
     db: Session = Depends(get_db),
 
 ) -> User:
+
+    try:
+
+        payload = jwt.decode(
+            token,
+            settings.resolved_secret_key.get_secret_value(),
+            algorithms=[settings.algorithm],
+        )
+
+        user_id = payload.get("sub")
+        if not isinstance(user_id, str):
+            raise ValueError("JWT subject must be a UUID string")
+        user_id = uuid.UUID(user_id)
+
+    except (InvalidTokenError, TypeError, ValueError, AttributeError):
+
+        raise HTTPException(401, "Invalid token")
+
+    user = db.query(User).filter(User.id == user_id).first()
+
+    if user is None:
+
+        raise HTTPException(401, "User not found")
+
+    return user
+
+
+
+
+
+def get_optional_user(
+
+    token: str | None = Depends(oauth2_scheme_optional),
+
+    db: Session = Depends(get_db),
+
+) -> User | None:
+
+    """JWT 可选版：无 Authorization 头返回 None；带了但无效仍 401（严格性不降）。"""
+
+    if not token:
+
+        return None
 
     try:
 

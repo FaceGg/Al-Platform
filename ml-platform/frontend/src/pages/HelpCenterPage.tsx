@@ -40,7 +40,7 @@ function chapterGroupKey(chapter: HelpChapter): string {
     p.startsWith("/automl") || p.startsWith("/training") || p.startsWith("/orchestration") ||
     p.startsWith("/api-marketplace"),
   )) return "algo";
-  if (prefixes.some((p) => p.startsWith("/agent"))) return "agent";
+  if (prefixes.some((p) => p.startsWith("/agent") || p.startsWith("/knowledge") || p.startsWith("/chat"))) return "agent";
   if (prefixes.some((p) => p.startsWith("/quality"))) return "quality";
   if (prefixes.some((p) => p.startsWith("/admin"))) return "admin";
   if (["closed-loop-demo", "agent-oneclick-deploy", "agent-e2e"].includes(chapter.id)) return "agent";

@@ -126,6 +126,8 @@ const weekTestFiles: Record<number | string, string[]> = {
     "./pages/KnowledgeCenterPage.test.tsx",
     "./pages/PromptTemplatesPage.test.tsx",
     "./i18n/parity.test.ts",
+    // 知识中心表格的对话 API 发布入口（2026-12-23 问答 API 访问令牌批次）
+    "./components/KnowledgeCenterContent.test.tsx",
   ],
   frontend_v2: [
     "./pages/PortalPage.test.tsx",

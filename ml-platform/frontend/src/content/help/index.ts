@@ -37,6 +37,8 @@ import auditQaMd from "./audit-qa.md?raw";
 import labelQualityMd from "./label-quality.md?raw";
 import agentSkillsMd from "./agent-skills.md?raw";
 import automlMd from "./automl.md?raw";
+import apiMarketplaceMd from "./api-marketplace.md?raw";
+import knowledgeMd from "./knowledge.md?raw";
 
 export interface HelpChapter {
   id: string;
@@ -287,6 +289,22 @@ export const HELP_CHAPTERS: HelpChapter[] = [
     order: 33,
     md: automlMd,
     navPrefixes: ["/automl"],
+  },
+  {
+    id: "api-marketplace",
+    titleZh: "API 市场",
+    titleEn: "API Marketplace",
+    order: 34,
+    md: apiMarketplaceMd,
+    navPrefixes: ["/api-marketplace"],
+  },
+  {
+    id: "knowledge-bases",
+    titleZh: "知识库",
+    titleEn: "Knowledge Base",
+    order: 35,
+    md: knowledgeMd,
+    navPrefixes: ["/knowledge", "/knowledge-center"],
   },
   {
     id: "closed-loop-demo",

@@ -13,8 +13,9 @@ from app.services.password_hashing import PasswordHasher
 from app.models.model_registry import InferenceApiKey
 
 
-# B1-13/D43：部署级推理 Key 与项目级只读 Key 两型——scope 各一
-ALLOWED_SCOPES = frozenset({"inference.predict", "project.read"})
+# B1-13/D43：部署级推理 Key 与项目级只读 Key 两型——scope 各一；
+# 2026-12-23 问答 API 令牌：扩第三型 kb_id（chat.invoke）
+ALLOWED_SCOPES = frozenset({"inference.predict", "project.read", "chat.invoke"})
 USAGE_TOUCH_INTERVAL_SECONDS = 60
 VERIFICATION_CACHE_TTL_SECONDS = 300
 VERIFICATION_CACHE_MAX_ENTRIES = 1024
@@ -143,12 +144,13 @@ class InferenceApiKeyService:
             created_at=record.created_at,
         )
 
-    def create(self, db, deployment_id, actor_id, scopes, expires_at, *, project_id=None) -> CreatedApiKey:
+    def create(self, db, deployment_id, actor_id, scopes, expires_at, *, project_id=None, kb_id=None) -> CreatedApiKey:
         normalized_scopes = self._normalized_scopes(scopes)
         plaintext = "mli_" + secrets.token_urlsafe(32)
         record = InferenceApiKey(
             deployment_id=deployment_id,
             project_id=project_id,
+            kb_id=kb_id,
             prefix=plaintext[:12],
             secret_hash=self._context.hash(plaintext),
             scopes=list(normalized_scopes),
@@ -165,6 +167,7 @@ class InferenceApiKeyService:
         plaintext,
         *,
         deployment_id=None,
+        kb_id=None,
         scope=None,
         touch_last_used: bool = True,
     ) -> InferenceApiKey:
@@ -192,6 +195,8 @@ class InferenceApiKeyService:
         if record is None:
             raise InferenceApiKeyError("INFERENCE_API_KEY_INVALID")
         if deployment_id is not None and str(record.deployment_id) != str(deployment_id):
+            raise InferenceApiKeyError("INFERENCE_API_KEY_INVALID")
+        if kb_id is not None and str(record.kb_id) != str(kb_id):
             raise InferenceApiKeyError("INFERENCE_API_KEY_INVALID")
         if record.revoked_at is not None:
             raise InferenceApiKeyError("INFERENCE_API_KEY_REVOKED")
@@ -260,6 +265,13 @@ class InferenceApiKeyService:
             record.scopes,
             record.expires_at,
             project_id=record.project_id,
+            kb_id=record.kb_id,
+        )
+
+    def create_chat_key(self, db, kb_id, actor_id, scopes, expires_at=None) -> CreatedApiKey:
+        """对话 API 令牌（2026-12-23）：scopes 应只含 chat.invoke。"""
+        return self.create(
+            db, None, actor_id, scopes, expires_at, kb_id=kb_id,
         )
 
     def create_project_key(self, db, project_id, actor_id, scopes, expires_at=None) -> CreatedApiKey:
@@ -277,5 +289,11 @@ class InferenceApiKeyService:
     def list_for_deployment(self, db, deployment_id) -> list[ApiKeyView]:
         records = db.query(InferenceApiKey).filter(
             InferenceApiKey.deployment_id == deployment_id,
+        ).order_by(InferenceApiKey.created_at.desc(), InferenceApiKey.id.desc()).all()
+        return [self._view(record) for record in records]
+
+    def list_for_kb(self, db, kb_id) -> list[ApiKeyView]:
+        records = db.query(InferenceApiKey).filter(
+            InferenceApiKey.kb_id == kb_id,
         ).order_by(InferenceApiKey.created_at.desc(), InferenceApiKey.id.desc()).all()
         return [self._view(record) for record in records]

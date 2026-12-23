@@ -5,14 +5,14 @@ from enum import Enum
 from typing import Any, Optional
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from app.database import get_db, SessionLocal
 from app.models.api_model import PlatformAPI
 from app.models.user import User
-from app.api.auth import get_current_user
+from app.api.auth import get_current_user, get_optional_user
 from app.services.resource_access import ResourceAccessService
 from app.services.api_publication import (
     APIPublicationError,
@@ -24,6 +24,11 @@ from app.services.api_publication import (
     unpublish_deployment,
     unpublish_workflow_version,
 )
+from app.services.inference_api_keys import (
+    InferenceApiKeyError,
+    InferenceApiKeyService,
+)
+from app.services.inference_rate_limit import RateLimitBackendUnavailable
 
 router = APIRouter(prefix="/api/platform/apis", tags=["platform_apis"])
 
@@ -954,22 +959,115 @@ def unpublish_chat_kb_api(
         raise HTTPException(404, detail={"code": error.code, "message": str(error)}) from error
 
 
+# ----------------------------------------------------------------------
+# 对话 API 令牌（2026-12-23 问答 API 访问令牌）：调用 /chat/{kb_id}/invoke
+# 的外部凭据。归属=知识库所有者（owner-private，404 隐藏与发布口径一致）；
+# scope 固定 chat.invoke；轮换/吊销走共享端点 /api/inference-api-keys/{id}/*。
+CHAT_KEY_ACTIONS = {
+    "POST /api/platform/apis/chat/{kb_id}/api-keys": "chat_api_key.create",
+    "POST /api/inference-api-keys/{key_id}/rotate": "chat_api_key.rotate",
+    "POST /api/inference-api-keys/{key_id}/revoke": "chat_api_key.revoke",
+}
+
+
+def _api_key_view(key):
+    return {
+        "id": str(key.id), "prefix": key.prefix, "scopes": list(key.scopes),
+        "expires_at": key.expires_at, "last_used_at": key.last_used_at,
+        "revoked_at": key.revoked_at, "created_at": key.created_at,
+    }
+
+
+class ChatApiKeyCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scopes: list[str] = Field(default_factory=lambda: ["chat.invoke"])
+    expires_at: datetime | None = None
+
+
+def _chat_kb_or_404(db, kb_id, user_id):
+    from app.models.knowledge import KnowledgeBase
+
+    try:
+        kb_uuid = uuid.UUID(str(kb_id))
+    except (TypeError, ValueError, AttributeError) as error:
+        raise HTTPException(404, detail={"code": "CHAT_API_NOT_FOUND", "message": "Chat API not found"}) from error
+    kb = db.query(KnowledgeBase).filter(KnowledgeBase.id == kb_uuid).first()
+    if kb is None or kb.owner_id != user_id:
+        raise HTTPException(404, detail={"code": "CHAT_API_NOT_FOUND", "message": "Chat API not found"})
+    return kb
+
+
+@router.get("/chat/{kb_id}/api-keys")
+def list_chat_api_keys(
+    kb_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    kb = _chat_kb_or_404(db, kb_id, current_user.id)
+    items = InferenceApiKeyService().list_for_kb(db, kb.id)
+    return {"items": [_api_key_view(item) for item in items], "total": len(items)}
+
+
+@router.post("/chat/{kb_id}/api-keys", status_code=status.HTTP_201_CREATED)
+def create_chat_api_key(
+    kb_id: str,
+    data: ChatApiKeyCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.api.project_security import audit_service
+    from app.services.audit import AuditIntent
+
+    kb = _chat_kb_or_404(db, kb_id, current_user.id)
+    if set(data.scopes) - {"chat.invoke"}:
+        raise HTTPException(
+            422,
+            detail={"code": "INFERENCE_API_KEY_SCOPE_INVALID",
+                    "message": "对话 API 令牌 scope 只允许 chat.invoke"},
+        )
+    with audit_service(db).owner_action(
+        db, request=request, actor=current_user,
+        intent=AuditIntent(project_id=None, action="chat_api_key.create",
+                           resource_type="inference_api_key", resource_id=str(kb.id),
+                           changes={"scopes": data.scopes}),
+        allowed_changes={"scopes"},
+    ):
+        try:
+            created = InferenceApiKeyService().create_chat_key(
+                db, kb.id, current_user.id, data.scopes, data.expires_at,
+            )
+        except InferenceApiKeyError as error:
+            raise HTTPException(422, {"code": error.code, "message": error.code}) from error
+    return {**_api_key_view(created.record), "plaintext": created.plaintext}
+
+
 @router.post("/chat/{kb_id}/invoke")
 def invoke_chat_api(
     kb_id: str,
     data: ChatInvokeRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User | None = Depends(get_optional_user),
+    x_inference_api_key: str | None = Header(default=None, alias="X-Inference-Api-Key"),
 ):
     """Remote RAG chat invocation over a published chat API.
 
     Error semantics are HTTP status codes (remote integration surface, unlike
-    the interactive /api/chat): 404 unknown/unauthorized, 409 offline, 422
-    invalid payload, 503 LLM unconfigured, 502 LLM call failed. LLM credentials
-    always come from server settings - callers cannot pass keys or models.
+    the interactive /api/chat): 401 missing/invalid credentials, 404
+    unknown/unauthorized, 409 offline, 422 invalid payload, 429 token rate
+    limited, 503 LLM unconfigured / rate-limit backend unavailable, 502 LLM
+    call failed. LLM credentials always come from server settings - callers
+    cannot pass keys or models.
+
+    双轨鉴权（2026-12-23 问答 API 访问令牌）：带 X-Inference-Api-Key 走令牌
+    （scope=chat.invoke、绑定该知识库、按令牌限流、last_used 触碰）；否则走
+    平台 JWT（仅知识库所有者）。令牌校验失败码沿用 INFERENCE_API_KEY_* 族。
     """
     from datetime import datetime, timezone
 
+    from app.api.inference_production import _default_rate_limiter
     from app.config import settings
     from app.models.knowledge import KnowledgeBase
     from app.services.knowledge_retrieval import (
@@ -996,12 +1094,57 @@ def invoke_chat_api(
         raise _error("CHAT_API_OFFLINE", "该对话 API 当前处于下线状态", 409)
 
     kb = db.query(KnowledgeBase).filter(KnowledgeBase.id == kb_uuid).first()
-    if kb is None or kb.owner_id != current_user.id:
+    if kb is None:
+        raise _error("CHAT_API_NOT_FOUND", "Chat API not found", 404)
+
+    api_key_record = None
+    if x_inference_api_key:
+        try:
+            api_key_record = InferenceApiKeyService().verify(
+                db, x_inference_api_key, kb_id=kb_uuid, scope="chat.invoke",
+                touch_last_used=True,
+            )
+        except InferenceApiKeyError as error:
+            code = error.code if error.code in {
+                "INFERENCE_API_KEY_INVALID", "INFERENCE_API_KEY_EXPIRED",
+                "INFERENCE_API_KEY_REVOKED", "INFERENCE_API_KEY_OUT_OF_SCOPE",
+                "INFERENCE_API_KEY_GRACE_EXPIRED",
+            } else "INFERENCE_API_KEY_INVALID"
+            raise _error(code, code, 401) from error
+        # touch 落库（LLM 外呼前会 rollback 归还连接，先提交防丢）
+        db.commit()
+    elif current_user is None:
+        raise _error(
+            "CHAT_API_UNAUTHORIZED",
+            "认证失败：需要知识库所有者登录或有效的 X-Inference-Api-Key",
+            401,
+        )
+    elif kb.owner_id != current_user.id:
+        # 平台登录态但非属主：404 隐藏（保留既有口径，不泄露条目存在性）
         raise _error("CHAT_API_NOT_FOUND", "Chat API not found", 404)
 
     message = data.message.strip()
     if not message:
         raise _error("CHAT_INVOKE_INVALID", "message must be a non-empty string", 422)
+
+    # 令牌路径按令牌限流（容量/回速见 chat_api_rate_limit_*）；JWT 路径不设此限。
+    # 后端不可用 fail-closed 503——与生产推理预测同口径。
+    if api_key_record is not None:
+        limiter = _default_rate_limiter()
+        if limiter is None:
+            raise _error("RATE_LIMIT_BACKEND_UNAVAILABLE", "rate limit backend unavailable", 503)
+        try:
+            decision = limiter.consume(
+                f"chat-api:{kb_uuid}:{api_key_record.id}",
+                capacity=settings.chat_api_rate_limit_capacity,
+                refill_per_second=settings.chat_api_rate_limit_refill_per_second,
+            )
+        except RateLimitBackendUnavailable as error:
+            raise _error("RATE_LIMIT_BACKEND_UNAVAILABLE", "rate limit backend unavailable", 503) from error
+        if not decision.allowed:
+            error = _error("CHAT_API_RATE_LIMITED", "token rate limit exceeded", 429)
+            error.headers = {"Retry-After": str(decision.retry_after_seconds)}
+            raise error
 
     def _fail(code: str, http_status: int, error_text: str):
         api.total_calls = (api.total_calls or 0) + 1
