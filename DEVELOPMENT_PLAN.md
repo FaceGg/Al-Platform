@@ -2980,3 +2980,38 @@ f5c3c126 push 触发的轻量门禁 run 49217014955 ubuntu/windows 双平台同�
 - **坑登记**：Windows python print 输出 `\r\n` 混进 curl JSON body 报 422 json_invalid（`tr -d '\r'`）；
   Git Bash `/tmp` 与 Windows python 路径不互通（临时文件显式路径）；`build` 只建镜像不换容器
   （须 `up -d` 才生效）。
+
+## 2026-12-23 API 市场两项待办登记：知识库发布问答 API 界面入口 + 问答 API 访问令牌（planned，未开工）
+
+**起因**：用户问「API 市场为什么有的条目有『访问令牌』有的没有」，顺链查清五类条目的令牌与鉴权现状后，用户指示「新增这两项」。**本条只登记计划，没有改动任何代码，须用户明确要求后才能开工。**
+
+**现状结论（2026-12-23 查证，两项工作的依据）**：
+- 「访问令牌」按钮仅 `source_kind="model"`（推理部署发布，`api_publication.py:67`）条目显示
+  （`APIMarketplacePage.tsx:361`）；令牌=`InferenceApiKey`（部署级 scope=inference.predict），
+  `X-Inference-Api-Key` 头，按令牌限流+计量并入条目统计（`inference_production.py:485`）。
+- 令牌默认长期有效（`expires_at=None`，`schemas/model_registry.py:139`），轮换默认 24h 宽限；
+  手动发放，不随发布自动产生。
+- 「模型」标签 ≠ 令牌链路：配方固化条目 `api_type="model"` 但 `source_kind="servitize"`
+  （`servitize.py:294`），走闭环 demo-loop 端点（平台登录态），无令牌按钮。
+- 编排 invoke（`platform_api.py:486`）、问答 invoke（`platform_api.py:957`）、闭环 demo-loop
+  全部只认平台登录态 JWT——外部系统对这些能力无合法调用路径。
+- 问答 API=知识库发布成 RAG 问答条目（`publish_chat_api`，`api_publication.py:347`；一条知识库
+  ↔一条条目，owner-private）；**后端接口齐但前端无发布入口**（知识库页/知识中心/AI 对话页均无
+  「发布为 API」按钮；前端只调过编排发布 `OrchestrationPage.tsx:98`）。
+- 平台已有两型 Key 先例（B1-13/D43）：部署级 `inference.predict` + 项目级 `project.read`
+  （开放只读 API，`open_api.py`）——扩令牌是在既有 Key 体系加 scope，非新建轮子。
+
+**待办项一：知识库发布问答 API 的界面入口**——知识库页（或知识中心）加「发布为 API / 下线 API」
+按钮（后端 `POST /api/platform/apis/publish/chat/{kb_id}` 与 `/offline` 已存在，
+`platform_api.py:930/940`），市场条目展示与在线测试面板已可用；**同批挂帮助中心章节**
+（2026-12-16 规约）。
+
+**待办项二：问答 API 条目支持「访问令牌」**——复用 `InferenceApiKey` 体系扩 scope `chat.invoke`
+（`ALLOWED_SCOPES` 加项 + verify 按知识库绑定的校验分支），不造第三套 Key；市场按钮条件从
+`source_kind==="model"` 扩到含 chat；按令牌限流另设保守配置（chat 每次调用烧 LLM 费用）且外部
+调用过已有大模型并发门；调用计量并入条目统计（内存聚合模式，r21 连接池教训）；验收须
+TestClient 级用例（服务层直调假绿教训）；帮助中心同步。
+
+**范围裁定参考（2026-12-23 建议，未拍板）**：编排 API 令牌化缓做（invoke 是写动作+长耗时，
+须先异步化+状态查询端点）；servitize 闭环不做（演示性质+含自动重训，外部暴露风险大收益小）；
+custom 不适用（登记条目无统一处理端点可挂鉴权）。两项均建议在有真实外部接入场景时启动。
