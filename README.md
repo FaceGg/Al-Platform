@@ -46,7 +46,7 @@
 |- GIT_HISTORY.md             # Git 提交史台账（1688 次提交统计与逐条清单；docs/01-项目总览 有归集副本）
 |- DEVELOPMENT_PLAN.md         # 当前权威开发计划
 |- DEVELOPMENT_PLAN_ARCHIVE.md # 历史计划归档
-`- DEVELOPMENT_PLAN.history-*  # 三个时期的台账完整快照（与台账同步维护）
+`- DEVELOPMENT_PLAN.history-*  # 四个时期的台账完整快照（与台账同步维护，最新 2026-12-23）
 ```
 
 ## 本地开发
