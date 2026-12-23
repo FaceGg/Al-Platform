@@ -11,6 +11,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.auth import get_current_user
@@ -32,6 +33,8 @@ router = APIRouter(tags=["drift"])
 PROJECT_WRITE_ACTIONS = {
     "POST /api/projects/{project_id}/api/projects/{project_id}/drift/reports/{report_id}/propose-retrain": "drift.propose_retrain",
     "POST /api/projects/{project_id}/api/projects/{project_id}/drift/scan": "drift.scan",
+    "DELETE /api/projects/{project_id}/drift/reports/{report_id}": "drift.report.delete",
+    "POST /api/projects/{project_id}/drift/reports/batch-delete": "drift.report.batch_delete",
 }
 
 
@@ -285,3 +288,119 @@ def drift_scan(
         db.commit()
         summary = drift.run_drift_scan(session_factory=sessionmaker(bind=db.get_bind()))
     return summary
+
+
+@router.delete("/api/projects/{project_id}/drift/reports/{report_id}")
+def delete_drift_report(
+    project_id: UUID,
+    report_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """删除单条漂移报告（2026-12-23 用户裁定支持删除）。
+
+    护栏：已转重训提案的报告禁止删除——报告是审批单的源头证据，
+    删除会让 retrain_proposal 审批链失去溯源（409 提示先处理提案）；
+    权限 = quality.manage（owner/editor）；动作入项目审计。
+    """
+    access: ProjectAccess = require_project_access(
+        db, project_id, current_user.id, "quality.manage",
+    )
+    report = db.query(DriftReport).filter(
+        DriftReport.project_id == project_id,
+        DriftReport.id == _id_or_404(report_id),
+    ).first()
+    if report is None:
+        raise HTTPException(404, {"code": "DRIFT_REPORT_NOT_FOUND"})
+    if report.proposal_at is not None:
+        raise HTTPException(409, {"code": "DRIFT_REPORT_HAS_PROPOSAL", "message": "已转重训提案的报告不能删除：先在审批中心处理该提案"})
+    with _audit_service(db).project_action(
+        db, request=request, actor=current_user, access=access,
+        permission="quality.manage",
+        intent=AuditIntent(
+            project_id=project_id, action="drift.report.delete",
+            resource_type="drift_report", resource_id=str(report.id),
+            changes={"level": report.level},
+        ),
+        allowed_changes={"level"},
+    ):
+        db.query(DriftReportFeature).filter(
+            DriftReportFeature.report_id == report.id,
+        ).delete(synchronize_session=False)
+        db.delete(report)
+        db.commit()
+    return {"deleted": 1, "skipped": []}
+
+
+class DriftReportBatchDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str] = Field(min_length=1, max_length=200)
+
+
+@router.post("/api/projects/{project_id}/drift/reports/batch-delete")
+def batch_delete_drift_reports(
+    project_id: UUID,
+    data: DriftReportBatchDeleteRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """批量删除漂移报告：可删的删、不可删的跳过并逐条说明（不整批失败）。
+
+    跳过语义：报告不存在/不属于该项目 → not_found；已转重训提案 → has_proposal
+    （同单删护栏）。删除动作整批一次审计留痕。
+    """
+    access: ProjectAccess = require_project_access(
+        db, project_id, current_user.id, "quality.manage",
+    )
+    seen: set[str] = set()
+    ordered_ids: list[str] = []
+    for raw in data.ids:
+        if raw not in seen:
+            seen.add(raw)
+            ordered_ids.append(raw)
+    parsed: dict[str, uuid.UUID | None] = {}
+    for raw in ordered_ids:
+        try:
+            parsed[raw] = uuid.UUID(str(raw))
+        except (TypeError, ValueError, AttributeError):
+            parsed[raw] = None
+    found = {
+        str(report.id): report
+        for report in db.query(DriftReport).filter(
+            DriftReport.project_id == project_id,
+            DriftReport.id.in_([value for value in parsed.values() if value is not None]),
+        ).all()
+    }
+    deletable: list[DriftReport] = []
+    skipped: list[dict[str, str]] = []
+    for raw in ordered_ids:
+        report = found.get(raw, None) if parsed[raw] is not None else None
+        if report is None:
+            skipped.append({"id": raw, "reason": "not_found"})
+        elif report.proposal_at is not None:
+            skipped.append({"id": raw, "reason": "has_proposal"})
+        else:
+            deletable.append(report)
+    with _audit_service(db).project_action(
+        db, request=request, actor=current_user, access=access,
+        permission="quality.manage",
+        intent=AuditIntent(
+            project_id=project_id, action="drift.report.batch_delete",
+            resource_type="drift_report", resource_id=None,
+            changes={"requested": len(ordered_ids), "deleted": len(deletable), "skipped": len(skipped)},
+        ),
+        allowed_changes={"requested", "deleted", "skipped"},
+    ):
+        deletable_ids = [report.id for report in deletable]
+        if deletable_ids:
+            db.query(DriftReportFeature).filter(
+                DriftReportFeature.report_id.in_(deletable_ids),
+            ).delete(synchronize_session=False)
+            db.query(DriftReport).filter(
+                DriftReport.id.in_(deletable_ids),
+            ).delete(synchronize_session=False)
+        db.commit()
+    return {"deleted": len(deletable), "skipped": skipped}

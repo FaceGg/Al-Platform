@@ -3081,3 +3081,41 @@ p1 登记；前端全量 **791 passed**（810 含 skip）+tsc 零错。手册 §
 翻译不新增章。**部署与活体**：前端 npm build（产物 grep 含新翻译）→ docker cp+commit 换 bundle；
 浏览器实测按用途表：「智能体建模 S2（特征工程）/agent_s2」「AI 对话（流式）/chat_stream2」「AI 对话
 （工具路由）/chat_tool_route」「智能体建模 S1（数据分析）/agent_s1」四行主副行渲染全对。
+
+## 2026-12-23 漂移监控支持删除报告（用户裁定「实施」+明确要求二次验证后执行）
+
+**需求链**：用户问「漂移监控是否应该支持删除操作」→ 给出建议（该支持+三条护栏）→ 用户指示
+「实施，同时删除操作需要二次验证，二次确认之后再执行删除操作」。
+
+**后端**（`drift.py`）：①`DELETE /api/projects/{pid}/drift/reports/{report_id}` 单删；
+②`POST .../drift/reports/batch-delete` 批量（{ids}，可删的删/不可删的逐条跳过不整批失败：
+not_found / has_proposal）。护栏：**已转重训提案的报告禁删**（`proposal_at` 非空 → 409
+DRIFT_REPORT_HAS_PROPOSAL——报告是 retrain 审批单的源头证据）；权限=quality.manage
+（owner/editor，同 propose-retrain/scan 口径）；特征明细随删（显式 delete，PG/SQLite 双兼容）；
+动作入项目审计（`drift.report.delete` / `drift.report.batch_delete` 登记进 PROJECT_WRITE_ACTIONS）。
+
+**前端**（`DriftMonitorPage`）：行内「删除」（已转提案行禁用+Tooltip 说明）+ 多选批量删除
+（rowSelection 复选框对提案行锁死；选中后表格上方出「批量删除（N）」+保护说明）。
+**二次验证**（用户明确要求）：点删除→弹「删除漂移报告 · 二次确认」框（含不可恢复说明+保护
+规则说明），**须手动输入确认词「确认删除」（EN: DELETE）**，输入匹配才亮删除按钮→执行
+（`deleteTargets.mode` 区分 single/batch——批量入口固定走批量端点）。API 函数
+`deleteDriftReport/batchDeleteDriftReports` 落 qualitySpc.ts。
+
+**测试**：后端 test_drift_detection 20/20（新增 test_drift_report_delete：viewer 403/提案行 409/
+单删连特征明细消失/复删 404/批量混合跳过语义 has_proposal+not_found/审计落账——ORM 实例被
+API 会话删除后属性访问抛 ObjectDeletedError 的坑=提前快照 id 字符串+PG UUID 列过滤须
+uuid.UUID()）；前端漂移页测试 7/7（新增二次验证用例=未输入确认词按钮禁用→输入后执行；
+保护用例=提案行删除禁用+复选框锁死+批量调用不含被保护行）+全量 **793 passed** +tsc 零错。
+
+**文档**：帮助中心 drift-monitor.md 新增「删除报告」段（二次验证+两条保护+不做自动清理）+
+权限行更新；质量管理使用手册 §运维备注补「漂移报告删除」（并注明此前手工清表步骤中
+drift_reports 部分可改走此入口，其余四步照旧）。
+
+**部署与活体**：后端四镜像 compose build + up（容器内 grep batch_delete 核验）；前端 docker
+cp+commit 换 bundle（两次：功能版+管理员可见性修复版）。**顺带修复既有缺口**：漂移页
+`canManage` 白名单（owner/editor）不含平台管理员 `role=admin`——管理员看自己的项目时
+「立即扫描/转重训提案/删除」全部不可见（该页上线以来即如此）；后端 `require_project_access`
+按项目属主/成员放行本就允许管理员，前端口径补齐 `role === "admin"`。浏览器活体：admin 登录
+→ 漂移页报告行出现「删除」按钮 → 点删除弹二次确认框（**未输入确认词时删除按钮禁用**）
+→ 输入「确认删除」后按钮启用 → 执行成功「已删除漂移报告」、报告行消失（漂移仍在则定时
+扫描会按同因合并逻辑重新落新报告，属预期）。

@@ -199,6 +199,21 @@ export async function triggerDriftScan(projectId: string): Promise<{ scanned: nu
   return res.data;
 }
 
+// 漂移报告删除（2026-12-23 用户裁定支持删除+二次确认）：已转重训提案的报告
+// 后端 409 拒删（审批链源头证据）；批量语义=可删的删、不可删的逐条跳过
+export async function deleteDriftReport(projectId: string, reportId: string): Promise<{ deleted: number }> {
+  const res = await apiClient.delete(`/projects/${projectId}/drift/reports/${reportId}`);
+  return res.data;
+}
+
+export async function batchDeleteDriftReports(
+  projectId: string,
+  ids: string[],
+): Promise<{ deleted: number; skipped: Array<{ id: string; reason: string }> }> {
+  const res = await apiClient.post(`/projects/${projectId}/drift/reports/batch-delete`, { ids });
+  return res.data;
+}
+
 export const DRIFT_LEVEL_LABELS = {
   zh: { severe: "严重漂移", watch: "关注", stable: "稳定", insufficient: "样本不足" } as Record<DriftLevel, string>,
   en: { severe: "Severe drift", watch: "Watch", stable: "Stable", insufficient: "Insufficient samples" } as Record<DriftLevel, string>,

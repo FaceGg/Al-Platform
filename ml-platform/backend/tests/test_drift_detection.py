@@ -445,6 +445,80 @@ class TestDriftDetection(QualityAlertApiCase):
         self.act_as(self.viewer)
         self.assertEqual(self.client.get(f"{base}/reports").status_code, 200)
 
+    def test_drift_report_delete(self):
+        """删除护栏（2026-12-23 用户裁定支持删除+二次确认）：已转提案禁删、
+        权限 owner/editor、批量跳过语义、特征明细随删。"""
+        base = f"/api/projects/{self.project.id}/drift"
+
+        def _report(level="watch", proposal=False):
+            report = DriftReport(
+                project_id=self.project.id, deployment_id=self.deployment.id,
+                model_version_id=self.version.id, started_at=datetime.utcnow(),
+                ended_at=datetime.utcnow(), level=level, sample_count=200,
+                summary={"notes": [], "signal_counts": {"feature_psi": 1}},
+                created_at=datetime.utcnow(),
+            )
+            if proposal:
+                report.proposal_at = datetime.utcnow()
+                report.proposal_by_id = self.owner.id
+            self.db.add(report)
+            self.db.flush()
+            self.db.add(DriftReportFeature(
+                report_id=report.id, feature_name="force", signal_kind="feature_psi",
+                value=0.31, threshold=0.25, level=level,
+            ))
+            self.db.commit()
+            return report
+
+        plain_a = _report()
+        plain_b = _report()
+        proposed = _report(proposal=True)
+        # ORM 实例被 API 会话删除后再访问属性会抛 ObjectDeletedError——先快照 id 字符串
+        plain_a_id, plain_b_id, proposed_id = (
+            str(plain_a.id), str(plain_b.id), str(proposed.id),
+        )
+
+        # viewer 无 quality.manage → 403
+        self.act_as(self.viewer)
+        self.assertEqual(self.client.delete(f"{base}/reports/{plain_a_id}").status_code, 403)
+        self.act_as(self.owner)
+
+        # 已转提案禁删（审批链源头证据）
+        blocked = self.client.delete(f"{base}/reports/{proposed_id}")
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        self.assertEqual(blocked.json()["detail"]["code"], "DRIFT_REPORT_HAS_PROPOSAL")
+
+        # 单删成功：报告与特征明细一起消失
+        self.assertEqual(self.client.delete(f"{base}/reports/{plain_a_id}").status_code, 200)
+        self.db.expire_all()
+        self.assertIsNone(self.db.query(DriftReport).filter(DriftReport.id == uuid.UUID(plain_a_id)).first())
+        self.assertEqual(self.db.query(DriftReportFeature).filter(
+            DriftReportFeature.report_id == uuid.UUID(plain_a_id),
+        ).count(), 0)
+        # 再删同一条 → 404
+        self.assertEqual(self.client.delete(f"{base}/reports/{plain_a_id}").status_code, 404)
+
+        # 批量：可删的删、已转提案/不存在的逐条跳过（不整批失败）
+        batch = self.client.post(f"{base}/reports/batch-delete", json={
+            "ids": [plain_b_id, proposed_id, str(uuid.uuid4()), "not-a-uuid"],
+        })
+        self.assertEqual(batch.status_code, 200, batch.text)
+        body = batch.json()
+        self.assertEqual(body["deleted"], 1)
+        reasons = {item["id"]: item["reason"] for item in body["skipped"]}
+        self.assertEqual(reasons.get(proposed_id), "has_proposal")
+        self.assertEqual(reasons.get("not-a-uuid"), "not_found")
+        self.db.expire_all()
+        self.assertIsNone(self.db.query(DriftReport).filter(DriftReport.id == uuid.UUID(plain_b_id)).first())
+        self.assertIsNotNone(self.db.query(DriftReport).filter(DriftReport.id == uuid.UUID(proposed_id)).first())
+
+        # 批量删除动作入审计
+        self.db.expire_all()
+        from app.models.access import AuditEvent
+        self.assertIsNotNone(self.db.query(AuditEvent).filter(
+            AuditEvent.action == "drift.report.batch_delete",
+        ).first())
+
 
 class _OverCapCounter:
     """恒返回超限值：触发「只存异常 + 抽样」降级，正常样本不落明细。"""

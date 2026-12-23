@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  App as AntApp, Button, Card, Col, Empty, Modal, Row, Select, Space, Statistic, Table,
-  Tag, Typography,
+  App as AntApp, Button, Card, Col, Empty, Input, Modal, Row, Select, Space, Statistic, Table,
+  Tag, Tooltip, Typography,
 } from "antd";
-import { ReloadOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { DeleteOutlined, ReloadOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import AppLayout from "../components/AppLayout";
 import V2PageFrame from "../components/V2PageFrame";
 import PageHeading from "../components/PageHeading";
 import { useQualityAlertLookups } from "../hooks/useQualityAlertLookups";
 import {
   DRIFT_LEVEL_COLOR, DRIFT_LEVEL_LABELS, DRIFT_SIGNAL_LABELS,
-  getDriftDeployments, getDriftReport, getDriftReports, proposeRetrain, triggerDriftScan,
+  batchDeleteDriftReports, deleteDriftReport, getDriftDeployments, getDriftReport,
+  getDriftReports, proposeRetrain, triggerDriftScan,
 } from "../api/qualitySpc";
 import type { DriftDeploymentItem, DriftLevel, DriftReport, DriftReportDetail } from "../api/qualitySpc";
 import { apiErrorText } from "../api/qualityAlerts";
@@ -47,7 +48,15 @@ export default function DriftMonitorPage() {
   const [detail, setDetail] = useState<DriftReportDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const role = localStorage.getItem("role");
-  const canManage = role === "owner" || role === "editor";
+  // admin=平台管理员：后端按项目属主/成员放行，管理员对自有项目有完整管理权
+  // （既有缺口修复 2026-12-23：此前 admin 被排除，立即扫描/转提案/删除全不可见）
+  const canManage = role === "owner" || role === "editor" || role === "admin";
+  // 删除（2026-12-23 用户裁定：支持删除+二次验证）——二次验证=输入确认词后才可执行
+  const [selectedReportIds, setSelectedReportIds] = useState<string[]>([]);
+  const [deleteTargets, setDeleteTargets] = useState<{ ids: string[]; label: string; mode: "single" | "batch" } | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const CONFIRM_WORD = zh ? "确认删除" : "DELETE";
 
   const load = useCallback(() => {
     if (!projectId) { setDeployments([]); setReports([]); setTotal(0); return; }
@@ -99,6 +108,31 @@ export default function DriftMonitorPage() {
       load();
     } catch (e) {
       message.error(apiErrorText(e));
+    }
+  };
+
+  const runDelete = async () => {
+    if (!deleteTargets || !projectId) return;
+    setDeleteBusy(true);
+    try {
+      if (deleteTargets.mode === "single") {
+        await deleteDriftReport(projectId, deleteTargets.ids[0]);
+        message.success(zh ? "已删除漂移报告" : "Drift report deleted");
+      } else {
+        const result = await batchDeleteDriftReports(projectId, deleteTargets.ids);
+        const skippedProposed = result.skipped.filter((item) => item.reason === "has_proposal").length;
+        message.success(zh
+          ? `已删除 ${result.deleted} 条${skippedProposed ? `；跳过 ${skippedProposed} 条已转重训提案的报告` : ""}`
+          : `Deleted ${result.deleted}${skippedProposed ? `, skipped ${skippedProposed} with proposals` : ""}`);
+        setSelectedReportIds([]);
+      }
+      setDeleteTargets(null);
+      setDeleteConfirmText("");
+      load();
+    } catch (e) {
+      message.error(apiErrorText(e));
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -154,11 +188,25 @@ export default function DriftMonitorPage() {
         ? <Tag color="purple">{zh ? "已提交" : "Submitted"}</Tag> : "-"),
     },
     {
-      title: zh ? "操作" : "Actions", key: "actions", width: 90, fixed: "right" as const,
+      title: zh ? "操作" : "Actions", key: "actions", width: 130, fixed: "right" as const,
       render: (_: unknown, row: DriftReport) => (
-        <Button size="small" type="link" data-testid={`open-report-${row.id}`} onClick={() => void openDetail(row)}>
-          {zh ? "明细" : "Detail"}
-        </Button>
+        <Space size="small">
+          <Button size="small" type="link" data-testid={`open-report-${row.id}`} onClick={() => void openDetail(row)}>
+            {zh ? "明细" : "Detail"}
+          </Button>
+          {canManage && (
+            <Tooltip title={row.proposal_at ? (zh ? "已转重训提案的报告不能删除" : "Has a retrain proposal") : undefined}>
+              <Button
+                size="small" type="link" danger
+                data-testid={`delete-report-${row.id}`}
+                disabled={Boolean(row.proposal_at)}
+                onClick={() => { setDeleteConfirmText(""); setDeleteTargets({ ids: [row.id], label: row.deployment_name || "", mode: "single" }); }}
+              >
+                {zh ? "删除" : "Delete"}
+              </Button>
+            </Tooltip>
+          )}
+        </Space>
       ),
     },
   ];
@@ -232,8 +280,26 @@ export default function DriftMonitorPage() {
           </Typography.Paragraph>
         )}
         <Card>
+          {canManage && selectedReportIds.length > 0 && (
+            <Space style={{ marginBottom: 12 }}>
+              <Button
+                danger icon={<DeleteOutlined />} data-testid="drift-batch-delete"
+                onClick={() => { setDeleteConfirmText(""); setDeleteTargets({ ids: selectedReportIds, label: zh ? `选中的 ${selectedReportIds.length} 条报告` : `${selectedReportIds.length} selected reports`, mode: "batch" }); }}
+              >
+                {zh ? `批量删除（${selectedReportIds.length}）` : `Delete selected (${selectedReportIds.length})`}
+              </Button>
+              <Typography.Text type="secondary">
+                {zh ? "已转重训提案的报告会被自动跳过" : "Reports with proposals are skipped"}
+              </Typography.Text>
+            </Space>
+          )}
           <Table
             rowKey="id" loading={loading} columns={reportColumns} dataSource={reports} scroll={{ x: 900 }}
+            rowSelection={canManage ? {
+              selectedRowKeys: selectedReportIds,
+              onChange: (keys) => setSelectedReportIds(keys as string[]),
+              getCheckboxProps: (row: DriftReport) => ({ disabled: Boolean(row.proposal_at) }),
+            } : undefined}
             pagination={{
               current: page, pageSize, total, showSizeChanger: true,
               onChange: (nextPage, nextSize) => { setPage(nextPage); setPageSize(nextSize); },
@@ -318,6 +384,38 @@ export default function DriftMonitorPage() {
           )}
         </Modal>
       </V2PageFrame>
+      <Modal
+        open={Boolean(deleteTargets)} destroyOnClose width={520}
+        onCancel={() => { setDeleteTargets(null); setDeleteConfirmText(""); }}
+        onOk={() => void runDelete()}
+        okText={zh ? "删除" : "Delete"}
+        okButtonProps={{ danger: true, disabled: deleteConfirmText !== CONFIRM_WORD, loading: deleteBusy }}
+        title={zh ? "删除漂移报告 · 二次确认" : "Delete drift reports · confirm again"}
+      >
+        <Space direction="vertical" style={{ width: "100%" }} size="middle">
+          <Typography.Paragraph>
+            {zh
+              ? `即将删除：${deleteTargets?.label ?? ""}${deleteTargets && deleteTargets.ids.length > 1 ? ` 等 ${deleteTargets.ids.length} 条报告` : ""}。删除后无法恢复，报告内的特征明细一并删除。`
+              : `About to delete ${deleteTargets?.ids.length ?? 0} report(s). This cannot be undone.`}
+          </Typography.Paragraph>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+            {zh
+              ? "已转重训提案的报告受保护：单条删除会被拒绝，批量删除会自动跳过。"
+              : "Reports with retrain proposals are protected."}
+          </Typography.Paragraph>
+          <div>
+            <Typography.Paragraph style={{ marginBottom: 6 }}>
+              {zh ? `请输入「${CONFIRM_WORD}」以确认执行删除：` : `Type "${CONFIRM_WORD}" to confirm:`}
+            </Typography.Paragraph>
+            <Input
+              data-testid="drift-delete-confirm-input"
+              value={deleteConfirmText}
+              onChange={(event) => setDeleteConfirmText(event.target.value)}
+              placeholder={CONFIRM_WORD}
+            />
+          </div>
+        </Space>
+      </Modal>
     </AppLayout>
   );
 }

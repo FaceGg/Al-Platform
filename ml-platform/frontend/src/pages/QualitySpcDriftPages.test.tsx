@@ -241,4 +241,53 @@ describe("DriftMonitorPage（漂移监控）", () => {
     await screen.findByText("主力部署");
     expect(screen.queryByTestId("drift-scan")).not.toBeInTheDocument();
   });
+
+  it("deletes a report only after typing the confirm word (two-step verification)", async () => {
+    // 2026-12-23 用户裁定：删除需二次验证——输入确认词后才能执行
+    mocks.apiClient.delete.mockResolvedValue({ data: { deleted: 1 } });
+    renderPage(<DriftMonitorPage />, ["/algo/drift"]);
+    fireEvent.click(await screen.findByTestId("delete-report-r1"));
+
+    const dialog = screen.getByRole("dialog");
+    // 未输入确认词 → 确认按钮禁用
+    const ok = within(dialog).getByRole("button", { name: /删\s*除/ });
+    expect(ok).toBeDisabled();
+    fireEvent.change(screen.getByTestId("drift-delete-confirm-input"), { target: { value: "确认删除" } });
+    expect(ok).toBeEnabled();
+    fireEvent.click(ok);
+    await waitFor(() => expect(mocks.apiClient.delete).toHaveBeenCalledWith("/projects/p1/drift/reports/r1"));
+  });
+
+  it("protects proposed reports: row delete disabled, checkbox locked, batch skips them", async () => {
+    mocks.apiClient.get.mockImplementation((url: string) => {
+      if (url === "/projects/p1/drift/reports") {
+        return Promise.resolve({ data: { items: [
+          ...REPORTS,
+          { id: "r2", deployment_id: "d1", deployment_name: "主力部署", level: "watch", sample_count: 100,
+            summary: { signal_counts: {} }, proposal_at: "2026-12-23T10:00:00",
+            created_at: "2026-12-23T10:00:00", started_at: "2026-12-23T09:00:00", ended_at: "2026-12-23T10:00:00" },
+        ], total: 2, page: 1, page_size: 20 } });
+      }
+      return router()(url);
+    });
+    mocks.apiClient.post.mockResolvedValue({ data: { deleted: 1, skipped: [] } });
+    renderPage(<DriftMonitorPage />, ["/algo/drift"]);
+
+    // 已转提案的行：删除按钮禁用、复选框锁死
+    expect(await screen.findByTestId("delete-report-r2")).toBeDisabled();
+    const proposedRow = screen.getByTestId("delete-report-r2").closest("tr")!;
+    expect((proposedRow.querySelector("input[type=checkbox]") as HTMLInputElement).disabled).toBe(true);
+
+    // 勾选可删行 → 批量删除 → 二次验证 → 调批量端点（不含被保护行）
+    const deletableRow = screen.getByTestId("delete-report-r1").closest("tr")!;
+    fireEvent.click(deletableRow.querySelector("input[type=checkbox]") as HTMLInputElement);
+    fireEvent.click(screen.getByTestId("drift-batch-delete"));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(screen.getByTestId("drift-delete-confirm-input"), { target: { value: "确认删除" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /删\s*除/ }));
+    await waitFor(() => expect(mocks.apiClient.post).toHaveBeenCalledWith(
+      "/projects/p1/drift/reports/batch-delete",
+      { ids: ["r1"] },
+    ));
+  });
 });
