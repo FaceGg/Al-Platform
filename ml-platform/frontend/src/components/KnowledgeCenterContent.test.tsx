@@ -39,7 +39,7 @@ const baseGets = (kbStatus = "published") => {
     }
     if (url === "/platform/apis") {
       return Promise.resolve({ data: { items: kbStatus
-        ? [{ id: "api-1", source_kind: "chat", source_id: "kb-1", status: kbStatus, kb_ids: ["kb-1"], kb_names: ["工艺知识库"] }]
+        ? [{ id: "api-1", source_kind: "chat", source_id: "kb-1", status: kbStatus, kb_ids: ["kb-1"], kb_names: ["工艺知识库"], total_calls: 5 }]
         : [] } });
     }
     return Promise.resolve({ data: { items: [] } });
@@ -89,6 +89,8 @@ describe("KnowledgeCenterContent 对话 API 发布入口", () => {
 
     expect(await screen.findByText("工艺知识库")).toBeInTheDocument();
     expect(await screen.findByText("kb_api_published")).toBeInTheDocument();
+    // 发布条目数（2026-12-24 用户澄清）：绿标旁灰字显示已被发布成 API 的数量
+    expect(await screen.findByText("已发布 1 个 API")).toBeInTheDocument();
     // 行内不再有发布/下线按钮；「管理 API」跳转 API 市场
     expect(screen.queryByRole("button", { name: /kb_publish_short/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /kb_offline_short/ })).not.toBeInTheDocument();

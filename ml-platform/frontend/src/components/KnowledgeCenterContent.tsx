@@ -36,7 +36,7 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   const [kbSaving, setKbSaving] = useState(false)
   // 发布参与明细（2026-12-24 用户反馈补盲区）：kb_id → 参与的条目（含组合，
   // 组合条目 source_id 为空此前不映射，只参与组合的库在管理页无任何痕迹）
-  const [kbApiEntries, setKbApiEntries] = useState<Record<string, Array<{ id: string; sourceId: string | null; name: string; status: string }>>>({})
+  const [kbApiEntries, setKbApiEntries] = useState<Record<string, Array<{ id: string; sourceId: string | null; name: string; status: string; totalCalls: number }>>>({})
   // 发布弹窗：多选知识库联合 + 大模型档案绑定（2026-12-23 用户需求两项）
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishKbIds, setPublishKbIds] = useState<string[]>([])
@@ -170,13 +170,13 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
         setProjects(projRes.data?.items || projRes.data || [])
         // 发布参与映射（2026-12-24 用户反馈补盲区）：按 kb_ids 展开——组合条目
         // （source_id 为空）参与的库同样计入；记录每库参与的条目（id/名/状态）供展示
-        const participation: Record<string, Array<{ id: string; sourceId: string | null; name: string; status: string }>> = {}
+        const participation: Record<string, Array<{ id: string; sourceId: string | null; name: string; status: string; totalCalls: number }>> = {}
         const entries_: any[] = marketRes.data?.items || (Array.isArray(marketRes.data) ? marketRes.data : [])
         for (const a of entries_) {
           if (a.source_kind !== 'chat') continue
           const ids: string[] = a.kb_ids || (a.source_id ? [a.source_id] : [])
           for (const id of ids) {
-            ;(participation[id] ||= []).push({ id: a.id, sourceId: a.source_id, name: a.name, status: a.status })
+            ;(participation[id] ||= []).push({ id: a.id, sourceId: a.source_id, name: a.name, status: a.status, totalCalls: a.total_calls || 0 })
           }
         }
         setKbApiEntries(participation)
@@ -501,6 +501,8 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
                 const tooltipTitle = publishedEntries.map((item) =>
                   item.name + (item.name.includes('+') ? `（${text.kb_combo_suffix}）` : ''),
                 ).join('；')
+                // 2026-12-24 用户澄清：显示该库已被发布成 API 的条目数
+                const publishedCount = publishedEntries.length
                 return (
                   <Space>
                     <span className="tt">{value}</span>
@@ -512,6 +514,14 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
                             : `${text.kb_api_published}（${text.kb_combo_suffix}）`}
                         </Tag>
                       </Tooltip>
+                    )}
+                    {publishedEntries.length > 0 && (
+                      // 2026-12-24 用户澄清：显示该库已被发布成 API 的条目数（非调用次数）
+                      <span style={{ fontSize: 11, color: 'var(--v2-dim)' }}>
+                        {lang === 'zh'
+                          ? `已发布 ${publishedCount} 个 API`
+                          : `${publishedCount} API${publishedCount > 1 ? 's' : ''}`}
+                      </span>
                     )}
                   </Space>
                 )
