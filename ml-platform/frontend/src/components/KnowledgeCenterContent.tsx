@@ -34,11 +34,9 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   // 知识库名称/描述行内编辑（用户需求 2026-11-19；系统分区不在此表，不可改名）
   const [kbEdit, setKbEdit] = useState<{ id: string; name: string; text: string } | null>(null)
   const [kbSaving, setKbSaving] = useState(false)
-  // 发布为 API（2026-12-23）：kb_id → 对话 API 条目状态（published/offline）
-  const [kbApiStatus, setKbApiStatus] = useState<Record<string, string>>({})
   // 发布参与明细（2026-12-24 用户反馈补盲区）：kb_id → 参与的条目（含组合，
   // 组合条目 source_id 为空此前不映射，只参与组合的库在管理页无任何痕迹）
-  const [kbApiEntries, setKbApiEntries] = useState<Record<string, Array<{ name: string; status: string }>>>({})
+  const [kbApiEntries, setKbApiEntries] = useState<Record<string, Array<{ id: string; sourceId: string | null; name: string; status: string }>>>({})
   // 发布弹窗：多选知识库联合 + 大模型档案绑定（2026-12-23 用户需求两项）
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishKbIds, setPublishKbIds] = useState<string[]>([])
@@ -92,8 +90,9 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
     return `${vendor}·${profile.model_id}${profile.is_default ? "（默认）" : ""}`
   }
 
-  const openPublish = (kb: Record<string, unknown>) => {
-    setPublishKbIds([String(kb.id)])
+  const openPublish = (kb?: Record<string, unknown>) => {
+    // 2026-12-24 用户裁定重设计：入口收拢到右上角，预选可选（行按钮移除）
+    setPublishKbIds(kb ? [String(kb.id)] : [])
     setPublishProfileId(undefined)
     setPublishThinking(undefined)
     setPublishTemperature(undefined)
@@ -121,16 +120,6 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
       message.error(formatApiError(error, text.updateFailed))
     } finally {
       setPublishBusy(false)
-    }
-  }
-
-  const toggleKbPublish = async (kb: Record<string, unknown>, publish: boolean) => {
-    try {
-      await apiClient.post(`/platform/apis/publish/chat/${kb.id}${publish ? '' : '/offline'}`)
-      message.success(publish ? text.kb_publish_ok : text.kb_unpublish_ok)
-      load()
-    } catch (error) {
-      message.error(formatApiError(error, text.updateFailed))
     }
   }
 
@@ -179,20 +168,17 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
         setEntries(entryList)
         setKbs(kbRes.data?.items || kbRes.data || [])
         setProjects(projRes.data?.items || projRes.data || [])
-        const next: Record<string, string> = {}
         // 发布参与映射（2026-12-24 用户反馈补盲区）：按 kb_ids 展开——组合条目
-        // （source_id 为空）参与的库同样计入；记录每库参与的条目名与状态供展示
-        const participation: Record<string, Array<{ name: string; status: string }>> = {}
+        // （source_id 为空）参与的库同样计入；记录每库参与的条目（id/名/状态）供展示
+        const participation: Record<string, Array<{ id: string; sourceId: string | null; name: string; status: string }>> = {}
         const entries_: any[] = marketRes.data?.items || (Array.isArray(marketRes.data) ? marketRes.data : [])
         for (const a of entries_) {
           if (a.source_kind !== 'chat') continue
           const ids: string[] = a.kb_ids || (a.source_id ? [a.source_id] : [])
           for (const id of ids) {
-            next[id] = a.status
-            ;(participation[id] ||= []).push({ name: a.name, status: a.status })
+            ;(participation[id] ||= []).push({ id: a.id, sourceId: a.source_id, name: a.name, status: a.status })
           }
         }
-        setKbApiStatus(next)
         setKbApiEntries(participation)
       })
       .catch((error) => message.error(formatApiError(error, text.loadFailed)))
@@ -479,8 +465,16 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
             <Button icon={<ReloadOutlined />} onClick={load}>
               {text.refresh}
             </Button>
-            <Button icon={<PlusOutlined />} type="primary" onClick={() => setKbModalOpen(true)}>
+            <Button icon={<PlusOutlined />} onClick={() => setKbModalOpen(true)}>
               {text.new_kb}
+            </Button>
+            {/* 2026-12-24 用户裁定重设计：发布入口收拢到右上角，行操作不再放发布/下线；
+                管理 API 跳转 API 市场（发令牌/上下线都在市场做） */}
+            <Button icon={<ApiOutlined />} onClick={() => navigate('/api-marketplace')}>
+              {text.kb_manage_api}
+            </Button>
+            <Button icon={<ApiOutlined />} type="primary" onClick={() => openPublish()}>
+              {text.kb_publish_header}
             </Button>
           </Space>
         }
@@ -528,9 +522,9 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
             {
               title: text.colActions,
               key: 'actions',
-              // 2026-12-24 用户反馈：四个文本按钮超出列边界——改短标签
-              // （发布/下线悬停见全名），列宽按内容实测收回
-              width: 300,
+              // 2026-12-24 用户裁定重设计：发布入口收拢到右上角「发布 API」，
+              // 行操作回归三按钮（编辑/文档/删除）；API 上下线与令牌在市场管理
+              width: 220,
               render: (_: unknown, record: Record<string, unknown>) => {
                 const isSystemKb = systemKbIds.has(String(record.id));
                 return (
@@ -556,27 +550,6 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
                       {text.kb_docs_short}
                     </Button>
                   </Tooltip>
-                  {kbApiStatus[String(record.id)] === 'published' ? (
-                    <Tooltip title={text.kb_unpublish_api}>
-                      <Button
-                        size="small"
-                        icon={<ApiOutlined />}
-                        onClick={() => void toggleKbPublish(record, false)}
-                      >
-                        {text.kb_offline_short}
-                      </Button>
-                    </Tooltip>
-                  ) : (
-                    <Tooltip title={text.kb_publish_api}>
-                      <Button
-                        size="small"
-                        icon={<ApiOutlined />}
-                        onClick={() => openPublish(record)}
-                      >
-                        {text.kb_publish_short}
-                      </Button>
-                    </Tooltip>
-                  )}
                   <Popconfirm
                     title={text.kb_delete_confirm}
                     description={text.kb_delete_desc}

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import KnowledgeCenterContent from "./KnowledgeCenterContent";
 
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const { get, post, navigate } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), navigate: vi.fn() }));
 
 vi.mock("../api/client", () => ({ default: { get, post, patch: vi.fn(), delete: vi.fn() } }));
 vi.mock("../api/knowledgeCenter", () => ({
@@ -15,11 +15,10 @@ vi.mock("../api/knowledgeCenter", () => ({
 }));
 vi.mock("../api/llmProfiles", () => ({
   listLlmProfiles: vi.fn(() => Promise.resolve([
-    { id: "pf-1", name: "档案A", enabled: true },
-    { id: "pf-2", name: "档案B", enabled: false },
+    { id: "pf-1", name: "档案A", enabled: true, provider_group: "DeepSeek", model_id: "deepseek-v4-pro", is_default: false, api_url: "https://api.deepseek.com/v1", temperature: 0.5 },
   ])),
 }));
-vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("react-router-dom", () => ({ useNavigate: () => navigate }));
 vi.mock("../i18n", () => ({
   useI18n: () => ({
     lang: "zh",
@@ -40,7 +39,7 @@ const baseGets = (kbStatus = "published") => {
     }
     if (url === "/platform/apis") {
       return Promise.resolve({ data: { items: kbStatus
-        ? [{ id: "api-1", source_kind: "chat", source_id: "kb-1", status: kbStatus }]
+        ? [{ id: "api-1", source_kind: "chat", source_id: "kb-1", status: kbStatus, kb_ids: ["kb-1"], kb_names: ["工艺知识库"] }]
         : [] } });
     }
     return Promise.resolve({ data: { items: [] } });
@@ -51,29 +50,29 @@ describe("KnowledgeCenterContent 对话 API 发布入口", () => {
   beforeEach(() => {
     get.mockReset();
     post.mockReset();
+    navigate.mockReset();
   });
 
-  it("已发布的知识库显示发布标签与「下线 API」，点击调 offline", async () => {
-    baseGets("published");
-    post.mockResolvedValue({ data: {} });
-    render(<KnowledgeCenterContent t={tStub} />);
-
-    expect(await screen.findByText("工艺知识库")).toBeInTheDocument();
-    expect(await screen.findByText("kb_api_published")).toBeInTheDocument();
-    // 2026-12-24 操作列短标签（悬停 Tooltip 见全名）
-    fireEvent.click(await screen.findByRole("button", { name: /kb_offline_short/ }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/platform/apis/publish/chat/kb-1/offline"));
-  });
-
-  it("未发布的知识库经发布弹窗（多选库+模型档案）联合发布", async () => {
+  it("右上角「发布 API」打开弹窗（空预选）→ 选库提交调多库发布端点", async () => {
     baseGets("");
     post.mockResolvedValue({ data: { id: "api-new", name: "联合 对话" } });
     render(<KnowledgeCenterContent t={tStub} />);
 
-    // 点行按钮（短标签）→ 打开发布弹窗（当前库预选）→ 提交 → 调多库发布端点
-    fireEvent.click(await screen.findByRole("button", { name: /kb_publish_short/ }));
+    // 右上角入口（2026-12-24 用户裁定重设计：行内不再放发布/下线按钮）
+    expect(screen.queryByRole("button", { name: /kb_publish_short/ })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /kb_publish_header/ }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: /kb_publish_short/ }));
+    // 空预选时确认禁用；选库后提交
+    const ok = within(dialog).getByRole("button", { name: /kb_publish_short/ });
+    expect(ok).toBeDisabled();
+    fireEvent.mouseDown(within(dialog).getAllByRole("combobox")[0]);
+    await waitFor(() => {
+      const option = Array.from(document.querySelectorAll(".ant-select-item-option"))
+        .find((node) => node.textContent === "工艺知识库");
+      if (!option) throw new Error("option not rendered");
+      fireEvent.click(option);
+    });
+    fireEvent.click(ok);
     await waitFor(() => expect(post).toHaveBeenCalledWith(
       "/platform/apis/publish/chat",
       {
@@ -82,5 +81,42 @@ describe("KnowledgeCenterContent 对话 API 发布入口", () => {
       },
     ));
     expect(await screen.findByText(/kb_publish_ok/)).toBeInTheDocument();
+  });
+
+  it("已发布参与显示绿标（组合参与带后缀+悬停条目名）与「管理 API」跳转", async () => {
+    baseGets("published");
+    render(<KnowledgeCenterContent t={tStub} />);
+
+    expect(await screen.findByText("工艺知识库")).toBeInTheDocument();
+    expect(await screen.findByText("kb_api_published")).toBeInTheDocument();
+    // 行内不再有发布/下线按钮；「管理 API」跳转 API 市场
+    expect(screen.queryByRole("button", { name: /kb_publish_short/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /kb_offline_short/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /kb_manage_api/ }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/api-marketplace"));
+  });
+
+  it("模型下拉选项按「供应商·模型名称」展示（域名解析供应商）", async () => {
+    baseGets("");
+    render(<KnowledgeCenterContent t={tStub} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /kb_publish_header/ }));
+    const dialog = await screen.findByRole("dialog");
+    const combos = within(dialog).getAllByRole("combobox");
+    // 顺序：知识库多选 → 模型选择 → 思考档位（生成参数组）
+    fireEvent.mouseDown(combos[1]);
+    await waitFor(() => {
+      const option = Array.from(document.querySelectorAll(".ant-select-item-option"))
+        .find((node) => node.textContent === "DeepSeek·deepseek-v4-pro");
+      if (!option) {
+        const dropdowns = Array.from(document.querySelectorAll(".ant-select-dropdown"))
+          .map((node) => ({ hidden: node.className.includes("hidden"), options: Array.from(node.querySelectorAll(".ant-select-item-option")).map(o => o.textContent) }));
+        throw new Error("vendor·model option not rendered; dropdowns=" + JSON.stringify(dropdowns));
+      }
+    });
+    // 停用档案（档案B）不进下拉
+    const all = Array.from(document.querySelectorAll(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option"))
+      .map((node) => node.textContent);
+    expect(all.some((text) => text.includes("档案B"))).toBe(false);
   });
 });
