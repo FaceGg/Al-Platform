@@ -558,6 +558,51 @@ class TestChatApiMultiKbAndProfile(unittest.TestCase):
         # 入口契约（schema max_length=10）先行 422；服务层 TOO_MANY_KBS 兜底内部调用
         self.assertEqual(r.status_code, 422)
 
+    def test_07_gen_params_configurable(self):
+        """生成参数可配置（2026-12-24 用户需求「应该支持配置」）：
+        发布持久化 → 出站按条目参数应用（思考档位/温度/最大输出）→ 空对象清空。"""
+        from app.services import llm_gateway as gateway_module
+        from app.config import settings
+
+        # 发布时携带生成参数
+        entry = self._publish()
+        r = client.post("/api/platform/apis/publish/chat", json={
+            "kb_ids": self.kb_ids,
+            "gen_params": {"thinking_level": "disabled", "temperature": 0.1, "max_tokens": 500},
+        }, headers=self.h)
+        self.assertEqual(r.status_code in (200, 201), True, r.text)
+        entry = r.json()
+        self.assertEqual(entry["gen_params"], {
+            "thinking_level": "disabled", "temperature": 0.1, "max_tokens": 500,
+        })
+
+        # 出站请求体应用条目参数：max_tokens=500（正文预算）、temperature=0.1、
+        # 思考档位 disabled 经档案映射进请求体（无映射的档案则不注入——不造假）
+        fake = _fake_llm("参数化回答")
+        with mock.patch.object(gateway_module._HTTP_CLIENT, "post", return_value=fake) as llm_call, \
+                mock.patch("app.config.settings.llm_api_key", "test-key", create=True):
+            r = client.post(entry["endpoint"], json={"message": "要点？"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        body = llm_call.call_args.kwargs["json"]
+        self.assertEqual(body["temperature"], 0.1)
+        # max_tokens 语义=正文字数预算；网关自动 ×4 思考余量（500×4=2000，
+        # 推理型空回复根修——截断思考会导致空回复）
+        self.assertEqual(body["max_tokens"], 2000)
+
+        # 请求体显式温度优先于条目配置
+        fake2 = _fake_llm("ok")
+        with mock.patch.object(gateway_module._HTTP_CLIENT, "post", return_value=fake2) as llm_call2, \
+                mock.patch("app.config.settings.llm_api_key", "test-key", create=True):
+            client.post(entry["endpoint"], json={"message": "hi", "temperature": 0.9}, headers=self.h)
+        self.assertEqual(llm_call2.call_args.kwargs["json"]["temperature"], 0.9)
+
+        # 空对象发布 = 清空为跟随默认
+        r = client.post("/api/platform/apis/publish/chat", json={
+            "kb_ids": self.kb_ids, "gen_params": {},
+        }, headers=self.h)
+        self.assertEqual(r.status_code in (200, 201), True, r.text)
+        self.assertIn(r.json()["gen_params"], (None, {}))
+
     def test_06_online_offline_toggle_single_and_combo(self):
         """上线/下线开关（2026-12-24 用户报障根修）：单库上线曾因旧签名 500、
         组合下线曾 KNOWLEDGE_BASE_NOT_FOUND。"""

@@ -51,6 +51,9 @@ class PlatformAPI(Base):
         nullable=True,
     )
     kb_ids = Column(JSON, nullable=True)
+    # 对话 API 生成参数（2026-12-24 用户需求：思考档位/温度/最大输出可配置；
+    # 空 = 全跟随档案与全局缺省）
+    gen_params = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, onupdate=func.now())
     published_at = Column(DateTime, nullable=True)

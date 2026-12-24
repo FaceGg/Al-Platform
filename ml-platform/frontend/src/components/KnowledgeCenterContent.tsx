@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Table, Tag, Button, Input, message, Popconfirm, Space, Card, Switch, Form, Modal, Select, Drawer, InputNumber, Alert, Tooltip } from 'antd'
+import { Table, Tag, Button, Input, InputNumber, message, Popconfirm, Space, Card, Switch, Form, Modal, Select, Drawer, Alert, Tooltip } from 'antd'
 import { ReloadOutlined, StopOutlined, PlusOutlined, DeleteOutlined, EditOutlined, FileTextOutlined, EyeOutlined, ApiOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useI18n } from '../i18n'
@@ -42,6 +42,11 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   const [publishProfileId, setPublishProfileId] = useState<string | undefined>(undefined)
   const [publishBusy, setPublishBusy] = useState(false)
   const [profiles, setProfiles] = useState<Array<{ id: string; name: string; enabled?: boolean; provider_group?: string | null; model_id: string; is_default?: boolean; api_url?: string }>>([])
+  // 生成参数（2026-12-24 用户需求「应该支持配置」）：思考档位/温度/最大输出，
+  // 空 = 全跟随档案与全局缺省；推理型模型选「关闭思考」可显著提速
+  const [publishThinking, setPublishThinking] = useState<string | undefined>(undefined)
+  const [publishTemperature, setPublishTemperature] = useState<number | undefined>(undefined)
+  const [publishMaxTokens, setPublishMaxTokens] = useState<number | undefined>(undefined)
 
   // 模型选项展示口径（2026-12-24 用户反馈）：「供应商·模型名称」。
   // 供应商按 api_url 域名解析（对齐大模型管理页模板目录的已知供应商）；
@@ -82,6 +87,9 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   const openPublish = (kb: Record<string, unknown>) => {
     setPublishKbIds([String(kb.id)])
     setPublishProfileId(undefined)
+    setPublishThinking(undefined)
+    setPublishTemperature(undefined)
+    setPublishMaxTokens(undefined)
     setPublishOpen(true)
     listLlmProfiles()
       .then((items) => setProfiles((items as any[]).filter((item) => item.enabled !== false)))
@@ -92,7 +100,12 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
     if (!publishKbIds.length) return
     setPublishBusy(true)
     try {
-      const entry = await publishChatApi(publishKbIds, publishProfileId || null)
+      const genParams = {
+        thinking_level: publishThinking ?? null,
+        temperature: publishTemperature ?? null,
+        max_tokens: publishMaxTokens ?? null,
+      }
+      const entry = await publishChatApi(publishKbIds, publishProfileId || null, genParams)
       message.success(`${text.kb_publish_ok}：${entry.name}`)
       setPublishOpen(false)
       load()
@@ -835,6 +848,47 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
             />
           </div>
           <Alert type="info" showIcon message={text.kb_publish_hint} />
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--v2-sub)', marginBottom: 4 }}>
+              {text.kb_publish_gen_label}（{text.kb_publish_gen_hint}）
+            </div>
+            <Space wrap size={8}>
+              <Tooltip title={text.kb_publish_thinking_hint}>
+                <Select
+                  style={{ width: 150 }}
+                  allowClear
+                  value={publishThinking}
+                  onChange={(value: string | undefined) => setPublishThinking(value)}
+                  placeholder={text.kb_publish_thinking}
+                  options={[
+                    { value: 'disabled', label: text.kb_thinking_disabled },
+                    { value: 'low', label: text.kb_thinking_low },
+                    { value: 'medium', label: text.kb_thinking_medium },
+                    { value: 'high', label: text.kb_thinking_high },
+                    { value: 'max', label: text.kb_thinking_max },
+                  ]}
+                />
+              </Tooltip>
+              <InputNumber
+                style={{ width: 130 }}
+                min={0}
+                max={2}
+                step={0.1}
+                value={publishTemperature}
+                onChange={(value) => setPublishTemperature(value ?? undefined)}
+                placeholder={text.kb_publish_temp}
+              />
+              <InputNumber
+                style={{ width: 150 }}
+                min={64}
+                max={32000}
+                step={100}
+                value={publishMaxTokens}
+                onChange={(value) => setPublishMaxTokens(value ?? undefined)}
+                placeholder={text.kb_publish_maxtok}
+              />
+            </Space>
+          </div>
         </div>
       </Modal>
     </>

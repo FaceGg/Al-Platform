@@ -326,7 +326,7 @@ def _chat_kb(db, kb_id, actor_id):
     return kb
 
 
-def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None) -> PlatformAPI:
+def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None, gen_params=None) -> PlatformAPI:
     """发布对话 API（2026-12-23 扩展：多知识库联合 + 大模型档案绑定）。
 
     kb_ids：1–10 个知识库 id（同属主，去重保序）。单库=既有语义完全兼容
@@ -384,12 +384,19 @@ def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None) ->
             existing_match = candidate
             break
     now = datetime.now(timezone.utc)
+    # 生成参数（2026-12-24 用户需求：思考档位/温度/最大输出可配置）：
+    # 发布请求携带 gen_params（可为空对象=清空为跟随默认）才覆盖；缺省不动
+    normalized_gen = None
+    if gen_params is not None:
+        normalized_gen = {key: value for key, value in gen_params.items() if value is not None}
     if existing_match is not None:
         existing_match.status = "published"
         existing_match.published_at = now
         existing_match.last_error = None
         if profile_uuid is not None:
             existing_match.llm_profile_id = profile_uuid
+        if normalized_gen is not None:
+            existing_match.gen_params = normalized_gen or None
         db.commit()
         db.refresh(existing_match)
         return existing_match
@@ -409,6 +416,7 @@ def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None) ->
         source_id=(kbs[0].id if single else None),
         kb_ids=[str(kb.id) for kb in kbs],
         llm_profile_id=profile_uuid,
+        gen_params=(normalized_gen or None),
         description=(
             f"RAG chat API bound to knowledge base {kbs[0].name}" if single
             else f"RAG chat API across {len(kbs)} knowledge bases: {'、'.join(kb.name for kb in kbs)[:400]}"

@@ -98,6 +98,7 @@ class PlatformAPIItem(BaseModel):
     kb_names: list[str] = Field(default_factory=list)
     llm_profile_id: Optional[str] = None
     llm_profile_name: Optional[str] = None
+    gen_params: Optional[dict[str, Any]] = None
 
 
 class PlatformAPIUpdate(BaseModel):
@@ -162,6 +163,7 @@ def _serialize_api(api: PlatformAPI) -> PlatformAPIItem:
         kb_names=kb_names,
         llm_profile_id=str(api.llm_profile_id) if api.llm_profile_id else None,
         llm_profile_name=profile_name,
+        gen_params=api.gen_params if isinstance(api.gen_params, dict) else None,
     )
 
 
@@ -240,6 +242,7 @@ def list_apis(
             "kb_names": names,
             "llm_profile_id": str(a.llm_profile_id) if a.llm_profile_id else None,
             "llm_profile_name": profile_name_map.get(str(a.llm_profile_id)) if a.llm_profile_id else None,
+            "gen_params": a.gen_params if isinstance(a.gen_params, dict) else None,
         }
 
     return {
@@ -1022,11 +1025,23 @@ class ChatInvokeRequest(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=1)
 
 
+class ChatApiGenParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thinking_level: str | None = None
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_tokens: int | None = Field(default=None, ge=64, le=32000)
+
+
 class ChatApiPublishRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kb_ids: list[str] = Field(min_length=1, max_length=10)
     llm_profile_id: str | None = None
+    gen_params: ChatApiGenParams | None = None
+
+
+CHAT_THINKING_LEVELS = {"disabled", "adaptive", "enabled", "low", "medium", "high", "max"}
 
 
 def _publish_error(error: APIPublicationError) -> HTTPException:
@@ -1049,10 +1064,22 @@ def publish_chat_api_multi(
 
     kb_ids 1–10 个（同属主，去重保序）；llm_profile_id 可空=平台默认解析链。
     同库集合复用激活既有条目；不同集合新建组合条目。
+    gen_params 生成参数（2026-12-24）：thinking_level/temperature/max_tokens，
+    可空=全跟随档案与全局缺省；提供（含空对象）即覆盖条目配置。
     """
     try:
+        gen_dict = None
+        if data.gen_params is not None:
+            if data.gen_params.thinking_level and data.gen_params.thinking_level not in CHAT_THINKING_LEVELS:
+                raise HTTPException(
+                    422,
+                    detail={"code": "CHAT_GEN_PARAMS_INVALID",
+                            "message": f"思考档位仅允许 {sorted(CHAT_THINKING_LEVELS)}"},
+                )
+            gen_dict = data.gen_params.model_dump()
         return _serialize_api(publish_chat_api(
-            db, data.kb_ids, current_user.id, llm_profile_id=data.llm_profile_id,
+            db, data.kb_ids, current_user.id,
+            llm_profile_id=data.llm_profile_id, gen_params=gen_dict,
         ))
     except APIPublicationError as error:
         raise _publish_error(error) from error
@@ -1368,14 +1395,20 @@ def _run_chat_invoke(db, request, entry, data, current_user, x_inference_api_key
     # （此前直连 hand-rolled 调用在推理档案下实测空回复）、reasoning 提取、
     # provider 格式适配，且自带 egress 审计（purpose=chat_api_invoke →
     # Tokens 用量统计可见）。
+    # 生成参数优先级（2026-12-24 用户需求「应该支持配置」）：
+    # 请求体 > 条目 gen_params > 绑定档案 > 全局缺省。
+    gen_params = entry.gen_params if isinstance(entry.gen_params, dict) else {}
+    gen_temperature = gen_params.get("temperature")
+    gen_max_tokens = gen_params.get("max_tokens")
     db.rollback()
     try:
         from app.services.llm_gateway import chat_completion
 
         reply, usage, _reasoning = chat_completion(
             db, config=llm, messages=outbound_messages,
-            temperature=data.temperature,
-            max_tokens=2000,
+            temperature=data.temperature if data.temperature is not None else gen_temperature,
+            max_tokens=gen_max_tokens or 2000,
+            thinking_level=gen_params.get("thinking_level") or None,
             purpose="chat_api_invoke",
             actor=current_user, request=request,
             timeout_floor=120,

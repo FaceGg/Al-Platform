@@ -214,13 +214,20 @@ export async function batchDeleteDriftReports(
   return res.data;
 }
 
-// 发布对话 API（2026-12-23）：多知识库联合 + 大模型档案绑定（都可单选/缺省）
+// 发布对话 API（2026-12-23）：多知识库联合 + 大模型档案绑定（都可单选/缺省）；
+// 2026-12-24 增 gen_params 生成参数（思考档位/温度/最大输出，空=跟随默认）
 export async function publishChatApi(
   kbIds: string[],
   llmProfileId?: string | null,
-): Promise<{ id: string; name: string; endpoint: string; kb_ids: string[]; llm_profile_name: string | null }> {
+  genParams?: { thinking_level?: string | null; temperature?: number | null; max_tokens?: number | null },
+): Promise<{ id: string; name: string; endpoint: string; kb_ids: string[]; llm_profile_name: string | null; gen_params: Record<string, unknown> | null }> {
   const payload: Record<string, unknown> = { kb_ids: kbIds };
   if (llmProfileId) payload.llm_profile_id = llmProfileId;
+  payload.gen_params = {
+    thinking_level: genParams?.thinking_level ?? null,
+    temperature: genParams?.temperature ?? null,
+    max_tokens: genParams?.max_tokens ?? null,
+  };
   const res = await apiClient.post("/platform/apis/publish/chat", payload);
   return res.data;
 }

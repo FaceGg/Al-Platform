@@ -76,7 +76,10 @@ describe("KnowledgeCenterContent 对话 API 发布入口", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /kb_publish_short/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith(
       "/platform/apis/publish/chat",
-      { kb_ids: ["kb-1"] },
+      {
+        kb_ids: ["kb-1"],
+        gen_params: { thinking_level: null, temperature: null, max_tokens: null },
+      },
     ));
     expect(await screen.findByText(/kb_publish_ok/)).toBeInTheDocument();
   });
