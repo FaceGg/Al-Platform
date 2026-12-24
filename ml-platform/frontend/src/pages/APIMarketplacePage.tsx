@@ -130,8 +130,10 @@ export default function APIMarketplacePage() {
     setShowEditor(true);
   };
 
-  // ---- 访问令牌管理（模型 API = 推理部署凭据；对话 API = 知识库凭据）----
+  // ---- 访问令牌管理（模型 API = 推理部署凭据；对话 API = 知识库凭据，
+  //      组合条目绑定首库发放——令牌权限单位=知识库）----
   const isChatApi = (api: any) => api?.source_kind === "chat";
+  const chatKeyTarget = (api: any) => api?.kb_ids?.[0] ?? api?.source_id;
 
   const openKeys = async (api: any) => {
     setKeysApi(api);
@@ -139,7 +141,7 @@ export default function APIMarketplacePage() {
     setCreatedKey(undefined);
     setKeysLoading(true);
     try {
-      const res = isChatApi(api) ? await listChatApiKeys(api.source_id) : await listInferenceApiKeys(api.source_id);
+      const res = isChatApi(api) ? await listChatApiKeys(chatKeyTarget(api)) : await listInferenceApiKeys(api.source_id);
       setKeys(res.items || []);
     } catch (error) {
       message.error(formatApiError(error, lang === "zh" ? "访问令牌加载失败" : "Failed to load access tokens"));
@@ -149,7 +151,7 @@ export default function APIMarketplacePage() {
 
   const reloadKeys = async () => {
     if (!keysApi) return;
-    const res = isChatApi(keysApi) ? await listChatApiKeys(keysApi.source_id) : await listInferenceApiKeys(keysApi.source_id);
+    const res = isChatApi(keysApi) ? await listChatApiKeys(chatKeyTarget(keysApi)) : await listInferenceApiKeys(keysApi.source_id);
     setKeys(res.items || []);
   };
 
@@ -157,7 +159,7 @@ export default function APIMarketplacePage() {
     if (!keysApi) return;
     try {
       const created = isChatApi(keysApi)
-        ? await createChatApiKey(keysApi.source_id, { scopes: ["chat.invoke"] })
+        ? await createChatApiKey(chatKeyTarget(keysApi), { scopes: ["chat.invoke"] })
         : await createInferenceApiKey(keysApi.source_id, { scopes: ["inference.predict"] });
       setCreatedKey(created);
       message.success(lang === "zh" ? "令牌已创建：明文仅本次可见" : "Token created: shown once");
@@ -366,7 +368,7 @@ export default function APIMarketplacePage() {
         <Space size="small" wrap>
           <Button size="small" icon={<EyeOutlined />} onClick={() => { setDetail(r); setShowDetail(true); }}>{tr.detail}</Button>
           <Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={() => openTest(r)}>{tr.test}</Button>
-          {(r.source_kind === "model" || r.source_kind === "chat") && r.source_id && (
+          {((r.source_kind === "model" && r.source_id) || (r.source_kind === "chat" && (r.kb_ids?.[0] ?? r.source_id))) && (
             <Button size="small" icon={<KeyOutlined />} data-testid={`keys-${r.id}`} onClick={() => void openKeys(r)}>
               {lang === "zh" ? "访问令牌" : "Tokens"}
             </Button>
@@ -476,10 +478,23 @@ export default function APIMarketplacePage() {
             <Descriptions.Item label={tr.col_type}>{typeLabel(detail.api_type)}</Descriptions.Item>
             <Descriptions.Item label={tr.d_algorithm}>{detail.algorithm_type || "-"}</Descriptions.Item>
             <Descriptions.Item label={tr.d_endpoint} span={2}><Text code>{detail.endpoint || "-"}</Text></Descriptions.Item>
-            {detail.source_kind === "chat" && detail.source_id && (
+            {detail.source_kind === "chat" && (detail.kb_names?.length ?? 0) > 0 && (
+              <Descriptions.Item
+                label={lang === "zh" ? (detail.kb_names.length > 1 ? "联合知识库" : "绑定知识库") : (detail.kb_names.length > 1 ? "Knowledge bases (joined)" : "Knowledge base")}
+                span={2}
+              >
+                <Space wrap>
+                  {detail.kb_names.map((name: string) => <Tag key={name} color="green">{name}</Tag>)}
+                  {detail.llm_profile_name
+                    ? <Tag color="purple">{lang === "zh" ? "模型" : "Model"}：{detail.llm_profile_name}</Tag>
+                    : <Tag>{lang === "zh" ? "模型：平台默认" : "Model: platform default"}</Tag>}
+                </Space>
+              </Descriptions.Item>
+            )}
+            {detail.source_kind === "chat" && (detail.kb_ids?.[0] ?? detail.source_id) && (
               <Descriptions.Item label={lang === "zh" ? "机器调用契约（对话 API）" : "Machine contract"} span={2}>
                 <div style={{ fontSize: 12 }}>
-                  <Text code copyable>{`POST ${window.location.origin}/api/platform/apis/chat/${detail.source_id}/invoke`}</Text>
+                  <Text code copyable>{`POST ${window.location.origin}${detail.endpoint}`}</Text>
                   <div style={{ marginTop: 4 }}>
                     <Text type="secondary">
                       {lang === "zh"

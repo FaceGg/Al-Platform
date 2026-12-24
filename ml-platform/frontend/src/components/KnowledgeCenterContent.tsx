@@ -4,6 +4,8 @@ import { ReloadOutlined, StopOutlined, PlusOutlined, DeleteOutlined, EditOutline
 import { useNavigate } from 'react-router-dom'
 import { useI18n } from '../i18n'
 import apiClient from '../api/client'
+import { listLlmProfiles } from '../api/llmProfiles'
+import { publishChatApi } from '../api/qualitySpc'
 import {
   ExperienceEntry,
   KBBinding,
@@ -34,6 +36,36 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   const [kbSaving, setKbSaving] = useState(false)
   // 发布为 API（2026-12-23）：kb_id → 对话 API 条目状态（published/offline）
   const [kbApiStatus, setKbApiStatus] = useState<Record<string, string>>({})
+  // 发布弹窗：多选知识库联合 + 大模型档案绑定（2026-12-23 用户需求两项）
+  const [publishOpen, setPublishOpen] = useState(false)
+  const [publishKbIds, setPublishKbIds] = useState<string[]>([])
+  const [publishProfileId, setPublishProfileId] = useState<string | undefined>(undefined)
+  const [publishBusy, setPublishBusy] = useState(false)
+  const [profiles, setProfiles] = useState<Array<{ id: string; name: string; enabled?: boolean }>>([])
+
+  const openPublish = (kb: Record<string, unknown>) => {
+    setPublishKbIds([String(kb.id)])
+    setPublishProfileId(undefined)
+    setPublishOpen(true)
+    listLlmProfiles()
+      .then((items) => setProfiles((items as any[]).filter((item) => item.enabled !== false)))
+      .catch(() => setProfiles([]))
+  }
+
+  const submitPublish = async () => {
+    if (!publishKbIds.length) return
+    setPublishBusy(true)
+    try {
+      const entry = await publishChatApi(publishKbIds, publishProfileId || null)
+      message.success(`${text.kb_publish_ok}：${entry.name}`)
+      setPublishOpen(false)
+      load()
+    } catch (error) {
+      message.error(formatApiError(error, text.updateFailed))
+    } finally {
+      setPublishBusy(false)
+    }
+  }
 
   const toggleKbPublish = async (kb: Record<string, unknown>, publish: boolean) => {
     try {
@@ -449,7 +481,7 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
                     <Button
                       size="small"
                       icon={<ApiOutlined />}
-                      onClick={() => void toggleKbPublish(record, true)}
+                      onClick={() => openPublish(record)}
                     >
                       {text.kb_publish_api}
                     </Button>
@@ -710,6 +742,53 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
           </div>
         )}
       </Drawer>
+      {/* 发布为 API 弹窗（2026-12-23）：多选知识库联合 + 大模型档案绑定 */}
+      <Modal
+        title={text.kb_publish_api}
+        open={publishOpen}
+        onCancel={() => setPublishOpen(false)}
+        onOk={() => void submitPublish()}
+        okText={text.kb_publish_api}
+        cancelText={t.common.cancel}
+        confirmLoading={publishBusy}
+        okButtonProps={{ disabled: publishKbIds.length === 0 }}
+        destroyOnHidden
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--v2-sub)', marginBottom: 4 }}>
+              {text.colName}（{text.kb_publish_multi_hint}）
+            </div>
+            <Select
+              mode="multiple"
+              style={{ width: '100%' }}
+              value={publishKbIds}
+              onChange={(value: string[]) => setPublishKbIds(value)}
+              options={kbs.map((kb) => ({ value: String(kb.id), label: String(kb.name ?? kb.id) }))}
+              optionFilterProp="label"
+              showSearch
+              maxCount={10}
+              placeholder={text.choose_kb}
+            />
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--v2-sub)', marginBottom: 4 }}>
+              {text.kb_publish_model_label}（{text.kb_publish_model_hint}）
+            </div>
+            <Select
+              style={{ width: '100%' }}
+              allowClear
+              value={publishProfileId}
+              onChange={(value: string | undefined) => setPublishProfileId(value)}
+              options={profiles.map((profile) => ({ value: profile.id, label: profile.name }))}
+              optionFilterProp="label"
+              showSearch
+              placeholder={text.kb_publish_model_placeholder}
+            />
+          </div>
+          <Alert type="info" showIcon message={text.kb_publish_hint} />
+        </div>
+      </Modal>
     </>
   )
 }

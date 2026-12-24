@@ -93,6 +93,11 @@ class PlatformAPIItem(BaseModel):
     updated_at: Optional[datetime] = None
     published_at: Optional[datetime] = None
     last_error: Optional[str] = None
+    # 对话 API 扩展（2026-12-23）：绑定的知识库列表与大模型档案
+    kb_ids: list[str] = Field(default_factory=list)
+    kb_names: list[str] = Field(default_factory=list)
+    llm_profile_id: Optional[str] = None
+    llm_profile_name: Optional[str] = None
 
 
 class PlatformAPIUpdate(BaseModel):
@@ -120,6 +125,27 @@ class PlatformAPIUpdate(BaseModel):
 
 
 def _serialize_api(api: PlatformAPI) -> PlatformAPIItem:
+    kb_bound = [str(item) for item in (api.kb_ids or ([api.source_id] if api.source_id else []))]
+    profile_name = None
+    kb_names: list[str] = []
+    if api.api_type == "chat" and kb_bound:
+        # 对话条目回查知识库名与档案名（独立短会话小查询，chat 条目量小可接受）
+        from app.models.knowledge import KnowledgeBase
+        from app.models.llm_profile import LLMProfile
+
+        with SessionLocal() as lookup_db:
+            uuid_ids = []
+            for raw in kb_bound:
+                try:
+                    uuid_ids.append(uuid.UUID(raw))
+                except (TypeError, ValueError, AttributeError):
+                    continue
+            rows = lookup_db.query(KnowledgeBase).filter(KnowledgeBase.id.in_(uuid_ids)).all()
+            by_id = {str(row.id): row.name for row in rows}
+            kb_names = [by_id.get(raw, raw) for raw in kb_bound]
+            if api.llm_profile_id:
+                profile = lookup_db.get(LLMProfile, api.llm_profile_id)
+                profile_name = profile.name if profile else None
     return PlatformAPIItem(
         id=str(api.id), name=api.name, api_type=api.api_type,
         algorithm_type=api.algorithm_type or "", endpoint=api.endpoint or "",
@@ -132,6 +158,10 @@ def _serialize_api(api: PlatformAPI) -> PlatformAPIItem:
         is_public=bool(api.is_public), created_at=api.created_at,
         updated_at=api.updated_at, published_at=api.published_at,
         last_error=api.last_error,
+        kb_ids=kb_bound,
+        kb_names=kb_names,
+        llm_profile_id=str(api.llm_profile_id) if api.llm_profile_id else None,
+        llm_profile_name=profile_name,
     )
 
 
@@ -172,6 +202,46 @@ def list_apis(
         snapshot = snapshots.get(str(a.source_id)) if a.source_id else None
         return _showcase_eligible(snapshot)
 
+    # 对话条目扩展（2026-12-23）：批量回查知识库名与大模型档案名（避免 N+1）
+    chat_apis = [a for a in apis if (a.source_kind or a.api_type) == "chat"]
+    kb_name_map: dict = {}
+    profile_name_map: dict = {}
+    if chat_apis:
+        chat_kb_uuids: list = []
+        for a in chat_apis:
+            for raw in (a.kb_ids or ([a.source_id] if a.source_id else [])):
+                try:
+                    chat_kb_uuids.append(uuid.UUID(str(raw)))
+                except (TypeError, ValueError, AttributeError):
+                    continue
+        if chat_kb_uuids:
+            from app.models.knowledge import KnowledgeBase
+
+            for row in db.query(KnowledgeBase).filter(KnowledgeBase.id.in_(chat_kb_uuids)).all():
+                kb_name_map[str(row.id)] = row.name
+        profile_ids = [a.llm_profile_id for a in chat_apis if a.llm_profile_id]
+        if profile_ids:
+            from app.models.llm_profile import LLMProfile
+
+            for row in db.query(LLMProfile).filter(LLMProfile.id.in_(profile_ids)).all():
+                profile_name_map[str(row.id)] = row.name
+
+    def _chat_bound(a):
+        if (a.source_kind or a.api_type) != "chat":
+            return [], []
+        bound = [str(item) for item in (a.kb_ids or ([a.source_id] if a.source_id else []))]
+        return bound, [kb_name_map.get(item, item) for item in bound]
+
+    chat_extensions = {}
+    for a in chat_apis:
+        bound, names = _chat_bound(a)
+        chat_extensions[str(a.id)] = {
+            "kb_ids": bound,
+            "kb_names": names,
+            "llm_profile_id": str(a.llm_profile_id) if a.llm_profile_id else None,
+            "llm_profile_name": profile_name_map.get(str(a.llm_profile_id)) if a.llm_profile_id else None,
+        }
+
     return {
         "items": [
             {
@@ -192,6 +262,12 @@ def list_apis(
                 "success_calls": a.success_calls,
                 "failed_calls": a.failed_calls,
                 "showcase_eligible": _eligible(a),
+                **chat_extensions.get(str(a.id), {
+                    "kb_ids": [],
+                    "kb_names": [],
+                    "llm_profile_id": None,
+                    "llm_profile_name": None,
+                }),
                 "is_public": a.is_public,
                 "created_at": a.created_at.isoformat() if a.created_at else None,
             }
@@ -934,17 +1010,53 @@ class ChatInvokeRequest(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=1)
 
 
+class ChatApiPublishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kb_ids: list[str] = Field(min_length=1, max_length=10)
+    llm_profile_id: str | None = None
+
+
+def _publish_error(error: APIPublicationError) -> HTTPException:
+    status_code = (
+        404 if error.code.endswith("NOT_FOUND")
+        else 422 if error.code == "CHAT_API_TOO_MANY_KBS"
+        else 403 if error.code.endswith("PERMISSION_DENIED")
+        else 409
+    )
+    return HTTPException(status_code, detail={"code": error.code, "message": str(error)})
+
+
+@router.post("/publish/chat", response_model=PlatformAPIItem, status_code=status.HTTP_201_CREATED)
+def publish_chat_api_multi(
+    data: ChatApiPublishRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """发布对话 API（2026-12-23）：支持多知识库联合 + 大模型档案绑定。
+
+    kb_ids 1–10 个（同属主，去重保序）；llm_profile_id 可空=平台默认解析链。
+    同库集合复用激活既有条目；不同集合新建组合条目。
+    """
+    try:
+        return _serialize_api(publish_chat_api(
+            db, data.kb_ids, current_user.id, llm_profile_id=data.llm_profile_id,
+        ))
+    except APIPublicationError as error:
+        raise _publish_error(error) from error
+
+
 @router.post("/publish/chat/{kb_id}", response_model=PlatformAPIItem, status_code=status.HTTP_201_CREATED)
 def publish_chat_kb_api(
     kb_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """单知识库发布（兼容旧入口，语义=多库入口的 [kb_id] 特例）。"""
     try:
-        return _serialize_api(publish_chat_api(db, kb_id, current_user.id))
+        return _serialize_api(publish_chat_api(db, [kb_id], current_user.id))
     except APIPublicationError as error:
-        status_code = 404 if error.code.endswith("NOT_FOUND") else 403 if error.code.endswith("PERMISSION_DENIED") else 409
-        raise HTTPException(status_code, detail={"code": error.code, "message": str(error)}) from error
+        raise _publish_error(error) from error
 
 
 @router.post("/publish/chat/{kb_id}/offline", response_model=PlatformAPIItem)
@@ -1052,17 +1164,55 @@ def invoke_chat_api(
     current_user: User | None = Depends(get_optional_user),
     x_inference_api_key: str | None = Header(default=None, alias="X-Inference-Api-Key"),
 ):
-    """Remote RAG chat invocation over a published chat API.
+    """单知识库对话 API 调用（兼容入口；组合条目走 /chat-api/{api_id}/invoke）。"""
+    try:
+        kb_uuid = uuid.UUID(kb_id)
+    except (TypeError, ValueError, AttributeError) as error:
+        raise HTTPException(404, detail={"code": "CHAT_API_NOT_FOUND", "message": "Chat API not found"}) from error
+    entry = db.query(PlatformAPI).filter(
+        PlatformAPI.source_kind == "chat",
+        PlatformAPI.source_id == kb_uuid,
+    ).order_by(PlatformAPI.created_at.desc()).first()
+    if entry is None:
+        raise HTTPException(404, detail={"code": "CHAT_API_NOT_FOUND", "message": "Chat API not found"})
+    return _run_chat_invoke(db, request, entry, data, current_user, x_inference_api_key)
+
+
+@router.post("/chat-api/{api_id}/invoke")
+def invoke_chat_combo_api(
+    api_id: str,
+    data: ChatInvokeRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_optional_user),
+    x_inference_api_key: str | None = Header(default=None, alias="X-Inference-Api-Key"),
+):
+    """对话 API 条目寻址调用（2026-12-23 多知识库联合条目的入口；单库亦可走此入口）。"""
+    try:
+        entry_uuid = uuid.UUID(api_id)
+    except (TypeError, ValueError, AttributeError) as error:
+        raise HTTPException(404, detail={"code": "CHAT_API_NOT_FOUND", "message": "Chat API not found"}) from error
+    entry = db.query(PlatformAPI).filter(
+        PlatformAPI.source_kind == "chat",
+        PlatformAPI.id == entry_uuid,
+    ).first()
+    if entry is None:
+        raise HTTPException(404, detail={"code": "CHAT_API_NOT_FOUND", "message": "Chat API not found"})
+    return _run_chat_invoke(db, request, entry, data, current_user, x_inference_api_key)
+
+
+def _run_chat_invoke(db, request, entry, data, current_user, x_inference_api_key) -> dict:
+    """对话调用执行体（单库/组合条目共用）。
 
     Error semantics are HTTP status codes (remote integration surface, unlike
     the interactive /api/chat): 401 missing/invalid credentials, 404
     unknown/unauthorized, 409 offline, 422 invalid payload, 429 token rate
     limited, 503 LLM unconfigured / rate-limit backend unavailable, 502 LLM
-    call failed. LLM credentials always come from server settings - callers
-    cannot pass keys or models.
+    call failed. LLM credentials come from the bound profile (发布时绑定) or
+    the platform default chain - callers cannot pass keys or models.
 
-    双轨鉴权（2026-12-23 问答 API 访问令牌）：带 X-Inference-Api-Key 走令牌
-    （scope=chat.invoke、绑定该知识库、按令牌限流、last_used 触碰）；否则走
+    双轨鉴权：带 X-Inference-Api-Key 走令牌（scope=chat.invoke；令牌权限
+    单位=知识库——条目绑定的任一知识库的有效令牌即可调用该条目）；否则走
     平台 JWT（仅知识库所有者）。令牌校验失败码沿用 INFERENCE_API_KEY_* 族。
     """
     from datetime import datetime, timezone
@@ -1079,38 +1229,44 @@ def invoke_chat_api(
     def _error(code: str, message: str, http_status: int):
         return HTTPException(http_status, detail={"code": code, "message": message})
 
-    try:
-        kb_uuid = uuid.UUID(kb_id)
-    except (TypeError, ValueError, AttributeError) as error:
-        raise _error("CHAT_API_NOT_FOUND", "Chat API not found", 404) from error
-
-    api = db.query(PlatformAPI).filter(
-        PlatformAPI.source_kind == "chat",
-        PlatformAPI.source_id == kb_uuid,
-    ).order_by(PlatformAPI.created_at.desc()).first()
-    if api is None:
-        raise _error("CHAT_API_NOT_FOUND", "Chat API not found", 404)
-    if api.status != "published":
+    if entry.status != "published":
         raise _error("CHAT_API_OFFLINE", "该对话 API 当前处于下线状态", 409)
 
-    kb = db.query(KnowledgeBase).filter(KnowledgeBase.id == kb_uuid).first()
-    if kb is None:
+    # 条目绑定的知识库列表（单库=kb_ids [source_id]；组合=kb_ids 全列表，同属主）
+    entry_kb_ids = [str(item) for item in (entry.kb_ids or ([entry.source_id] if entry.source_id else []))]
+    kbs: list = []
+    for raw in entry_kb_ids:
+        try:
+            kb_uuid = uuid.UUID(raw)
+        except (TypeError, ValueError, AttributeError) as error:
+            raise _error("CHAT_API_NOT_FOUND", "Chat API not found", 404) from error
+        kb = db.query(KnowledgeBase).filter(KnowledgeBase.id == kb_uuid).first()
+        if kb is None:
+            raise _error("CHAT_API_NOT_FOUND", "Chat API not found", 404)
+        kbs.append(kb)
+    if not kbs:
         raise _error("CHAT_API_NOT_FOUND", "Chat API not found", 404)
 
     api_key_record = None
     if x_inference_api_key:
-        try:
-            api_key_record = InferenceApiKeyService().verify(
-                db, x_inference_api_key, kb_id=kb_uuid, scope="chat.invoke",
-                touch_last_used=True,
-            )
-        except InferenceApiKeyError as error:
-            code = error.code if error.code in {
+        # 令牌权限单位=知识库：逐库尝试校验（条目绑定的任一库令牌均放行）
+        last_error: InferenceApiKeyError | None = None
+        for kb in kbs:
+            try:
+                api_key_record = InferenceApiKeyService().verify(
+                    db, x_inference_api_key, kb_id=kb.id, scope="chat.invoke",
+                    touch_last_used=True,
+                )
+                break
+            except InferenceApiKeyError as error:
+                last_error = error
+        if api_key_record is None:
+            code = last_error.code if last_error and last_error.code in {
                 "INFERENCE_API_KEY_INVALID", "INFERENCE_API_KEY_EXPIRED",
                 "INFERENCE_API_KEY_REVOKED", "INFERENCE_API_KEY_OUT_OF_SCOPE",
                 "INFERENCE_API_KEY_GRACE_EXPIRED",
             } else "INFERENCE_API_KEY_INVALID"
-            raise _error(code, code, 401) from error
+            raise _error(code, code, 401) from last_error
         # touch 落库（LLM 外呼前会 rollback 归还连接，先提交防丢）
         db.commit()
     elif current_user is None:
@@ -1119,8 +1275,8 @@ def invoke_chat_api(
             "认证失败：需要知识库所有者登录或有效的 X-Inference-Api-Key",
             401,
         )
-    elif kb.owner_id != current_user.id:
-        # 平台登录态但非属主：404 隐藏（保留既有口径，不泄露条目存在性）
+    elif kbs[0].owner_id != current_user.id:
+        # 平台登录态但非属主：404 隐藏（组合发布时已约束同属主，查首库即可）
         raise _error("CHAT_API_NOT_FOUND", "Chat API not found", 404)
 
     message = data.message.strip()
@@ -1135,7 +1291,7 @@ def invoke_chat_api(
             raise _error("RATE_LIMIT_BACKEND_UNAVAILABLE", "rate limit backend unavailable", 503)
         try:
             decision = limiter.consume(
-                f"chat-api:{kb_uuid}:{api_key_record.id}",
+                f"chat-api:{entry.id}:{api_key_record.id}",
                 capacity=settings.chat_api_rate_limit_capacity,
                 refill_per_second=settings.chat_api_rate_limit_refill_per_second,
             )
@@ -1147,18 +1303,41 @@ def invoke_chat_api(
             raise error
 
     def _fail(code: str, http_status: int, error_text: str):
-        api.total_calls = (api.total_calls or 0) + 1
-        api.failed_calls = (api.failed_calls or 0) + 1
-        api.last_error = error_text[:2000]
+        entry.total_calls = (entry.total_calls or 0) + 1
+        entry.failed_calls = (entry.failed_calls or 0) + 1
+        entry.last_error = error_text[:2000]
         db.commit()
         return _error(code, error_text, http_status)
 
-    if not settings.llm_api_key:
+    # 大模型解析：条目绑定档案优先 → 平台默认链（默认档案 → env 兜底）。
+    # 档案被停用/解密失败会回落或抛错——统一折算为 503 未配置。
+    from app.services.llm_gateway import LLMProfileNotFoundError, resolve_profile
+
+    try:
+        llm = _resolve_chat_llm_config(db, entry)
+    except LLMProfileNotFoundError:
+        raise _fail("CHAT_LLM_NOT_CONFIGURED", 503, "绑定的模型档案不可用且无可用缺省配置") from None
+    # env 兜底可能返回空 Key/URL（服务未配置大模型）——保持 503 未配置口径
+    if not llm.api_key or not llm.api_url:
         raise _fail("CHAT_LLM_NOT_CONFIGURED", 503, "LLM_API_KEY is not configured on the server")
 
     started = datetime.now(timezone.utc)
     try:
-        results = retrieve_chunks(db, kb, message, top_k=data.top_k)
+        # 多库联合召回：每库各取 top_k，按库轮询交错合并（多库均衡），并带库名标注
+        per_kb: list[list] = []
+        for kb in kbs:
+            try:
+                per_kb.append([
+                    {**item, "kb_name": kb.name}
+                    for item in retrieve_chunks(db, kb, message, top_k=data.top_k)
+                ])
+            except Exception:
+                per_kb.append([])
+        results: list = []
+        for depth in range(max((len(items) for items in per_kb), default=0)):
+            for items in per_kb:
+                if depth < len(items):
+                    results.append(items[depth])
     except Exception:
         results = []
     context, sources = build_rag_context(results)
@@ -1172,39 +1351,42 @@ def invoke_chat_api(
         [{"role": "system", "content": system_content}] if system_content else []
     ) + [{"role": "user", "content": user_content}]
 
-    # A-15：出站调用走网关共享客户端（连接复用）；外呼前归还 DB 连接
+    # A-15：出站调用走网关共享客户端（连接复用）；外呼前归还 DB 连接。
+    # 2026-12-23 起改走网关 chat_completion：推理型 max_tokens 思考余量根修
+    # （此前直连 hand-rolled 调用在推理档案下实测空回复）、reasoning 提取、
+    # provider 格式适配，且自带 egress 审计（purpose=chat_api_invoke →
+    # Tokens 用量统计可见）。
     db.rollback()
     try:
-        from app.services.llm_gateway import _HTTP_CLIENT
+        from app.services.llm_gateway import chat_completion
 
-        resp = _HTTP_CLIENT.post(
-            settings.llm_api_url,
-            headers={"Authorization": f"Bearer {settings.llm_api_key}", "Content-Type": "application/json"},
-            json={
-                "model": settings.llm_model,
-                "messages": outbound_messages,
-                "temperature": data.temperature if data.temperature is not None else 0.7,
-                "max_tokens": 2000,
-            },
-            timeout=30,
+        reply, usage, _reasoning = chat_completion(
+            db, config=llm, messages=outbound_messages,
+            temperature=data.temperature,
+            max_tokens=2000,
+            purpose="chat_api_invoke",
+            actor=current_user, request=request,
+            timeout_floor=120,
+            stream=False,
         )
-        resp.raise_for_status()
-        payload = resp.json()
-        reply = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
-        usage = payload.get("usage", {})
+        usage = usage or {}
+        reply = reply or ""
     except Exception as error:
         raise _fail("CHAT_LLM_CALL_FAILED", 502, f"LLM call failed: {error}") from error
 
-    api.total_calls = (api.total_calls or 0) + 1
-    api.success_calls = (api.success_calls or 0) + 1
-    api.last_error = None
+    entry.total_calls = (entry.total_calls or 0) + 1
+    entry.success_calls = (entry.success_calls or 0) + 1
+    entry.last_error = None
     db.commit()
 
     return {
-        "api_id": str(api.id),
+        "api_id": str(entry.id),
+        "model": llm.model_id,
+        "profile": llm.profile_name or None,
         "reply": reply,
         "sources": sources,
-        "kb": {"id": str(kb.id), "name": kb.name},
+        "kb": {"id": str(kbs[0].id), "name": kbs[0].name},
+        "kb_names": [kb.name for kb in kbs],
         "kb_warning": None if sources else "知识库中没有检索到相关内容",
         "usage": {
             "prompt_tokens": usage.get("prompt_tokens", 0),
@@ -1212,3 +1394,12 @@ def invoke_chat_api(
         },
         "invoked_at": started.isoformat(),
     }
+
+
+def _resolve_chat_llm_config(db, entry):
+    """条目绑定档案优先 → 平台默认链（默认档案 → env 兜底）。"""
+    from app.services.llm_gateway import resolve_profile
+
+    if entry.llm_profile_id:
+        return resolve_profile(db, profile_id=str(entry.llm_profile_id), purpose="chat_api_invoke")
+    return resolve_profile(db, purpose="chat_api_invoke")

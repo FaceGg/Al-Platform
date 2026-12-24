@@ -63,3 +63,28 @@
   inference_api_keys/api_inference_production/chat_api_publication/gap_batch1_migrations），
   全仓复查无其他同族钉子。教训入册：改共享模型加列时，除 EXPECTED 审计合同外必须同步搜
   `get_columns` 型 schema 钉子测试。
+- **2026-12-23 对话 API 两项升级：大模型档案绑定 + 多知识库联合发布（用户需求直接下达）**。
+  ①**档案绑定**：发布弹窗从大模型管理的启用档案中绑定生成回答模型（可空=平台默认解析链）；
+  `PlatformAPI.llm_profile_id`（迁移 `_126`，FK ON DELETE SET NULL 档案删后自动回落）；invoke
+  改走网关 `resolve_profile`（档案解密/停用拒绝/env 兜底全复用；请求未带温度采用档案温度；
+  max_tokens/timeout 尊重档案）——**行为变化**：未绑定条目从「仅 env」变为「默认档案优先→env
+  兜底」（与全平台解析链对齐）；绑定档案被停用 → 503 fail-closed。②**多库联合**：
+  `publish_chat_api` 接受 1–10 个同属主库（去重保序），`PlatformAPI.kb_ids` JSON 承载；
+  单库条目行为/寻址完全兼容；多库组合 `source_id=NULL`（规避唯一约束冲突）+ 按条目 ID 寻址
+  新路由 `POST /chat-api/{api_id}/invoke`；调用时逐库召回按库轮询交错合并、sources 带库名标注
+  （build_rag_context 透传 kb_name）；响应新增 model/profile/kb_names。**令牌权限单位=知识库**：
+  组合条目持有任一绑定库的有效令牌即可调用（verify 逐库尝试）。幂等=同属主同库集合复用激活，
+  不同集合新建（一库可入多组合）。③前端：知识中心发布按钮改弹窗（多选库+模型下拉，下拉只列
+  启用档案）；市场详情对话条目显示联合知识库与绑定模型（序列化加 kb_ids/kb_names/
+  llm_profile_name）；旧版页保留单库兼容发布。测试：后端 chat 套件 23/23（新增组合发布合并
+  调用/档案驱动出站/跨属主与令牌范围守卫/停用档案 503/超 10 库 422）+邻接 61 过+单头 `_126`；
+  前端全量 793 过+tsc 零错。文档：帮助两章+两手册同步。**统计盲区未动**：invoke 仍不走网关
+  审计，Tokens 用量页不含此类消耗（已告知用户，待拍板另做）。
+- **2026-12-23 追改（同批收口）**：invoke 改走网关 `chat_completion`（stream=False）——推理型
+  max_tokens 思考余量根修（直连版实测空回复）、reasoning 提取、provider 格式适配，并自带
+  `@audited_llm_call` egress 审计（purpose=chat_api_invoke）——**Tokens 用量统计盲区随之关闭**；
+  **顺带根修网关既有 bug**：chat_completion 非流式 openai_compatible 分支漏赋外层 usage →
+  返回恒空字典、审计缺 token 计数（波及所有 stream=False 消费方）。测试：chat 23/23+漂移 20/20
+  回归过；`test_usage_stats_aggregates_egress_events` 本地共享库单跑失败经 stash 干净树复验为
+  **既有失败**（用例自注释承认对共享库窗口内事件敏感；CI 静环境过——上轮 CI 仅挂 schema 钉子
+  一个模块为证），与本批无关，另行登记。

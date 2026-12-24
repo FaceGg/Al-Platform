@@ -1,5 +1,6 @@
 """Published chat API tests: knowledge-base publication, remote invoke, lifecycle."""
-import sys, os, unittest
+import sys, os, json, unittest, uuid
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, ".")
@@ -116,12 +117,7 @@ class TestChatAPIPublication(unittest.TestCase):
         published = client.post(f"/api/platform/apis/publish/chat/{self.kb_id}", headers=self.h)
         api_id = published.json()["id"]
 
-        fake = mock.Mock()
-        fake.raise_for_status = mock.Mock()
-        fake.json.return_value = {
-            "choices": [{"message": {"content": "点焊飞溅与电流过大有关 [1]。"}}],
-            "usage": {"prompt_tokens": 42, "completion_tokens": 7},
-        }
+        fake = _fake_llm("点焊飞溅与电流过大有关 [1]。", 42, 7)
         # A-15：出站调用改走网关共享客户端（连接复用），mock 目标同步
         from app.services import llm_gateway as gateway_module
 
@@ -193,20 +189,27 @@ def _patch_chat_limiter(limiter):
     )
 
 
-def _fake_llm():
+def _fake_llm(content="令牌调用回答 [1].", prompt=5, completion=3):
+    """网关 chat_completion(stream=False) 以 `with post(...) as response` 消费——
+    fake 须同时是上下文管理器（__enter__ 返回自身）。"""
     fake = mock.Mock()
+    fake.__enter__ = mock.Mock(return_value=fake)
+    fake.__exit__ = mock.Mock(return_value=False)
     fake.raise_for_status = mock.Mock()
-    fake.json.return_value = {
-        "choices": [{"message": {"content": "令牌调用回答 [1]."}}],
-        "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+    fake.status_code = 200
+    payload = {
+        "choices": [{"message": {"content": content}}],
+        "usage": {"prompt_tokens": prompt, "completion_tokens": completion},
     }
+    fake.json.return_value = payload
+    fake.text = json.dumps(payload)
     return fake
 
 
-def _mock_llm_call():
+def _mock_llm_call(content="令牌调用回答 [1]."):
     from app.services import llm_gateway as gateway_module
 
-    return mock.patch.object(gateway_module._HTTP_CLIENT, "post", return_value=_fake_llm())
+    return mock.patch.object(gateway_module._HTTP_CLIENT, "post", return_value=_fake_llm(content))
 
 
 class TestChatAPITokens(unittest.TestCase):
@@ -383,6 +386,177 @@ class TestChatAPITokens(unittest.TestCase):
             r = self._token_invoke(token)
         self.assertEqual(r.status_code, 503)
         self.assertEqual(r.json()["detail"]["code"], "RATE_LIMIT_BACKEND_UNAVAILABLE")
+
+
+class TestChatApiMultiKbAndProfile(unittest.TestCase):
+    """多知识库联合发布 + 大模型档案绑定（2026-12-23 用户需求两项）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        ensure_admin()
+        ensure_admin("chatpub_other", "chatpub_other_pw")
+        cls.h = login()
+        cls.other = login(username="chatpub_other", password="chatpub_other_pw")
+
+    def setUp(self):
+        self.kb_ids = [
+            create_kb(self.h, f"MultiKB-A-{self._testMethodName}"),
+            create_kb(self.h, f"MultiKB-B-{self._testMethodName}"),
+        ]
+        upload_doc(self.h, self.kb_ids[0], "点焊工艺要求焊接电流稳定。", filename="spot.txt")
+        upload_doc(self.h, self.kb_ids[1], "螺接工艺要求扭矩受控。", filename="bolt.txt")
+
+    def tearDown(self):
+        for kb_id in self.kb_ids:
+            client.delete(f"/api/knowledge/bases/{kb_id}", headers=self.h)
+
+    def _publish(self, kb_ids=None, profile_id=None, headers=None):
+        payload: dict = {"kb_ids": kb_ids or self.kb_ids}
+        if profile_id:
+            payload["llm_profile_id"] = profile_id
+        r = client.post("/api/platform/apis/publish/chat", json=payload, headers=headers or self.h)
+        assert r.status_code in (200, 201), r.text
+        return r.json()
+
+    def _make_profile(self, enabled=True):
+        from cryptography.fernet import Fernet
+        from pydantic import SecretStr
+
+        from app.config import settings
+        from app.database import SessionLocal
+        from app.models.llm_profile import LLMProfile
+        from app.services.llm_profile_crypto import encrypt_llm_api_key
+
+        settings.llm_master_key = SecretStr(Fernet.generate_key().decode("ascii"))
+        profile = LLMProfile(
+            name=f"combo-profile-{uuid.uuid4().hex[:6]}",
+            provider="openai_compatible", deployment="cloud",
+            api_url="https://profile.example.invalid/v1", model_id="profile-model",
+            api_key_encrypted=encrypt_llm_api_key("sk-profile", settings.llm_master_key),
+            enabled=enabled, temperature=0.2, timeout_seconds=12,
+        )
+        with SessionLocal() as profile_db:
+            profile_db.add(profile)
+            profile_db.commit()
+            return str(profile.id)
+
+    def _invoke(self, entry, headers=None):
+        from app.config import settings
+
+        with _mock_llm_call(), mock.patch.object(settings, "llm_api_key", "test-key"):
+            return client.post(
+                entry["endpoint"], json={"message": "点焊和螺接的工艺要点？"},
+                headers=headers or self.h,
+            )
+
+    def test_01_multi_kb_publish_merged_invoke_and_idempotent(self):
+        from types import SimpleNamespace
+        from app.services import llm_gateway as gateway_module
+
+        entry = self._publish()
+        self.assertEqual(entry["api_type"], "chat")
+        self.assertIsNone(entry["source_id"])
+        self.assertEqual(sorted(entry["kb_ids"]), sorted(self.kb_ids))
+        self.assertIn("/chat-api/", entry["endpoint"])
+        self.assertIn("+", entry["name"])
+
+        fake = _fake_llm("联合回答 [1]", 9, 4)
+        with mock.patch.object(gateway_module._HTTP_CLIENT, "post", return_value=fake) as llm_call, \
+                mock.patch("app.config.settings.llm_api_key", "test-key", create=True):
+            r = client.post(entry["endpoint"], json={"message": "电流和扭矩的要求？"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        sent = llm_call.call_args.kwargs["json"]["messages"][1]["content"]
+        self.assertIn("焊接电流稳定", sent)
+        self.assertIn("扭矩受控", sent, "两库内容都应进入上下文")
+        kb_names = {source.get("kb_name") for source in body["sources"] if source.get("kb_name")}
+        self.assertGreaterEqual(len(kb_names), 1)
+        self.assertEqual(len(body["kb_names"]), 2)
+
+        # 幂等：同集合再发布 → 同一条目；不同集合 → 新条目
+        again = self._publish()
+        self.assertEqual(again["id"], entry["id"])
+        single = self._publish(kb_ids=[self.kb_ids[0]])
+        self.assertNotEqual(single["id"], entry["id"])
+        self.assertEqual(single["source_id"], self.kb_ids[0])
+        self.assertTrue(single["name"].startswith("MultiKB-A-"))
+        self.assertTrue(single["name"].endswith(" 对话"))
+
+    def test_02_profile_binding_drives_outbound_call(self):
+        from types import SimpleNamespace
+        from app.services import llm_gateway as gateway_module
+
+        profile_id = self._make_profile()
+        entry = self._publish(profile_id=profile_id)
+        self.assertEqual(entry["llm_profile_id"], profile_id)
+        self.assertIsNotNone(entry["llm_profile_name"])
+
+        fake = _fake_llm("档案回答", 5, 2)
+        with mock.patch.object(gateway_module._HTTP_CLIENT, "post", return_value=fake) as llm_call, \
+                mock.patch("app.config.settings.llm_api_key", "test-key", create=True):
+            r = client.post(entry["endpoint"], json={"message": "要点？"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["model"], "profile-model")
+        # api_url 走位置参数（openai_compatible 会被规范化补 /chat/completions 尾）；
+        # body model/temperature 采用档案口径
+        self.assertTrue(
+            str(llm_call.call_args.args[0]).startswith("https://profile.example.invalid/v1"),
+            llm_call.call_args.args[0],
+        )
+        self.assertEqual(llm_call.call_args.kwargs["json"]["model"], "profile-model")
+        self.assertEqual(llm_call.call_args.kwargs["json"]["temperature"], 0.2)
+
+    def test_03_cross_owner_and_token_scope_guards(self):
+        # 他人知识库混入组合 → 404 隐藏
+        other_kb = create_kb(self.other, f"MultiKB-OTHER-{self._testMethodName}")
+        try:
+            r = client.post("/api/platform/apis/publish/chat", json={
+                "kb_ids": [self.kb_ids[0], other_kb],
+            }, headers=self.h)
+            self.assertEqual(r.status_code, 404)
+            # 他人 JWT 调组合 → 404 隐藏
+            entry = self._publish()
+            self.assertEqual(client.post(
+                entry["endpoint"], json={"message": "hi"}, headers=self.other,
+            ).status_code, 404)
+            # 令牌权限单位=知识库：A 库令牌可调含 A 的组合；仅含 B 的组合 401
+            token_r = client.post(
+                f"/api/platform/apis/chat/{self.kb_ids[0]}/api-keys",
+                json={"scopes": ["chat.invoke"]}, headers=self.h,
+            )
+            self.assertEqual(token_r.status_code, 201, token_r.text)
+            token = token_r.json()["plaintext"]
+            from types import SimpleNamespace
+            from app.services import llm_gateway as gateway_module
+            from app.config import settings
+
+            fake = _fake_llm("ok")
+            combo_only_b = self._publish(kb_ids=[self.kb_ids[1]])
+            with mock.patch.object(gateway_module._HTTP_CLIENT, "post", return_value=fake), \
+                    mock.patch.object(settings, "llm_api_key", "test-key", create=True), \
+                    _patch_chat_limiter(_FakeLimiter()):
+                ok = client.post(entry["endpoint"], json={"message": "hi"},
+                                 headers={"X-Inference-Api-Key": token})
+                denied = client.post(combo_only_b["endpoint"], json={"message": "hi"},
+                                     headers={"X-Inference-Api-Key": token})
+            self.assertEqual(ok.status_code, 200, ok.text)
+            self.assertEqual(denied.status_code, 401)
+        finally:
+            client.delete(f"/api/knowledge/bases/{other_kb}", headers=self.other)
+
+    def test_04_disabled_profile_fails_closed_503(self):
+        profile_id = self._make_profile(enabled=False)
+        entry = self._publish(profile_id=profile_id)
+        r = self._invoke(entry)
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.json()["detail"]["code"], "CHAT_LLM_NOT_CONFIGURED")
+
+    def test_05_too_many_kbs_422(self):
+        r = client.post("/api/platform/apis/publish/chat", json={
+            "kb_ids": [str(uuid.uuid4()) for _ in range(11)],
+        }, headers=self.h)
+        # 入口契约（schema max_length=10）先行 422；服务层 TOO_MANY_KBS 兜底内部调用
+        self.assertEqual(r.status_code, 422)
 
 
 if __name__ == "__main__":

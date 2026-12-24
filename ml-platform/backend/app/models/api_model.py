@@ -43,6 +43,14 @@ class PlatformAPI(Base):
     showcase_state = Column(JSON, default=dict)
     owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     is_public = Column(Boolean, default=False)
+    # 对话 API（2026-12-23）：绑定的大模型档案（空=走平台默认解析链）与
+    # 联合发布的知识库列表（单库条目为 [source_id]；多库条目 source_id 为空）
+    llm_profile_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("llm_profiles.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    kb_ids = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, onupdate=func.now())
     published_at = Column(DateTime, nullable=True)

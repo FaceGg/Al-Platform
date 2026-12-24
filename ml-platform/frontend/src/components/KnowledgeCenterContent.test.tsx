@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import KnowledgeCenterContent from "./KnowledgeCenterContent";
@@ -12,6 +12,12 @@ vi.mock("../api/knowledgeCenter", () => ({
   patchBinding: vi.fn(),
   annotateExperience: vi.fn(),
   retireExperience: vi.fn(),
+}));
+vi.mock("../api/llmProfiles", () => ({
+  listLlmProfiles: vi.fn(() => Promise.resolve([
+    { id: "pf-1", name: "档案A", enabled: true },
+    { id: "pf-2", name: "档案B", enabled: false },
+  ])),
 }));
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../i18n", () => ({
@@ -58,13 +64,19 @@ describe("KnowledgeCenterContent 对话 API 发布入口", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith("/platform/apis/publish/chat/kb-1/offline"));
   });
 
-  it("未发布的知识库显示「发布为 API」，点击调 publish", async () => {
+  it("未发布的知识库经发布弹窗（多选库+模型档案）联合发布", async () => {
     baseGets("");
-    post.mockResolvedValue({ data: { id: "api-new" } });
+    post.mockResolvedValue({ data: { id: "api-new", name: "联合 对话" } });
     render(<KnowledgeCenterContent t={tStub} />);
 
+    // 点行按钮 → 打开发布弹窗（当前库预选）→ 直接提交 → 调多库发布端点
     fireEvent.click(await screen.findByRole("button", { name: /kb_publish_api/ }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/platform/apis/publish/chat/kb-1"));
-    expect(await screen.findByText("kb_publish_ok")).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /kb_publish_api/ }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith(
+      "/platform/apis/publish/chat",
+      { kb_ids: ["kb-1"] },
+    ));
+    expect(await screen.findByText(/kb_publish_ok/)).toBeInTheDocument();
   });
 });

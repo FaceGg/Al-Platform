@@ -214,6 +214,17 @@ export async function batchDeleteDriftReports(
   return res.data;
 }
 
+// 发布对话 API（2026-12-23）：多知识库联合 + 大模型档案绑定（都可单选/缺省）
+export async function publishChatApi(
+  kbIds: string[],
+  llmProfileId?: string | null,
+): Promise<{ id: string; name: string; endpoint: string; kb_ids: string[]; llm_profile_name: string | null }> {
+  const payload: Record<string, unknown> = { kb_ids: kbIds };
+  if (llmProfileId) payload.llm_profile_id = llmProfileId;
+  const res = await apiClient.post("/platform/apis/publish/chat", payload);
+  return res.data;
+}
+
 export const DRIFT_LEVEL_LABELS = {
   zh: { severe: "严重漂移", watch: "关注", stable: "稳定", insufficient: "样本不足" } as Record<DriftLevel, string>,
   en: { severe: "Severe drift", watch: "Watch", stable: "Stable", insufficient: "Insufficient samples" } as Record<DriftLevel, string>,

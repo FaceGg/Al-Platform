@@ -296,6 +296,8 @@ def build_rag_context(results, *, max_total_chars=RAG_MAX_TOTAL_CHARS, max_chunk
             "chunk_id": r.get("chunk_id", ""),
             "doc_id": r.get("doc_id", ""),
             "filename": r.get("filename", ""),
+            # 多知识库联合发布（2026-12-23）：来源带库名标注，调用方可区分出处
+            "kb_name": r.get("kb_name", ""),
             "score": r.get("score", 0),
             "content": content,
         })

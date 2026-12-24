@@ -38,6 +38,7 @@ const PURPOSE_LABELS: Record<string, { zh: string; en: string }> = {
   chat_compress: { zh: "AI 对话（上下文压缩）", en: "AI chat (context compression)" },
   chat_tool_route: { zh: "AI 对话（工具路由）", en: "AI chat (tool routing)" },
   chat_tool_summary: { zh: "AI 对话（工具摘要）", en: "AI chat (tool summary)" },
+  chat_api_invoke: { zh: "对话 API（外部调用）", en: "Chat API (external)" },
   knowledge_rag: { zh: "知识库检索（RAG）", en: "KB retrieval (RAG)" },
   knowledge_rag_enhanced: { zh: "知识库检索（增强）", en: "KB retrieval (enhanced)" },
   knowledge_chat: { zh: "知识库问答", en: "KB chat" },

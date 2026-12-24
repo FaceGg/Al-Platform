@@ -326,28 +326,93 @@ def _chat_kb(db, kb_id, actor_id):
     return kb
 
 
-def publish_chat_api(db, kb_id, actor_id: uuid.UUID) -> PlatformAPI:
-    kb = _chat_kb(db, kb_id, actor_id)
+def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None) -> PlatformAPI:
+    """发布对话 API（2026-12-23 扩展：多知识库联合 + 大模型档案绑定）。
+
+    kb_ids：1–10 个知识库 id（同属主，去重保序）。单库=既有语义完全兼容
+    （source_id=该库、名称「{库名} 对话」）；多库组合 source_id 为空（规避
+    唯一约束冲突），kb_ids JSON 承载列表，名称「{库1}+{库2} 对话」。
+    同属主+同库集合（排序后一致）的既有条目复用激活（可更新模型绑定）；
+    不同集合新建——一个库可同时出现在多个组合里。
+    llm_profile_id：绑定的大模型档案（可空=平台默认解析链），须为已存在档案。
+    """
+    from app.models.knowledge import KnowledgeBase
+    from app.models.llm_profile import LLMProfile
+
+    seen: set = set()
+    ordered_ids: list[uuid.UUID] = []
+    for raw in kb_ids or []:
+        try:
+            kb_uuid = raw if isinstance(raw, uuid.UUID) else uuid.UUID(str(raw))
+        except (TypeError, ValueError) as error:
+            raise APIPublicationError("KNOWLEDGE_BASE_NOT_FOUND", "Knowledge base not found") from error
+        if kb_uuid not in seen:
+            seen.add(kb_uuid)
+            ordered_ids.append(kb_uuid)
+    if not ordered_ids:
+        raise APIPublicationError("KNOWLEDGE_BASE_NOT_FOUND", "Knowledge base not found")
+    if len(ordered_ids) > 10:
+        raise APIPublicationError("CHAT_API_TOO_MANY_KBS", "最多联合发布 10 个知识库")
+
+    kbs = []
+    for kb_uuid in ordered_ids:
+        kb = db.query(KnowledgeBase).filter(KnowledgeBase.id == kb_uuid).first()
+        if kb is None or kb.owner_id != actor_id:
+            raise APIPublicationError("KNOWLEDGE_BASE_NOT_FOUND", "Knowledge base not found")
+        kbs.append(kb)
+
+    profile_uuid = None
+    if llm_profile_id:
+        try:
+            profile_uuid = (
+                llm_profile_id if isinstance(llm_profile_id, uuid.UUID) else uuid.UUID(str(llm_profile_id))
+            )
+        except (TypeError, ValueError) as error:
+            raise APIPublicationError("LLM_PROFILE_NOT_FOUND", "LLM profile not found") from error
+        if db.query(LLMProfile).filter(LLMProfile.id == profile_uuid).first() is None:
+            raise APIPublicationError("LLM_PROFILE_NOT_FOUND", "LLM profile not found")
+
     api_version = "v1"
-    existing = db.query(PlatformAPI).filter(
+    signature = sorted(str(kb.id) for kb in kbs)
+    existing_match = None
+    for candidate in db.query(PlatformAPI).filter(
         PlatformAPI.source_kind == "chat",
-        PlatformAPI.source_id == kb.id,
-        PlatformAPI.version == api_version,
-    ).first()
+        PlatformAPI.owner_id == actor_id,
+    ).all():
+        candidate_ids = sorted(str(item) for item in (candidate.kb_ids or ([candidate.source_id] if candidate.source_id else [])))
+        if candidate_ids == signature:
+            existing_match = candidate
+            break
     now = datetime.now(timezone.utc)
-    if existing is not None:
-        existing.status = "published"
-        existing.published_at = now
-        existing.last_error = None
+    if existing_match is not None:
+        existing_match.status = "published"
+        existing_match.published_at = now
+        existing_match.last_error = None
+        if profile_uuid is not None:
+            existing_match.llm_profile_id = profile_uuid
         db.commit()
-        db.refresh(existing)
-        return existing
+        db.refresh(existing_match)
+        return existing_match
+
+    single = len(kbs) == 1
+    name = f"{kbs[0].name} 对话" if single else ("+".join(kb.name for kb in kbs)[:200] + " 对话")
+    api_id = uuid.uuid4()
     api = PlatformAPI(
-        name=f"{kb.name} 对话", api_type="chat",
-        endpoint=f"/api/platform/apis/chat/{kb.id}/invoke", method="POST",
+        id=api_id,
+        name=name, api_type="chat",
+        endpoint=(
+            f"/api/platform/apis/chat/{kbs[0].id}/invoke" if single
+            else f"/api/platform/apis/chat-api/{api_id}/invoke"
+        ),
+        method="POST",
         version=api_version, status="published", source_kind="chat",
-        source_id=kb.id,
-        description=f"RAG chat API bound to knowledge base {kb.name}",
+        source_id=(kbs[0].id if single else None),
+        kb_ids=[str(kb.id) for kb in kbs],
+        llm_profile_id=profile_uuid,
+        description=(
+            f"RAG chat API bound to knowledge base {kbs[0].name}" if single
+            else f"RAG chat API across {len(kbs)} knowledge bases: {'、'.join(kb.name for kb in kbs)[:400]}"
+        ),
         request_schema={
             "message": "string (required, non-empty)",
             "top_k": "integer 1-10 (optional)",

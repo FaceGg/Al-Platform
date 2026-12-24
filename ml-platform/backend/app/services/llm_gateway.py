@@ -1236,7 +1236,11 @@ def chat_completion(
                     else:
                         choice = (raw.get("choices") or [{}])[0]
                         message = choice.get("message") or {}
-                        data = {"choices": [{"message": message}], "usage": raw.get("usage") or {}}
+                        # 2026-12-23 修复：openai_compatible 非流式分支漏赋外层
+                        # usage——返回恒空字典、审计缺 token 计数（含问答 API 与
+                        # 所有 stream=False 消费方）
+                        usage = raw.get("usage") or {}
+                        data = {"choices": [{"message": message}], "usage": usage}
         else:
           with _stream_slot(), _HTTP_CLIENT.stream(
             "POST",
