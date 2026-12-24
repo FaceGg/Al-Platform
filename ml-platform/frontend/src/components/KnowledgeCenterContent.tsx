@@ -36,6 +36,9 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   const [kbSaving, setKbSaving] = useState(false)
   // 发布为 API（2026-12-23）：kb_id → 对话 API 条目状态（published/offline）
   const [kbApiStatus, setKbApiStatus] = useState<Record<string, string>>({})
+  // 发布参与明细（2026-12-24 用户反馈补盲区）：kb_id → 参与的条目（含组合，
+  // 组合条目 source_id 为空此前不映射，只参与组合的库在管理页无任何痕迹）
+  const [kbApiEntries, setKbApiEntries] = useState<Record<string, Array<{ name: string; status: string }>>>({})
   // 发布弹窗：多选知识库联合 + 大模型档案绑定（2026-12-23 用户需求两项）
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishKbIds, setPublishKbIds] = useState<string[]>([])
@@ -177,11 +180,20 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
         setKbs(kbRes.data?.items || kbRes.data || [])
         setProjects(projRes.data?.items || projRes.data || [])
         const next: Record<string, string> = {}
+        // 发布参与映射（2026-12-24 用户反馈补盲区）：按 kb_ids 展开——组合条目
+        // （source_id 为空）参与的库同样计入；记录每库参与的条目名与状态供展示
+        const participation: Record<string, Array<{ name: string; status: string }>> = {}
         const entries_: any[] = marketRes.data?.items || (Array.isArray(marketRes.data) ? marketRes.data : [])
         for (const a of entries_) {
-          if (a.source_kind === 'chat' && a.source_id) next[a.source_id] = a.status
+          if (a.source_kind !== 'chat') continue
+          const ids: string[] = a.kb_ids || (a.source_id ? [a.source_id] : [])
+          for (const id of ids) {
+            next[id] = a.status
+            ;(participation[id] ||= []).push({ name: a.name, status: a.status })
+          }
         }
         setKbApiStatus(next)
+        setKbApiEntries(participation)
       })
       .catch((error) => message.error(formatApiError(error, text.loadFailed)))
       .finally(() => setLoading(false))
@@ -485,14 +497,31 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
             {
               title: text.colName,
               dataIndex: 'name',
-              render: (value: string, record: Record<string, unknown>) => (
-                <Space>
-                  <span className="tt">{value}</span>
-                  {kbApiStatus[String(record.id)] === 'published' && (
-                    <Tag color="green" icon={<ApiOutlined />} style={{ marginRight: 0 }}>{text.kb_api_published}</Tag>
-                  )}
-                </Space>
-              ),
+              render: (value: string, record: Record<string, unknown>) => {
+                // 发布参与（2026-12-24 用户反馈补盲区）：单库或组合任一已发布即打标；
+                // 悬停列出的条目名（组合参与的附「组合」后缀）
+                const participated = kbApiEntries[String(record.id)] || []
+                const publishedEntries = participated
+                  .filter((item) => item.status === 'published')
+                  .map((item) => ({ ...item, name: item.name || '' }))
+                const tooltipTitle = publishedEntries.map((item) =>
+                  item.name + (item.name.includes('+') ? `（${text.kb_combo_suffix}）` : ''),
+                ).join('；')
+                return (
+                  <Space>
+                    <span className="tt">{value}</span>
+                    {publishedEntries.length > 0 && (
+                      <Tooltip title={tooltipTitle}>
+                        <Tag color="green" icon={<ApiOutlined />} style={{ marginRight: 0 }}>
+                          {publishedEntries.some((item) => !item.name.includes('+'))
+                            ? text.kb_api_published
+                            : `${text.kb_api_published}（${text.kb_combo_suffix}）`}
+                        </Tag>
+                      </Tooltip>
+                    )}
+                  </Space>
+                )
+              },
             },
             { title: text.col_desc, dataIndex: 'description', ellipsis: true, render: (v: string) => v || '—' },
             { title: text.col_doc_count, dataIndex: 'document_count', width: 80, render: (v: number) => v ?? 0 },
