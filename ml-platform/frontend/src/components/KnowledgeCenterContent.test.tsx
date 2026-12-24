@@ -60,7 +60,8 @@ describe("KnowledgeCenterContent 对话 API 发布入口", () => {
 
     expect(await screen.findByText("工艺知识库")).toBeInTheDocument();
     expect(await screen.findByText("kb_api_published")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: /kb_unpublish_api/ }));
+    // 2026-12-24 操作列短标签（悬停 Tooltip 见全名）
+    fireEvent.click(await screen.findByRole("button", { name: /kb_offline_short/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/platform/apis/publish/chat/kb-1/offline"));
   });
 
@@ -69,10 +70,10 @@ describe("KnowledgeCenterContent 对话 API 发布入口", () => {
     post.mockResolvedValue({ data: { id: "api-new", name: "联合 对话" } });
     render(<KnowledgeCenterContent t={tStub} />);
 
-    // 点行按钮 → 打开发布弹窗（当前库预选）→ 直接提交 → 调多库发布端点
-    fireEvent.click(await screen.findByRole("button", { name: /kb_publish_api/ }));
+    // 点行按钮（短标签）→ 打开发布弹窗（当前库预选）→ 提交 → 调多库发布端点
+    fireEvent.click(await screen.findByRole("button", { name: /kb_publish_short/ }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: /kb_publish_api/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /kb_publish_short/ }));
     await waitFor(() => expect(post).toHaveBeenCalledWith(
       "/platform/apis/publish/chat",
       { kb_ids: ["kb-1"] },

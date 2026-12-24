@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Table, Tag, Button, Input, message, Popconfirm, Space, Card, Switch, Form, Modal, Select, Drawer, InputNumber, Alert } from 'antd'
+import { Table, Tag, Button, Input, message, Popconfirm, Space, Card, Switch, Form, Modal, Select, Drawer, InputNumber, Alert, Tooltip } from 'antd'
 import { ReloadOutlined, StopOutlined, PlusOutlined, DeleteOutlined, EditOutlined, FileTextOutlined, EyeOutlined, ApiOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useI18n } from '../i18n'
@@ -41,7 +41,43 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   const [publishKbIds, setPublishKbIds] = useState<string[]>([])
   const [publishProfileId, setPublishProfileId] = useState<string | undefined>(undefined)
   const [publishBusy, setPublishBusy] = useState(false)
-  const [profiles, setProfiles] = useState<Array<{ id: string; name: string; enabled?: boolean }>>([])
+  const [profiles, setProfiles] = useState<Array<{ id: string; name: string; enabled?: boolean; provider_group?: string | null; model_id: string; is_default?: boolean; api_url?: string }>>([])
+
+  // 模型选项展示口径（2026-12-24 用户反馈）：「供应商·模型名称」。
+  // 供应商按 api_url 域名解析（对齐大模型管理页模板目录的已知供应商）；
+  // 未命中模板回退档案名。
+  const vendorByDomain: Array<[string, string]> = [
+    ["deepseek.com", "DeepSeek"],
+    ["moonshot.cn", "Kimi"],
+    ["moonshot.ai", "Kimi"],
+    ["kimi.com", "Kimi"],
+    ["bigmodel.cn", "智谱GLM"],
+    ["dashscope.aliyuncs.com", "通义千问"],
+    ["aliyuncs.com", "阿里云百炼"],
+    ["openai.com", "OpenAI"],
+    ["siliconflow.cn", "硅基流动"],
+    ["siliconflow.com", "硅基流动"],
+    ["openrouter.ai", "OpenRouter"],
+    ["minimaxi.com", "MiniMax"],
+    ["volces.com", "豆包"],
+    ["mistral.ai", "Mistral"],
+    ["groq.com", "Groq"],
+    ["x.ai", "xAI"],
+    ["anthropic.com", "Claude"],
+  ]
+  const profileModelLabel = (profile: { name: string; model_id: string; is_default?: boolean; api_url?: string }) => {
+    const host = (() => {
+      try {
+        return new URL(profile.api_url || "").hostname
+      } catch {
+        return ""
+      }
+    })()
+    const vendor = vendorByDomain.find(([domain]) => host.endsWith(domain))?.[1]
+      || profile.name
+      || "未命名档案"
+    return `${vendor}·${profile.model_id}${profile.is_default ? "（默认）" : ""}`
+  }
 
   const openPublish = (kb: Record<string, unknown>) => {
     setPublishKbIds([String(kb.id)])
@@ -445,11 +481,13 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
             {
               title: text.colActions,
               key: 'actions',
-              width: 340,
+              // 2026-12-24 用户反馈：四个文本按钮超出列边界——改短标签
+              // （发布/下线悬停见全名），列宽按内容实测收回
+              width: 300,
               render: (_: unknown, record: Record<string, unknown>) => {
                 const isSystemKb = systemKbIds.has(String(record.id));
                 return (
-                <Space>
+                <Space size={4}>
                   {/* 名称/描述统一走一个编辑按钮（用户反馈：不要两列铅笔） */}
                   <Button
                     size="small"
@@ -462,29 +500,35 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
                   >
                     {text.kbEditBtn}
                   </Button>
-                  <Button
-                    size="small"
-                    icon={<FileTextOutlined />}
-                    onClick={() => navigate(`/knowledge/${record.id}`)}
-                  >
-                    {text.manage_docs}
-                  </Button>
+                  <Tooltip title={text.manage_docs}>
+                    <Button
+                      size="small"
+                      icon={<FileTextOutlined />}
+                      onClick={() => navigate(`/knowledge/${record.id}`)}
+                    >
+                      {text.kb_docs_short}
+                    </Button>
+                  </Tooltip>
                   {kbApiStatus[String(record.id)] === 'published' ? (
-                    <Button
-                      size="small"
-                      icon={<ApiOutlined />}
-                      onClick={() => void toggleKbPublish(record, false)}
-                    >
-                      {text.kb_unpublish_api}
-                    </Button>
+                    <Tooltip title={text.kb_unpublish_api}>
+                      <Button
+                        size="small"
+                        icon={<ApiOutlined />}
+                        onClick={() => void toggleKbPublish(record, false)}
+                      >
+                        {text.kb_offline_short}
+                      </Button>
+                    </Tooltip>
                   ) : (
-                    <Button
-                      size="small"
-                      icon={<ApiOutlined />}
-                      onClick={() => openPublish(record)}
-                    >
-                      {text.kb_publish_api}
-                    </Button>
+                    <Tooltip title={text.kb_publish_api}>
+                      <Button
+                        size="small"
+                        icon={<ApiOutlined />}
+                        onClick={() => openPublish(record)}
+                      >
+                        {text.kb_publish_short}
+                      </Button>
+                    </Tooltip>
                   )}
                   <Popconfirm
                     title={text.kb_delete_confirm}
@@ -748,7 +792,7 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
         open={publishOpen}
         onCancel={() => setPublishOpen(false)}
         onOk={() => void submitPublish()}
-        okText={text.kb_publish_api}
+        okText={text.kb_publish_short}
         cancelText={t.common.cancel}
         confirmLoading={publishBusy}
         okButtonProps={{ disabled: publishKbIds.length === 0 }}
@@ -780,7 +824,11 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
               allowClear
               value={publishProfileId}
               onChange={(value: string | undefined) => setPublishProfileId(value)}
-              options={profiles.map((profile) => ({ value: profile.id, label: profile.name }))}
+              options={profiles.map((profile) => ({
+                value: profile.id,
+                // 展示口径（2026-12-24 用户反馈）：「供应商·模型名称」，不用档案显示名
+                label: profileModelLabel(profile),
+              }))}
               optionFilterProp="label"
               showSearch
               placeholder={text.kb_publish_model_placeholder}

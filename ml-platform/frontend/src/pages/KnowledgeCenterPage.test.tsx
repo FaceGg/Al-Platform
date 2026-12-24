@@ -135,7 +135,8 @@ describe("KnowledgeCenterPage", () => {
     );
     expect(await screen.findByText("知识库管理")).toBeInTheDocument();
     expect(await screen.findByText("拧紧工艺标准")).toBeInTheDocument();
-    expect(screen.getByText("管理文档")).toBeInTheDocument();
+    // 2026-12-24 操作列短标签：按钮「文档」（悬停 Tooltip 为「管理文档」全名）
+    expect(screen.getAllByText("文档").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("删除").length).toBeGreaterThanOrEqual(1);
   });
 });
