@@ -558,6 +558,42 @@ class TestChatApiMultiKbAndProfile(unittest.TestCase):
         # 入口契约（schema max_length=10）先行 422；服务层 TOO_MANY_KBS 兜底内部调用
         self.assertEqual(r.status_code, 422)
 
+    def test_06_online_offline_toggle_single_and_combo(self):
+        """上线/下线开关（2026-12-24 用户报障根修）：单库上线曾因旧签名 500、
+        组合下线曾 KNOWLEDGE_BASE_NOT_FOUND。"""
+        from types import SimpleNamespace
+        from app.services import llm_gateway as gateway_module
+        from app.config import settings
+
+        combo = self._publish()
+        single = self._publish(kb_ids=[self.kb_ids[0]])
+
+        # 单库组合各自下线
+        off_combo = client.post(f"/api/platform/apis/{combo['id']}/offline", headers=self.h)
+        self.assertEqual(off_combo.status_code, 200, off_combo.text)
+        self.assertEqual(off_combo.json()["status"], "offline")
+        off_single = client.post(f"/api/platform/apis/{single['id']}/offline", headers=self.h)
+        self.assertEqual(off_single.status_code, 200, off_single.text)
+
+        # 各自再上线（组合曾 404、单库曾 500）→ 复用同一条目且恢复发布
+        fake = _fake_llm("ok")
+        with mock.patch.object(gateway_module._HTTP_CLIENT, "post", return_value=fake), \
+                mock.patch.object(settings, "llm_api_key", "test-key", create=True):
+            on_combo = client.post(f"/api/platform/apis/{combo['id']}/online", headers=self.h)
+            on_single = client.post(f"/api/platform/apis/{single['id']}/online", headers=self.h)
+        self.assertEqual(on_combo.status_code, 200, on_combo.text)
+        self.assertEqual(on_combo.json()["status"], "published")
+        self.assertEqual(on_combo.json()["id"], combo["id"])
+        self.assertEqual(on_single.status_code, 200, on_single.text)
+        self.assertEqual(on_single.json()["id"], single["id"])
+
+        # 组合调用恢复可用
+        with mock.patch.object(gateway_module._HTTP_CLIENT, "post", return_value=fake), \
+                mock.patch.object(settings, "llm_api_key", "test-key", create=True), \
+                _patch_chat_limiter(_FakeLimiter()):
+            r = client.post(combo["endpoint"], json={"message": "hi"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+
 
 if __name__ == "__main__":
     unittest.main()

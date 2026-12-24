@@ -416,7 +416,12 @@ def online_api(
             _deployment_service(db).start(db, api.source_id)
             sync_deployment_publication(db, api.source_id, current_user.id, running=True)
         elif kind == "chat":
-            publish_chat_api(db, api.source_id, current_user.id)
+            # 2026-12-24 修复：上线用新签名（kb_ids 列表）复用发布——单库 [source_id]、
+            # 组合 entry.kb_ids（source_id 为空）；不传 profile 保持既有模型绑定
+            chat_kb_ids = [
+                str(item) for item in (api.kb_ids or ([api.source_id] if api.source_id else []))
+            ]
+            publish_chat_api(db, chat_kb_ids, current_user.id)
         elif kind == "orchestration":
             if api.workflow_id is None or not str(api.version or "").lstrip("v").isdigit():
                 raise HTTPException(409, detail={"code": "ORPHANED_ORCHESTRATION_API",
@@ -456,7 +461,14 @@ def offline_api(
             _deployment_service(db).stop(db, api.source_id)
             sync_deployment_publication(db, api.source_id, current_user.id, running=False)
         elif kind == "chat":
-            unpublish_chat_api(db, api.source_id, current_user.id)
+            if api.source_id:
+                # 单库条目：按库下线（联动知识库页发布状态）
+                unpublish_chat_api(db, api.source_id, current_user.id)
+            else:
+                # 组合条目（2026-12-24 修复）：无单一源库，直接置下线
+                # （重新上线走 online 分支的 publish 复用，模型绑定保留）
+                api.status = "offline"
+                db.commit()
         elif kind == "orchestration":
             if api.workflow_id is None:
                 api.status = "offline"

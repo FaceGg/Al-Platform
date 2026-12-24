@@ -96,3 +96,12 @@
   测试：前端全量 793 过+tsc 零错（组件测试与知识中心页断言同步适配短标签）。部署：前端
   cp+commit；浏览器活体：操作列无溢出（四枚按钮实测）+下拉显示 DeepSeek·deepseek-v4-pro /
   Kimi·kimi-k3.1-pro / 智谱GLM·GLM-5.3。
+- **2026-12-24 对话 API「上线/下线」开关两处报错根修（用户报障：上线 500、下线
+  KNOWLEDGE_BASE_NOT_FOUND）**：根因=市场条目 online/offline 路由未随发布升级适配——①上线
+  分支仍按旧签名 `publish_chat_api(db, api.source_id, ...)` 传 UUID 标量，新实现按列表迭代直接
+  TypeError → 500；②下线分支按库寻址 `unpublish_chat_api(db, api.source_id)`，组合条目
+  source_id 为空 → KNOWLEDGE_BASE_NOT_FOUND。修复：上线分支改传 kb_ids 列表（单库=[source_id]、
+  组合=entry.kb_ids）复用发布（不传 profile 保持既有模型绑定）；下线分支单库仍按库下线（联动
+  知识库页状态）、组合条目直接置 offline（重新上线走 publish 复用、模型绑定保留）。
+  测试：chat 套件 24/24（新增单库+组合各自下线→上线→复用同 id 恢复发布→组合调用恢复可用）。
+  部署：后端四镜像重建；浏览器按用户操作路径复验。
