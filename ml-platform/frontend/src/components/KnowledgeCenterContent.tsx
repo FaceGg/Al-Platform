@@ -41,12 +41,17 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   const [publishKbIds, setPublishKbIds] = useState<string[]>([])
   const [publishProfileId, setPublishProfileId] = useState<string | undefined>(undefined)
   const [publishBusy, setPublishBusy] = useState(false)
-  const [profiles, setProfiles] = useState<Array<{ id: string; name: string; enabled?: boolean; provider_group?: string | null; model_id: string; is_default?: boolean; api_url?: string }>>([])
+  const [profiles, setProfiles] = useState<Array<{ id: string; name: string; enabled?: boolean; provider_group?: string | null; model_id: string; is_default?: boolean; api_url?: string; temperature?: number | null }>>([])
   // 生成参数（2026-12-24 用户需求「应该支持配置」）：思考档位/温度/最大输出，
   // 空 = 全跟随档案与全局缺省；推理型模型选「关闭思考」可显著提速
   const [publishThinking, setPublishThinking] = useState<string | undefined>(undefined)
   const [publishTemperature, setPublishTemperature] = useState<number | undefined>(undefined)
   const [publishMaxTokens, setPublishMaxTokens] = useState<number | undefined>(undefined)
+  // 2026-12-24 用户反馈：灰字占位显示真实缺省值（温度=绑定档案值或 0.7；
+  // 用户设置后正常黑字显示），最大输出缺省 2000，思考=跟随档案
+  const publishTemperatureDefault = publishProfileId
+    ? (profiles.find((profile) => profile.id === publishProfileId)?.temperature ?? 0.7)
+    : 0.7
 
   // 模型选项展示口径（2026-12-24 用户反馈）：「供应商·模型名称」。
   // 供应商按 api_url 域名解析（对齐大模型管理页模板目录的已知供应商）；
@@ -855,11 +860,11 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
             <Space wrap size={8}>
               <Tooltip title={text.kb_publish_thinking_hint}>
                 <Select
-                  style={{ width: 150 }}
+                  style={{ width: 170 }}
                   allowClear
                   value={publishThinking}
                   onChange={(value: string | undefined) => setPublishThinking(value)}
-                  placeholder={text.kb_publish_thinking}
+                  placeholder={text.kb_publish_thinking_placeholder}
                   options={[
                     { value: 'disabled', label: text.kb_thinking_disabled },
                     { value: 'low', label: text.kb_thinking_low },
@@ -869,24 +874,28 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
                   ]}
                 />
               </Tooltip>
-              <InputNumber
-                style={{ width: 130 }}
-                min={0}
-                max={2}
-                step={0.1}
-                value={publishTemperature}
-                onChange={(value) => setPublishTemperature(value ?? undefined)}
-                placeholder={text.kb_publish_temp}
-              />
-              <InputNumber
-                style={{ width: 150 }}
-                min={64}
-                max={32000}
-                step={100}
-                value={publishMaxTokens}
-                onChange={(value) => setPublishMaxTokens(value ?? undefined)}
-                placeholder={text.kb_publish_maxtok}
-              />
+              <Tooltip title={text.kb_publish_temp}>
+                <InputNumber
+                  style={{ width: 130 }}
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  value={publishTemperature}
+                  onChange={(value) => setPublishTemperature(value ?? undefined)}
+                  placeholder={`缺省 ${publishTemperatureDefault}`}
+                />
+              </Tooltip>
+              <Tooltip title={text.kb_publish_maxtok}>
+                <InputNumber
+                  style={{ width: 150 }}
+                  min={64}
+                  max={32000}
+                  step={100}
+                  value={publishMaxTokens}
+                  onChange={(value) => setPublishMaxTokens(value ?? undefined)}
+                  placeholder="缺省 2000"
+                />
+              </Tooltip>
             </Space>
           </div>
         </div>
