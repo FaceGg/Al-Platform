@@ -604,12 +604,14 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
           </div>
           <div className="v2-panel">
             <h4><span className="bar" />{zh ? "分析提示词（可选）" : "Analysis prompt (optional)"}</h4>
-            {/* 从模板选择+存为模板（2026-12-24 补齐两缺口，四步通用控件） */}
+            {/* 从模板选择+存为模板（2026-12-24 补齐两缺口，四步通用控件）：
+                模板行在上、输入框为主体（加高+边框强调），避免混淆 */}
             <PromptTemplateControl stage="analysis" zh={zh} value={analysisPrompt} onChange={setAnalysisPrompt} />
-            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box" }} value={analysisPrompt}
-              placeholder={zh ? "例如：这批数据来自换夹具后的产线，重点排查工装相关漂移…" : "e.g. focus on fixture drift…"}
+            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box", padding: "10px 12px", minHeight: 42, fontSize: 13, borderColor: "var(--v2-blue)" }} value={analysisPrompt}
+              placeholder={zh ? "在这里输入提示词，例如：这批数据来自换夹具后的产线，重点排查工装相关漂移…" : "e.g. focus on fixture drift…"}
               onChange={(e) => setAnalysisPrompt(e.target.value)} />
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 8 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 8, alignItems: "center" }}>
+              <span style={{ fontSize: 12, color: "var(--v2-dim)" }}>{zh ? "快捷追加：" : "Quick add:"}</span>
               {ANALYSIS_PROMPT_CHIPS.map((chip) => (
                 <button key={chip.label} type="button" className="v2-chip" style={{ cursor: "pointer" }}
                   onClick={() => setAnalysisPrompt((cur) => (cur ? cur + "；" : "") + chip.prompt)}>{chip.label}</button>
@@ -785,8 +787,8 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
           <div className="v2-panel">
             <h4><span className="bar" />{zh ? "特征提示词（可选）" : "Feature prompt (optional)"}</h4>
             <PromptTemplateControl stage="feature" zh={zh} value={featurePrompt} onChange={setFeaturePrompt} />
-            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box" }} value={featurePrompt}
-              placeholder={zh ? "派生特征优先比值/裕度类；缺失用中位数+缺失标记" : "e.g. prefer ratio features"}
+            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box", padding: "10px 12px", minHeight: 42, fontSize: 13, borderColor: "var(--v2-blue)" }} value={featurePrompt}
+              placeholder={zh ? "在这里输入特征提示词，例如：派生特征优先比值/裕度类；缺失用中位数+缺失标记" : "e.g. prefer ratio features"}
               onChange={(e) => setFeaturePrompt(e.target.value)} />
             <div className="prompt-chips">
               {FEATURE_PROMPT_CHIPS.map((chip) => (
@@ -866,8 +868,8 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
           <div className="v2-panel">
             <h4><span className="bar" />{zh ? "建模提示词（可选）" : "Modeling prompt (optional)"}</h4>
             <PromptTemplateControl stage="modeling" zh={zh} value={modelingPrompt} onChange={setModelingPrompt} />
-            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box" }} value={modelingPrompt}
-              placeholder={zh ? "召回优先于精度；需要特征重要性可解释" : "e.g. recall over precision"}
+            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box", padding: "10px 12px", minHeight: 42, fontSize: 13, borderColor: "var(--v2-blue)" }} value={modelingPrompt}
+              placeholder={zh ? "在这里输入建模提示词，例如：召回优先于精度；需要特征重要性可解释" : "e.g. recall over precision"}
               onChange={(e) => setModelingPrompt(e.target.value)} />
             <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 8 }}>
               {MODELING_PROMPT_CHIPS.map((chip) => (
@@ -962,8 +964,8 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
           <div className="v2-panel">
             <h4><span className="bar" />{zh ? "评审重点提示词（可选）" : "Review focus (optional)"}</h4>
             <PromptTemplateControl stage="evaluation" zh={zh} value={reviewFocus} onChange={setReviewFocus} />
-            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box" }} value={reviewFocus}
-              placeholder={zh ? "例如：重点解释假阴性样本的共同特征；对比上一版配方是否退化" : "e.g. explain false negatives"}
+            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box", padding: "10px 12px", minHeight: 42, fontSize: 13, borderColor: "var(--v2-blue)" }} value={reviewFocus}
+              placeholder={zh ? "在这里输入评审重点，例如：重点解释假阴性样本的共同特征；对比上一版配方是否退化" : "e.g. explain false negatives"}
               onChange={(e) => setReviewFocus(e.target.value)} />
           </div>
           {error ? <div className="v2-note" style={{ borderColor: "rgba(230,111,117,.4)", background: "rgba(230,111,117,.07)" }}>注意：{error}</div> : null}

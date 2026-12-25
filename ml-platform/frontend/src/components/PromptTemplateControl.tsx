@@ -43,10 +43,12 @@ export default function PromptTemplateControl({ stage, zh, value, onChange }: {
     : (zh ? "从模板选择（回填后可再编辑，并计入使用次数）" : "Pick a template (fills the prompt, counts usage)");
 
   return (
-    <div style={{ marginBottom: 8 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+      {/* 2026-12-25 用户反馈重设计：模板行带显式标签+紧凑宽度，与提示词输入框拉开视觉差 */}
+      <span style={{ fontSize: 12, color: "var(--v2-dim)", flexShrink: 0 }}>从模板选择：</span>
       <select
         className="v2-select"
-        style={{ width: "100%", maxWidth: 420, boxSizing: "border-box", marginBottom: 6 }}
+        style={{ width: 300, maxWidth: "100%", boxSizing: "border-box" }}
         value=""
         disabled={templates.length === 0}
         onChange={(e) => {
@@ -67,30 +69,28 @@ export default function PromptTemplateControl({ stage, zh, value, onChange }: {
           <option key={item.id} value={item.id}>{`${item.name} · 用${item.usage_count}次`}</option>
         ))}
       </select>
-      <div>
-        <button
-          type="button"
-          className="v2-chip"
-          style={{ cursor: value.trim() ? "pointer" : "not-allowed", opacity: value.trim() ? 1 : 0.5 }}
-          onClick={() => {
-            const content = value.trim();
-            if (!content) return;
-            createPromptTemplate({
-              name: `${stageLabel}${zh ? "模板 " : " template "}${new Date().toISOString().slice(5, 16).replace("T", " ")}`,
-              stage,
-              content,
+      <button
+        type="button"
+        className="v2-chip"
+        style={{ cursor: value.trim() ? "pointer" : "not-allowed", opacity: value.trim() ? 1 : 0.5 }}
+        onClick={() => {
+          const content = value.trim();
+          if (!content) return;
+          createPromptTemplate({
+            name: `${stageLabel}${zh ? "模板 " : " template "}${new Date().toISOString().slice(5, 16).replace("T", " ")}`,
+            stage,
+            content,
+          })
+            .then(() => {
+              setSaved(zh ? "已存为模板 ✓" : "saved ✓");
+              setTimeout(() => setSaved(""), 2500);
+              listPromptTemplates({ stage })
+                .then((items) => setTemplates(Array.isArray(items) ? items : []))
+                .catch(() => undefined);
             })
-              .then(() => {
-                setSaved(zh ? "已存为模板 ✓" : "saved ✓");
-                setTimeout(() => setSaved(""), 2500);
-                listPromptTemplates({ stage })
-                  .then((items) => setTemplates(Array.isArray(items) ? items : []))
-                  .catch(() => undefined);
-              })
-              .catch(() => setSaved(zh ? "保存失败" : "failed"));
-          }}
-        >{zh ? "存为模板" : "Save template"}{saved ? ` ${saved}` : ""}</button>
-      </div>
+            .catch(() => setSaved(zh ? "保存失败" : "failed"));
+        }}
+      >{zh ? "存为模板" : "Save template"}{saved ? ` ${saved}` : ""}</button>
     </div>
   );
 }
