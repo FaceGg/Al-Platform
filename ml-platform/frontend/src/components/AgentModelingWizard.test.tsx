@@ -358,6 +358,32 @@ describe("AgentModelingWizard (design five-step agent wizard)", () => {
     expect(payload.guidance.experience_entry_ids).toEqual(["e1"]);
   });
 
+  it("fills the analysis prompt from a saved template and counts usage", async () => {
+    // 从模板选择回填（2026-12-24 用户需求补缺口①②）：选中模板回填输入框并调 use 计数
+    clientGet.mockImplementation((url: string) => {
+      if (url === "/projects") return Promise.resolve({ data: { items: [{ id: "p1", name: "拧紧" }] } });
+      if (url === "/llm-profiles") {
+        return Promise.resolve({ data: [{ id: "prof-1", name: "内置默认档案", model_id: "m", is_default: true, enabled: true }] });
+      }
+      if (url === "/prompt-templates") {
+        return Promise.resolve({ data: [{ id: "tpl-1", name: "夹具漂移模板", content: "重点排查工装漂移", stage: "analysis", usage_count: 2 }] });
+      }
+      return Promise.resolve({ data: { items: [] } });
+    });
+    renderWizard();
+
+    const combo = await waitFor(() => {
+      const found = screen.getAllByRole("combobox").find((node) =>
+        Array.from(node.querySelectorAll("option")).some((option) => option.textContent?.includes("从模板选择")),
+      );
+      if (!found) throw new Error("template select not rendered yet");
+      return found;
+    });
+    fireEvent.change(combo, { target: { value: "tpl-1" } });
+    expect(screen.getByPlaceholderText(/这批数据来自换夹具/)).toHaveValue("重点排查工装漂移");
+    await waitFor(() => expect(clientPost).toHaveBeenCalledWith("/prompt-templates/tpl-1/use"));
+  });
+
   it("surfaces contract validation errors inline", async () => {
     agentCenterMocks.createAgentRun.mockRejectedValue({
       response: { data: { detail: { code: "AGENT_RUN_GUIDANCE_INVALID", errors: [{ loc: ["analysis"] }] } } },
