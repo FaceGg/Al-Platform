@@ -4,7 +4,7 @@ import { RocketOutlined } from "@ant-design/icons";
 import { getDatasetPreview, listDatasets } from "../api/datasets";
 import { fetchDatasetProfile } from "../api/agentCenter";
 import apiClient from "../api/client";
-import { listPromptTemplates, usePromptTemplate } from "../api/promptTemplates";
+import PromptTemplateControl from "./PromptTemplateControl";
 import { createAgentRun, listAgentRuns, getAgentRun } from "../api/agentCenter";
 import { listSkills, recommendSkills, type AgentSkill, type SkillRecommendation } from "../api/agentSkills";
 import { AUTOML_ALGORITHM_OPTIONS, AUTOML_ANOMALY_ALGORITHM_OPTIONS } from "../pages/AutoMLPage";
@@ -118,12 +118,6 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
   useEffect(() => {
     setExpSelected(experienceCandidates.map((e) => e.id));
   }, [experienceCandidates]);
-  // 从模板选择回填（2026-12-24 补缺口①）：载入自己沉淀的 analysis 模板供 S1 选用
-  useEffect(() => {
-    listPromptTemplates({ stage: "analysis" })
-      .then((items) => setAnalysisTemplates(items as Array<{ id: string; name: string; content: string; usage_count: number }>))
-      .catch(() => setAnalysisTemplates([]));
-  }, []);
   // 已安装技能（2026-12-15 运行时接入）：用户主动选用 ≤5；推荐项标「推荐」
   // 不默认勾选（范围假设 A2——推荐错了没有副作用）
   const [skillOptions, setSkillOptions] = useState<AgentSkill[]>([]);
@@ -184,10 +178,6 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
     miRank: Record<string, number>;
     minority?: string;
   }>({ missing: {}, miRank: {} });
-  const [templateSaved, setTemplateSaved] = useState("");
-  // 从模板选择回填（2026-12-24 用户需求补缺口①）：向导消费提示词模板页沉淀的
-  // analysis 模板——选中回填输入框并调 use 端点计数（补缺口②），使用次数进选项标签
-  const [analysisTemplates, setAnalysisTemplates] = useState<Array<{ id: string; name: string; content: string; usage_count: number }>>([])
 
   // 最近一次运行的定稿脚本（sp-2 脚本预览数据源）
   const [lastScript, setLastScript] = useState("");
@@ -614,30 +604,9 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
           </div>
           <div className="v2-panel">
             <h4><span className="bar" />{zh ? "分析提示词（可选）" : "Analysis prompt (optional)"}</h4>
-            {/* 从模板选择回填（2026-12-24 补缺口①②）：选中回填输入框并计数 */}
-            {analysisTemplates.length > 0 && (
-              <div style={{ marginBottom: 8 }}>
-                <select className="v2-select" style={{ width: "100%", maxWidth: 420 }}
-                  value=""
-                  onChange={(e) => {
-                    const template = analysisTemplates.find((item) => item.id === e.target.value);
-                    if (!template) return;
-                    setAnalysisPrompt(template.content);
-                    usePromptTemplate(template.id).then(() => {
-                      setAnalysisTemplates((cur) => cur.map((item) => (
-                        item.id === template.id ? { ...item, usage_count: item.usage_count + 1 } : item
-                      )));
-                    }).catch(() => undefined);
-                  }}
-                >
-                  <option value="">{zh ? "从模板选择（回填后可再编辑，并计入使用次数）" : "Pick a template (fills the prompt, counts usage)"}</option>
-                  {analysisTemplates.map((item) => (
-                    <option key={item.id} value={item.id}>{`${item.name} · 用${item.usage_count}次`}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <input className="v2-select" style={{ width: "100%", minWidth: 0 }} value={analysisPrompt}
+            {/* 从模板选择+存为模板（2026-12-24 补齐两缺口，四步通用控件） */}
+            <PromptTemplateControl stage="analysis" zh={zh} value={analysisPrompt} onChange={setAnalysisPrompt} />
+            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box" }} value={analysisPrompt}
               placeholder={zh ? "例如：这批数据来自换夹具后的产线，重点排查工装相关漂移…" : "e.g. focus on fixture drift…"}
               onChange={(e) => setAnalysisPrompt(e.target.value)} />
             <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 8 }}>
@@ -645,19 +614,6 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
                 <button key={chip.label} type="button" className="v2-chip" style={{ cursor: "pointer" }}
                   onClick={() => setAnalysisPrompt((cur) => (cur ? cur + "；" : "") + chip.prompt)}>{chip.label}</button>
               ))}
-              <button type="button" className="v2-chip" style={{ cursor: analysisPrompt.trim() ? "pointer" : "not-allowed", opacity: analysisPrompt.trim() ? 1 : 0.5 }}
-                onClick={() => {
-                  const content = analysisPrompt.trim();
-                  if (!content) return;
-                  apiClient.post("/prompt-templates", {
-                    name: (zh ? "分析模板 " : "analysis ") + new Date().toISOString().slice(5, 16).replace("T", " "),
-                    stage: "analysis",
-                    content,
-                  }).then(() => {
-                    setTemplateSaved(zh ? "已存为模板 ✓" : "saved ✓");
-                    setTimeout(() => setTemplateSaved(""), 2500);
-                  }).catch(() => setTemplateSaved(zh ? "保存失败" : "failed"));
-                }}>{zh ? "存为模板" : "Save template"}{templateSaved ? ` ${templateSaved}` : ""}</button>
             </div>
           </div>
           <div className="v2-panel">
@@ -828,7 +784,8 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
           </div>
           <div className="v2-panel">
             <h4><span className="bar" />{zh ? "特征提示词（可选）" : "Feature prompt (optional)"}</h4>
-            <input className="v2-select" style={{ width: "100%", minWidth: 0 }} value={featurePrompt}
+            <PromptTemplateControl stage="feature" zh={zh} value={featurePrompt} onChange={setFeaturePrompt} />
+            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box" }} value={featurePrompt}
               placeholder={zh ? "派生特征优先比值/裕度类；缺失用中位数+缺失标记" : "e.g. prefer ratio features"}
               onChange={(e) => setFeaturePrompt(e.target.value)} />
             <div className="prompt-chips">
@@ -908,7 +865,8 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
           )}
           <div className="v2-panel">
             <h4><span className="bar" />{zh ? "建模提示词（可选）" : "Modeling prompt (optional)"}</h4>
-            <input className="v2-select" style={{ width: "100%", minWidth: 0 }} value={modelingPrompt}
+            <PromptTemplateControl stage="modeling" zh={zh} value={modelingPrompt} onChange={setModelingPrompt} />
+            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box" }} value={modelingPrompt}
               placeholder={zh ? "召回优先于精度；需要特征重要性可解释" : "e.g. recall over precision"}
               onChange={(e) => setModelingPrompt(e.target.value)} />
             <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 8 }}>
@@ -1003,7 +961,8 @@ export default function AgentModelingWizard({ onSubmitted }: { onSubmitted?: () 
           )}
           <div className="v2-panel">
             <h4><span className="bar" />{zh ? "评审重点提示词（可选）" : "Review focus (optional)"}</h4>
-            <input className="v2-select" style={{ width: "100%", minWidth: 0 }} value={reviewFocus}
+            <PromptTemplateControl stage="evaluation" zh={zh} value={reviewFocus} onChange={setReviewFocus} />
+            <input className="v2-select" style={{ width: "100%", minWidth: 0, boxSizing: "border-box" }} value={reviewFocus}
               placeholder={zh ? "例如：重点解释假阴性样本的共同特征；对比上一版配方是否退化" : "e.g. explain false negatives"}
               onChange={(e) => setReviewFocus(e.target.value)} />
           </div>
