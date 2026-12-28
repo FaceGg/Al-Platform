@@ -7,6 +7,7 @@ import logging
 import re
 import threading
 import time
+import traceback
 from dataclasses import asdict
 from types import SimpleNamespace
 
@@ -746,10 +747,23 @@ def execute_annotation_preview(self, task_id: str, preview_id: str, owner_id: st
                         if str(error) == "OPERATION_NOT_FOUND"
                         else max(int(current.progress or 0), 10)
                     )
+                    # 内层栈截断落盘：run_suite 回显按标记过滤（FAIL/ERROR/RAN…），
+                    # 纯 traceback 行会被滤掉，CI 日志只剩断言行看不到真实崩溃点
+                    # （2026-12-28 ubuntu 'float' has no replace 即此症状）。落盘后
+                    # 断言消息携带栈，恰好含 FAILED 标记可穿透过滤器。受控失败
+                    # （StrategyConfigError 结构化文案 / OPERATION_NOT_FOUND 哨兵）
+                    # 栈无诊断价值，details 保持原形状。
+                    uncontrolled = not isinstance(error, StrategyConfigError) and str(error) != "OPERATION_NOT_FOUND"
+                    details_payload = getattr(error, "details", {}) or {}
+                    if uncontrolled:
+                        details_payload = {
+                            **details_payload,
+                            "traceback": traceback.format_exc()[-1200:],
+                        }
                     current.error = {
                         "code": error_code,
                         "message": str(error)[:500],
-                        "details": getattr(error, "details", {}) or {},
+                        "details": details_payload,
                     }
                     if failed_task.status == "previewing":
                         failed_task.status = "failed"

@@ -172,3 +172,20 @@
   - 程序化验证：verify-exempt.py 模拟修复后残余 33 条发现全部命中豁免规则+未过期=PASS。
   前端全量 795 过（axios 1.23 下）。deploy：前端 cp+commit（axios 1.23 bundle）。annotator
   仅 lock 变更不重部署（fs 扫描只读 lock）。
+- **2026-12-28 push run 52203257476 双平台红灯修复与 ubuntu 标注失败诊断（用户报「出错了」）**：
+  bf46fc7a push run 挂两模块——①test_ci_workflow：`mlflow-skinny==3.15.*` 钉子断言未随 CVE
+  升级同步（改断言 3.18.*，本地 67 过）；②ubuntu 独有 test_annotation_task_state::
+  test_automatic_preview_runs_strategy_in_bounded_source_batches 报 PREVIEW_EXECUTION_FAILED
+  "'float' object has no attribute 'replace'"，内层栈被 run_suite.py:200 标记过滤器（仅回显
+  含 FAIL/ERROR/RAN/OK/PASSED/… 标记的行）吞掉，CI 只剩断言行无法定位。诊断过程：两次 CI 的
+  pip "Successfully installed" 清单全量 diff → 漂移包仅 4（mlflow-skinny 3.18.2 / 新增
+  lazy-importer（mlflow 3.18 新传递依赖）/ annotated-types 0.9.0 / importlib-metadata
+  10.2.0）；Windows venv 升四包 75 过；wolfi 容器复刻 CI 12-28 全集（43 差集包+4 漂移包）+
+  run_suite 同款环境（DATABASE_URL/ML_PLATFORM_SQLITE_FOREIGN_KEYS=1/TEMP 重定向等）+
+  挂载 bf46fc7a 代码跑整模块 75 过（固化镜像 agent_spot_welding-repro:ci1228 复用）→
+  **非确定性回归，定性环境 flake**（同代码 12-27 schedule run quality ubuntu 通过）。
+  根修：preview 失败 except 块对非受控异常（非 StrategyConfigError 且非 OPERATION_NOT_FOUND
+  哨兵）把 `traceback.format_exc()[-1200:]` 落进 error.details.traceback——断言消息携带
+  PREVIEW_EXECUTION_FAILED 字样含 FAILED 标记可穿透过滤器，下次此类失败 CI 直接见真实栈。
+  受控失败 details 形状不变（claim 失败用例断言 details=={} 保持通过）。验证：标注模块 75 过
+  +test_ci_workflow 67 过；失败 job 已重跑（gh run rerun --failed）待 CI 结论。

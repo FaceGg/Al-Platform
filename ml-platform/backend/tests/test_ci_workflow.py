@@ -172,8 +172,11 @@ class TestProductionIntegrationWorkflow(unittest.TestCase):
     def test_python_security_stack_uses_skinny_mlflow_and_fixed_cryptography_without_exception(self):
         requirements = BACKEND_REQUIREMENTS.read_text(encoding="utf-8")
         self.assertIn("cryptography==50.0.*", requirements)
-        self.assertIn("mlflow-skinny==3.15.*", requirements)
+        # 2026-12-28 CVE-2026-150441 修复：mlflow-skinny 3.15.2 → 3.18.*
+        # （trivy-fs 门禁周日全量实证；3.18 为上游修复版）
+        self.assertIn("mlflow-skinny==3.18.*", requirements)
         self.assertNotIn("mlflow==3.15.*", requirements)
+        self.assertNotIn("mlflow-skinny==3.15.*", requirements)
 
         security_job = yaml.safe_load(self.workflow)["jobs"]["security-release-verification"]
         rendered_steps = "\n".join(str(step.get("run", "")) for step in security_job["steps"])
