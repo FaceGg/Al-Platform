@@ -161,6 +161,7 @@ export default function TaskQueuePage({
           <input
             type="search"
             aria-label="搜索任务"
+            autoComplete="off"
             placeholder="搜索任务名称、批次号或项目..."
             value={search}
             onChange={(event) => setSearch(event.target.value)}

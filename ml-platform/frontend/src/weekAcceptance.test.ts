@@ -130,6 +130,8 @@ const weekTestFiles: Record<number | string, string[]> = {
     "./i18n/parity.test.ts",
     // 知识中心表格的对话 API 发布入口（2026-12-23 问答 API 访问令牌批次）
     "./components/KnowledgeCenterContent.test.tsx",
+    // 平台级关闭浏览器输入历史下拉（2026-12-28 任务名称弹以往记录报障）
+    "./utils/formAutocomplete.test.ts",
   ],
   frontend_v2: [
     "./pages/PortalPage.test.tsx",

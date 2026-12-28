@@ -218,6 +218,7 @@ export default function SampleStream({
                 <input
                   aria-label={fieldLabel}
                   data-label-input="true"
+                  autoComplete="off"
                   disabled={disabled}
                   value={value}
                   onChange={(event) => onDraftChange(sample.sample_id, column.machine_key, event.target.value)}

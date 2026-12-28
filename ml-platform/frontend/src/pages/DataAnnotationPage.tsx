@@ -2361,7 +2361,7 @@ export default function DataAnnotationPage() {
           <div className="data-annotation__setup-grid">
             <div className="data-annotation__setup-field">
               <label htmlFor="generic-task-name">{copy.taskName}</label>
-              <input id="generic-task-name" aria-label={copy.taskName} value={genericTaskName} onChange={(event) => setGenericTaskName(event.target.value)} placeholder={copy.taskNamePlaceholder} maxLength={200} />
+              <input id="generic-task-name" aria-label={copy.taskName} autoComplete="off" value={genericTaskName} onChange={(event) => setGenericTaskName(event.target.value)} placeholder={copy.taskNamePlaceholder} maxLength={200} />
             </div>
             <div className="data-annotation__setup-field">
               <label htmlFor="generic-due-at">{copy.dueAt}</label>

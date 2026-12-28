@@ -113,7 +113,7 @@ export default function AnnotationPage() {
 
       <Modal title="新建标注任务" open={showCreate} onCancel={() => setShowCreate(false)} onOk={() => form.submit()} width={500}>
         <Form form={form} layout="vertical" onFinish={handleCreate} autoComplete="off">
-          <Form.Item name="name" label="任务名称" rules={[{required:true}]}><Input /></Form.Item>
+          <Form.Item name="name" label="任务名称" rules={[{required:true}]}><Input autoComplete="off" /></Form.Item>
           <Form.Item name="dataset_id" label="数据集ID" rules={[{required:true}]}><Input /></Form.Item>
           <Form.Item name="annotation_type" label="标注类型" initialValue="rectangle">
             <Select options={[{value:"rectangle",label:"矩形标注"},{value:"polygon",label:"多边形标注"},{value:"point",label:"点标注"},{value:"line",label:"线标注"}]} />

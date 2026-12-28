@@ -191,3 +191,18 @@
   +test_ci_workflow 67 过。**flake 已由重跑坐实**（gh run rerun --failed 同代码同环境：ubuntu
   本轮 test_annotation_task_state 通过，唯一失败=test_ci_workflow 钉子，双平台确定性复现），
   推送 b5567422 后即全绿。
+- **2026-12-28 输入框浏览器历史下拉平台级关闭（用户报障「新建手动/自动标注任务输入任务名称
+  弹以往记录」）**：根因=浏览器对未声明 autocomplete 的单行文本框默认提供历史回填下拉。主
+  前端约 200 处 antd Input+27 处原生 input，逐个补会产生巨大机械 diff 且新页面会回潮，改为
+  **平台级单点修**：`src/utils/formAutocomplete.ts` 在 main.tsx 入口挂 MutationObserver，
+  新出现的文本类 input（无 type/text/search/url/tel/email）自动钉 autocomplete="off"；
+  豁免 password（密码管理器照常）、已显式声明 autocomplete（登录表单等 6 处）、
+  data-keep-autocomplete 逃生口、非文本类 type（浏览器本就不弹历史）。报障两处另加显式
+  属性（DataAnnotationPage 向导任务名原生 input+AnnotationPage 弹窗任务名 Input——后者
+  Form 级 autoComplete="off" Chrome 不生效须 input 级）。annotator 独立应用同类问题 3 处
+  （任务队列两搜索框+SampleStream 标注值输入框，沿用该应用 per-input 惯例显式补）。
+  测试：新工具单测 7 过（jsdom MutationObserver）+主前端全量 802 过+annotator 145 过+双
+  tsc 零错；周归属契约登记 formAutocomplete.test.ts 入 p6 桶。部署：主前端+annotator 双
+  cp+commit 重启；浏览器活体：手动向导（任务名 off+页内 4/4 off）/自动向导（1/1 off）/
+  annotations 弹窗（3/3 off）实测。帮助中心评估：浏览器行为修正，无页面功能语义变化，
+  不新增/修改帮助章。

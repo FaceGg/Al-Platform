@@ -192,6 +192,7 @@ export default function AdminQueuePage({
           <input
             type="search"
             aria-label="搜索任务"
+            autoComplete="off"
             placeholder="搜索任务名称或任务 ID..."
             value={search}
             onChange={(event) => setSearch(event.target.value)}
