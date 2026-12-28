@@ -147,3 +147,28 @@
   antd），下拉用原生 select + v2-select 类。测试：向导测试 12/12（新增模板回填+计数用例）+
   前端全量 795 过+tsc 零错。文档：手册 §3 分析提示词段+§6.2 使用闭环说明；帮助中心评估——
   automl.md 覆盖 AutoML 页非智能体向导，向导无既有帮助章，不新增章（手册 §3 为载体）。
+- **2026-12-25 提示词区域布局重设计（用户反馈「分不清哪里是输入框」）**：四步提示词面板
+  重排三层视觉——①模板工具行（显式标签「从模板选择：」+紧凑下拉+存为模板 chip 同行，dim 色
+  弱化）；②提示词输入框为主体（加高 minHeight 42、内边距 10/12、字号 13、蓝边
+  var(--v2-blue) 强调、placeholder 前缀「在这里输入提示词」）；③快捷追加 chip 行带 dim
+  前缀说明。S1-S4 四处统一。测试：向导 12/12+前端全量 795 过+tsc 零错。手册 §3 分析提示词
+  段按新布局重写。部署：前端 cp+commit；浏览器活体：输入框高 42/深色正文/溢出 -18/模板行
+  标签与部件实测。
+- **2026-12-28 周日定时全量 CI 失败诊断与修复（用户报障「远程全量 CI 报错，每周日执行」）**：
+  run 52078151735（schedule cron 0 2 * * 0 UTC，跑 304d1e4f）失败于 Security & release
+  verification job——四道安全门禁 failed：container_image/filesystem_trivy/
+  frontend_dependencies/python_dependencies（secret_gitleaks/source_bandit 全过）。定性=**
+  基础镜像与依赖的 CVE 漂移窗口**，非代码回归（同提交 push run 12-25 success；trivy CVE 库
+  12-27 更新后命中新披露 CVE）。
+  - 证据：ci-evidence/security/*.json（gh run download 52078151735 artifact 解析）——镜像层
+    46 HIGH（glibc 族/openssl/postgresql-16-client/lightgbm/mlflow-skinny）+fs 层 vite 8.2.4
+    CRITICAL/axios 1.20.0 HIGH。
+  - 修复：①Dockerfile 不动——wolfi 滚动自愈（实测 packages.wolfi.dev 已服务 glibc 2.44-r39/
+    openssl 4.0.5，超过 trivy 要求的 r34/4.0.4；下次重建自动消除 glibc/openssl 发现）；
+    ②requirements.txt mlflow-skinny==3.15.* → 3.18.*（wheelhouse 补 3.18.2 wheel，本地构建
+    离线可用）；③frontend axios → 1.23.0、annotator vite → 8.2.6（8.2.5 镜像源不存在，
+    8.2.6 > 修复版 8.2.5 同样闭合 CVE）；④豁免合同追加 lightgbm 4.6.0 CVE-2026-92786（无上游
+    修复版，时限豁免至上游发布）——postgresql 12 月 CVE 已被 11-03 续期合同覆盖无需改。
+  - 程序化验证：verify-exempt.py 模拟修复后残余 33 条发现全部命中豁免规则+未过期=PASS。
+  前端全量 795 过（axios 1.23 下）。deploy：前端 cp+commit（axios 1.23 bundle）。annotator
+  仅 lock 变更不重部署（fs 扫描只读 lock）。

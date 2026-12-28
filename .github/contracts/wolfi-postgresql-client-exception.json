@@ -5,7 +5,7 @@
   "reviewed_at": "2026-11-03",
   "expires_on": "2027-03-31",
   "package": "postgresql-16-client",
-  "mitigation": "postgresql-16-client: 2026-11-03 recheck against packages.wolfi.dev APKINDEX — 16.15-r0 still unpublished, 16.14-r1 remains the newest available build, so the pin already tracks upstream HEAD; exemption renewed to 2027-03-31 with a mandatory recheck at or before expiry. py3.11-pip rule retired this cycle: the pinned 26.2.2-r2 is the newest upstream build and already remediates CVE-2026-111943/114613 (recent CI image scans report findings only for postgresql-16-client/-base). The container exposes no PostgreSQL service (client only for psql operational probes against an external database). 2026-12-03 recheck: openssl-4.0-libcrypto/-libssl CVE-2026-107494/124709 added — wolfi APKINDEX latest is 4.0.2-r0 (trivy FixedVersion 4.0.4-r0 unpublished); base-image digest pin carries 4.0.2-r0 which remains upstream HEAD; same time-bound exemption terms apply. 2026-12-03 correction: installed version in CI-built images is 4.0.3-r8 (APKINDEX snapshot drift; the digest-pinned base predates a repo rollback) — exemption rows corrected to the actually-installed version.",
+  "mitigation": "postgresql-16-client: 2026-11-03 recheck against packages.wolfi.dev APKINDEX — 16.15-r0 still unpublished, 16.14-r1 remains the newest available build, so the pin already tracks upstream HEAD; exemption renewed to 2027-03-31 with a mandatory recheck at or before expiry. py3.11-pip rule retired this cycle: the pinned 26.2.2-r2 is the newest upstream build and already remediates CVE-2026-111943/114613 (recent CI image scans report findings only for postgresql-16-client/-base). The container exposes no PostgreSQL service (client only for psql operational probes against an external database). 2026-12-03 recheck: openssl-4.0-libcrypto/-libssl CVE-2026-107494/124709 added — wolfi APKINDEX latest is 4.0.2-r0 (trivy FixedVersion 4.0.4-r0 unpublished); base-image digest pin carries 4.0.2-r0 which remains upstream HEAD; same time-bound exemption terms apply. 2026-12-03 correction: installed version in CI-built images is 4.0.3-r8 (APKINDEX snapshot drift; the digest-pinned base predates a repo rollback) — exemption rows corrected to the actually-installed version. 2026-12-28 recheck (weekly full-scan run 52078151735): postgresql-16-client December CVE-2026-14662/14664/14668/14669 confirmed already covered by the existing 16.14-r1 row; glibc/openssl findings self-remediate on fresh builds (packages.wolfi.dev now serves glibc 2.44-r39 / openssl 4.0.5-git20261222, verified by blanket apk upgrade probe); lightgbm 4.6.0 CVE-2026-92786 added — no upstream fixed version published yet (trivy FixedVersion empty), time-bound until upstream release; mlflow-skinny CVE-2026-150441 remediated in-source by requirements bump to 3.18.* (no exemption needed).",
   "packages": [
     {
       "package": "postgresql-16-client",
@@ -46,6 +46,14 @@
       "advisory_ids": [
         "CVE-2026-107494",
         "CVE-2026-124709"
+      ]
+    },
+    {
+      "package": "lightgbm",
+      "installed_version": "4.6.0",
+      "pending_fixed_version": null,
+      "advisory_ids": [
+        "CVE-2026-92786"
       ]
     }
   ]
