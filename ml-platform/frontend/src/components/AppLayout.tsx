@@ -128,6 +128,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       { label: zh ? "个人" : "Personal", items: [
         { key: "/notifications", icon: <NotificationOutlined />, label: nav("notification_management") },
       ] },
+      // 帮助中心/审批中心此前只有顶栏按钮无侧栏项（2026-12-28 用户报障
+      // 「左侧菜单栏没有显示」）——补门户侧栏「平台」组；顶栏全局入口保留。
+      { label: zh ? "平台" : "Platform", items: [
+        { key: "/approvals", icon: <AuditOutlined />, label: nav("approvals") },
+        { key: "/help", icon: <QuestionCircleOutlined />, label: nav("help_center") },
+      ] },
     ],
     algo: [
       { label: zh ? "概览" : "Overview", items: [
