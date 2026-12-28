@@ -206,3 +206,18 @@
   cp+commit 重启；浏览器活体：手动向导（任务名 off+页内 4/4 off）/自动向导（1/1 off）/
   annotations 弹窗（3/3 off）实测。帮助中心评估：浏览器行为修正，无页面功能语义变化，
   不新增/修改帮助章。
+- **2026-12-28 浏览器返回落点错误根修（用户报障「新建标注任务配任务名时浏览器返回回到数据
+  管理」）**：复现坐实=/data → 数据标注列表 → 新建手动标注任务 → 浏览器返回落回 /data。
+  根因=openSetup/openRunWorkspace 两个「列表→子视图」入口用 `setSearchParams(…,
+  {replace:true})`，向导/工作台 URL 原地替换掉列表历史项，浏览器返回跳过列表直达进入数据
+  标注前的页面。**全平台审计**：setSearchParams replace 共 8 处——DataAnnotationPage 5
+  （两处即本次病灶；view=tasks 归一与参数同步 2 处 replace 语义正确；向导内返回列表按钮
+  replace 正确——显式返回后浏览器返回落回上一页符合预期）、QualityDispositionPage 关抽屉
+  删 alert 参数（正确）、QualitySopsPage Tabs 切换（replace 是 tab 导航惯例，保留）、
+  AIChatPage 消化 ?skill= 一次性参数（必须 replace，正确）；navigate() 59 处全默认 push 无
+  挂载期重定向；annotator 独立应用已是正确范本（启动归一 replace+用户切换 push，注释明确
+  「back 返回工作台→列表」）无需改。修复=openSetup+openRunWorkspace 改 push（列表→向导/
+  工作台成为一条前进历史，浏览器返回=回列表）。测试：DataAnnotationPage 61 过+全量 802
+  过+tsc 零错。部署：前端 cp+commit 重启；浏览器活体复验：列表→向导→返回落
+  /data-annotation?view=tasks ✓（openRunWorkspace 同语义改动由用例覆盖，环境无运行行未
+  活体点）。

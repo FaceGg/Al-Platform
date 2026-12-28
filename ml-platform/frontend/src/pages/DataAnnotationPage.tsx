@@ -1351,13 +1351,17 @@ export default function DataAnnotationPage() {
     setGenericFinalStage(false);
     setGenericFinalSamples(null);
     setGenericSetupStep(1);
+    // push 而非 replace：向导是列表之上的一次前进，浏览器返回必须回到
+    // 「数据标注任务列表」；此前 replace 吃掉列表历史项，返回直接跳到
+    // 进入数据标注前的页面（用户实测：数据管理 → 数据标注 → 新建任务 →
+    // 浏览器返回落回数据管理，2026-12-28 报障）。
     setSearchParams((current) => {
       current.delete("type");
       current.set("view", "setup");
       current.set("mode", nextMode);
       current.delete("runId");
       return current;
-    }, { replace: true });
+    }, { replace: false });
   };
 
   const buildGenericSampleScope = (): { kind: "all" | "filter"; filters?: Record<string, unknown> } => {
@@ -1806,8 +1810,10 @@ export default function DataAnnotationPage() {
       current.set("projectId", projectId);
       current.set("runId", run.id);
       current.set("mode", mode);
+      // push：列表 → 工作台是一次前进，浏览器返回回列表（与 openSetup 同理，
+      // replace 会吃掉列表历史项导致返回跳过列表）。
       return current;
-    }, { replace: true });
+    }, { replace: false });
   };
 
   const refreshRuns = async () => {
