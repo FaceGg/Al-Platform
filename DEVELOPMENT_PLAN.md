@@ -188,4 +188,6 @@
   哨兵）把 `traceback.format_exc()[-1200:]` 落进 error.details.traceback——断言消息携带
   PREVIEW_EXECUTION_FAILED 字样含 FAILED 标记可穿透过滤器，下次此类失败 CI 直接见真实栈。
   受控失败 details 形状不变（claim 失败用例断言 details=={} 保持通过）。验证：标注模块 75 过
-  +test_ci_workflow 67 过；失败 job 已重跑（gh run rerun --failed）待 CI 结论。
+  +test_ci_workflow 67 过。**flake 已由重跑坐实**（gh run rerun --failed 同代码同环境：ubuntu
+  本轮 test_annotation_task_state 通过，唯一失败=test_ci_workflow 钉子，双平台确定性复现），
+  推送 b5567422 后即全绿。
