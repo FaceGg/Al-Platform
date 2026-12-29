@@ -610,10 +610,13 @@ table.v2-table td.tt { color: var(--v2-txt); }
    top 0）；白底无边框+浅投影（参考图圆钮纯白无描边）。 */
 .ant-slider.chat-thinking-slider { height: 32px !important; }
 .ant-slider.chat-thinking-slider .ant-slider-rail,
-.ant-slider.chat-thinking-slider .ant-slider-tracks,
-.ant-slider.chat-thinking-slider .ant-slider-track {
+.ant-slider.chat-thinking-slider .ant-slider-tracks {
   height: 20px !important; top: 6px !important; border-radius: 10px !important;
 }
+/* 遗留单数 track（antd 同时渲染双元素）：纯色填充且 paints over 渐变动画条
+   ——必须隐藏，否则粗条形态与最高档炫效全部被它盖住（2026-12-29 用户实测
+   「只有底部一小条/看不到特效」的真凶）。 */
+.ant-slider.chat-thinking-slider .ant-slider-track { display: none !important; }
 .ant-slider.chat-thinking-slider .ant-slider-handle {
   top: 1px !important;
   background: transparent !important;
