@@ -5,11 +5,14 @@ with the old content), and the delta check for new-data reuse.
 
 from __future__ import annotations
 
+import logging
 import uuid
 
 from sqlalchemy.orm import Session
 
 from app.models.recipe import PipelineRecipe, PipelineRecipeVersion
+
+logger = logging.getLogger(__name__)
 
 
 class RecipeNotFound(LookupError):
@@ -236,6 +239,168 @@ def _json_safe(value):
     return value
 
 
+def training_contract_frame(db, run, memory: dict):
+    """训练期冻结契约帧：S2 特征表工件（source=agent_features）的表体。
+
+    S3 训练的真实输入就是这张表（列契约=模型所见）——固化取样优先用它，
+    修复固化时重解析当前数据集工件帧的漂移（任务 b3e40686 实测：冒烟行缺
+    spotinf/weldgun/tdressset——训练帧有、固化时重解析的当前帧没有）。
+    无工件/加载失败返回 None（调用方回落原取样，不阻断固化）。"""
+    artifact_id = str((memory or {}).get("feature_dataset_artifact_id") or "")
+    if not artifact_id:
+        return None
+    try:
+        artifact_uuid = uuid.UUID(artifact_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        import pandas as pd
+
+        from app.models.artifact import Artifact
+        from app.services.artifact_service import build_artifact_service
+
+        artifact = db.get(Artifact, artifact_uuid)
+        if artifact is None:
+            return None
+        service = build_artifact_service(db)
+        with service.materialize(
+            artifact_uuid, run.project_id, expected_type="dataset",
+        ) as path:
+            frame = pd.read_csv(path)
+        if frame is None or len(frame) == 0:
+            return None
+        # 冒烟行取「契约列最完整行」：S2 表里稀疏列（如 spotinf 首行恰为 NaN）
+        # 会被 smoke_row_from_frame 按 None 剔除 → 服务化冒烟缺列。选 NaN 最少
+        # 的行使契约键尽量齐；整列 NaN 时仍会剔除，由脚本附录契约兜底补 0。
+        try:
+            counts = frame.isna().sum(axis=1)
+            frame = frame.loc[[counts.idxmin()]]
+        except Exception:  # noqa: BLE001 - 选取失败回落首行
+            frame = frame.head(1)
+        return frame
+    except Exception:  # noqa: BLE001 - 取样失败回落原路径
+        logger.warning(
+            "training contract frame load failed for run %s", getattr(run, "id", None),
+            exc_info=True,
+        )
+        return None
+
+
+def training_contract_columns(db, run, memory: dict) -> list[str]:
+    """训练契约列清单（S2 特征表工件 metadata.feature_columns），失败返回 []。"""
+    artifact_id = str((memory or {}).get("feature_dataset_artifact_id") or "")
+    if not artifact_id:
+        return []
+    try:
+        from app.models.artifact import Artifact
+
+        artifact = db.get(Artifact, uuid.UUID(artifact_id))
+        if artifact is None:
+            return []
+        # 注意 ORM 属性是 metadata_（DB 列名 metadata）——artifact.metadata 是
+        # SQLAlchemy 保留属性（MetaData 对象），误用会静默异常返回空清单
+        # （2026-12-29 恢复实测踩坑）。
+        columns = (artifact.metadata_ or {}).get("feature_columns") or []
+        return [str(c) for c in columns]
+    except Exception:  # noqa: BLE001 - 元数据读取失败回落空清单
+        return []
+
+
+def champion_feature_columns(db, run) -> list[str]:
+    """冠军模型特征契约（S3 冠军工件 metadata.feature_schema，含引擎展开列），
+    失败返回 []。"""
+    champion_id = str(((run.result_json or {}).get("s3_champion_artifact_id")) or "")
+    if not champion_id:
+        return []
+    try:
+        from app.models.artifact import Artifact
+
+        artifact = db.get(Artifact, uuid.UUID(champion_id))
+        if artifact is None:
+            return []
+        # 同上：ORM 属性为 metadata_
+        columns = (artifact.metadata_ or {}).get("feature_schema") or []
+        return [str(c) for c in columns]
+    except Exception:  # noqa: BLE001 - 元数据读取失败回落空清单
+        return []
+
+
+def _engine_expansion_appendix(
+    model_feature_columns: list[str], s2_feature_columns: list[str],
+) -> str:
+    """冠军特征契约超出 S2 脚本产出的列 = S3 引擎训练期内部类别展开
+    （如 set_time → set_time_<值>/set_time_nan one-hot 族）。按「最长源列前缀」
+    解析归属，生成 transform 包装段：展开还原 + 契约外缺失列兜底补 0
+    （one-hot 语义：类别不出现即全 0；同时兜住引擎剔除列的残余引用）。
+    无增量返回空串。"""
+    s2_set = set(s2_feature_columns)
+    delta = [c for c in model_feature_columns if c not in s2_set]
+    if not delta:
+        return ""
+    groups: dict[str, list[str | None]] = {}
+    unmatched: list[str] = []
+    for col in delta:
+        best_src: str | None = None
+        best_cat: str | None = None
+        for src in s2_feature_columns:
+            if col == f"{src}_nan":
+                if best_src is None or len(src) > len(best_src):
+                    best_src, best_cat = src, None
+                continue
+            if col.startswith(f"{src}_"):
+                if best_src is None or len(src) > len(best_src):
+                    best_src, best_cat = src, col[len(src) + 1:]
+        if best_src is not None:
+            groups.setdefault(best_src, []).append(best_cat)
+        else:
+            unmatched.append(col)
+    if not groups:
+        return ""
+    import json as _json
+
+    contract_json = _json.dumps(model_feature_columns, ensure_ascii=False)
+    lines = [
+        "",
+        "# --- 引擎类别展开捕获（固化时从冠军特征契约自动生成） ---",
+        "# 模型特征契约超出 S2 脚本产出的列 = S3 引擎训练期内部类别展开；",
+        "# 按训练期类别值 one-hot 还原，契约外缺失列兜底补 0（one-hot 语义）。",
+        f"_MODEL_FEATURE_COLUMNS = {contract_json}",
+        "_ENGINE_ONEHOT = {",
+    ]
+    for src, cats in sorted(groups.items()):
+        cat_tokens = ["__NAN__" if c is None else str(c) for c in cats]
+        lines.append(f"    {src!r}: {_json.dumps(cat_tokens, ensure_ascii=False)},")
+    if unmatched:
+        unmatched_json = _json.dumps(unmatched, ensure_ascii=False)
+        lines.append(f"    '__unmatched__': {unmatched_json},")
+    lines += [
+        "}",
+        "def _apply_engine_expansion(_frame):",
+        "    for _src, _cats in _ENGINE_ONEHOT.items():",
+        "        if _src == '__unmatched__':",
+        "            continue",
+        "        if _src in _frame.columns:",
+        "            _s = _frame[_src].astype(object)",
+        "            for _cat in _cats:",
+        "                _name = f\"{_src}_nan\" if _cat == '__NAN__' else f\"{_src}_{_cat}\"",
+        "                _frame[_name] = (_s.isna() if _cat == '__NAN__' else (_s == _cat)).astype(float)",
+        "    for _c in _MODEL_FEATURE_COLUMNS:",
+        "        if _c not in _frame.columns:",
+        "            _frame[_c] = 0.0",
+        "    return _frame",
+        # 沙箱禁用 globals()：直接引用同模块既有 transform（附录总在 S2 脚本
+        # 之后拼接；无前置脚本时 NameError 兜底恒等变换，入口契约不破）。
+        "try:",
+        "    _base_transform = transform",
+        "except NameError:",
+        "    def _base_transform(df):",
+        "        return df.copy()",
+        "def transform(df):",
+        "    return _apply_engine_expansion(_base_transform(df))",
+    ]
+    return "\n".join(lines)
+
+
 def smoke_row_from_frame(frame, max_columns: int = 200) -> dict:
     """数据帧首行 → S5 冒烟行（JSON-safe，列数截断防超大 payload）。
 
@@ -325,7 +490,9 @@ def _agent_trace(run, memory: dict) -> dict:
 
 
 def build_fixation_content(run, memory: dict, smoke_row: dict | None = None,
-                           target_values: list | None = None) -> dict:
+                           target_values: list | None = None,
+                           model_feature_columns: list | None = None,
+                           s2_feature_columns: list | None = None) -> dict:
     """验收通过的 run → 配方版本 content（固化/重放共用的唯一构造器）。
 
     从 API 层（agent_extras.fixate_recipe）下沉：闭环 agent 重训模式需要
@@ -338,6 +505,10 @@ def build_fixation_content(run, memory: dict, smoke_row: dict | None = None,
     全系统无 target_semantics 生产者，auto_servitize 的三资产起草必然
     「cannot derive error classes」降级——取值走 derive_error_classes 的
     字典序兜底 + ambiguous 预览（发布批准时人工核对修正，把关不变）。
+    model_feature_columns/s2_feature_columns：冠军特征契约（含引擎训练期
+    内部类别展开列）与 S2 特征表列清单——两者差集生成「引擎类别展开捕获」
+    脚本附录（2026-12-29，任务 b3e40686 实证：无附录则服务化冒烟必然缺
+    one-hot 列），并把完整契约固化进 content.model_feature_columns。
     """
     rounds = memory.get("rounds", [])
     final_script = ""
@@ -415,4 +586,18 @@ def build_fixation_content(run, memory: dict, smoke_row: dict | None = None,
         # 无监督无目标语义：置空防止 derive_error_classes 拿空标签误推导
         content["target_semantics"] = {}
         content["minority_label"] = None
+    # 引擎类别展开捕获（2026-12-29）：冠军契约超出 S2 脚本产出的差集生成
+    # transform 包装附录，服务化冒烟/闭环推理才能命中全部模型特征列；完整
+    # 契约固化进 content.model_feature_columns 供下游核对。
+    if model_feature_columns:
+        appendix = _engine_expansion_appendix(
+            [str(c) for c in model_feature_columns],
+            [str(c) for c in (s2_feature_columns or [])],
+        )
+        if appendix:
+            base_script = str(content.get("feature_script") or "")
+            content["feature_script"] = (
+                f"{base_script}\n\n{appendix}" if base_script.strip() else appendix
+            )
+        content["model_feature_columns"] = [str(c) for c in model_feature_columns]
     return content

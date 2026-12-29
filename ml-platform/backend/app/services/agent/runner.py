@@ -705,14 +705,29 @@ class AgentRunner:
 
             result = dict(self.run.result_json or {})
             if not result.get("recipe_id"):
-                # 目标列取值 → target_semantics（auto_servitize 起草推导报错类的输入）
+                # 冒烟行按训练期冻结契约取样：S2 特征表工件首行（S3 训练的真实
+                # 输入表，列契约=模型所见）——回落数据帧首行（任务 b3e40686
+                # 实测：固化时重解析当前数据集会版本漂移丢列）。
+                from app.services.agent.recipe import (
+                    champion_feature_columns,
+                    training_contract_columns,
+                    training_contract_frame,
+                )
+
+                contract_frame = training_contract_frame(self.db, self.run, self.memory)
+                smoke_row = smoke_row_from_frame(
+                    contract_frame if contract_frame is not None else self.frame
+                )
                 target_values: list = []
                 try:
-                    if self.frame is not None and self.run.target_column in getattr(
-                        self.frame, "columns", [],
+                    target_source = (
+                        contract_frame if contract_frame is not None else self.frame
+                    )
+                    if target_source is not None and self.run.target_column in getattr(
+                        target_source, "columns", [],
                     ):
                         target_values = [
-                            value for value in self.frame[self.run.target_column].dropna().unique()
+                            value for value in target_source[self.run.target_column].dropna().unique()
                         ]
                 except Exception:  # noqa: BLE001 - 取值失败不阻断固化
                     target_values = []
@@ -723,8 +738,11 @@ class AgentRunner:
                     name=name,
                     content=build_fixation_content(
                         self.run, self.memory,
-                        smoke_row=smoke_row_from_frame(self.frame),
+                        smoke_row=smoke_row,
                         target_values=target_values,
+                        # 引擎类别展开捕获：冠军契约-S2 契约差集生成脚本附录
+                        model_feature_columns=champion_feature_columns(self.db, self.run),
+                        s2_feature_columns=training_contract_columns(self.db, self.run, self.memory),
                     ),
                     change_note="auto-fixated on acceptance (auto_servitize)",
                     created_by=self.actor,

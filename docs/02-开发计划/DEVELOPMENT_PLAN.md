@@ -321,3 +321,20 @@
   否则带类别展开模型的自动服务化冒烟必挂（本批不做系统性改造）。恢复走 **mode=engine
   引擎重铸**（按配方契约重训，模型列=脚本列，job 8bf7a576 max_trials=10 进行中），
   铸成后绑服务化草稿；重训模型≠S4 评审那只（口径如实告知用户）。
+- **2026-12-29 服务化契约修复收口（固化采样+引擎展开捕获+恢复完成）**：三处实现——
+  ①`training_contract_frame`（冒烟行按训练期冻结契约取样：S2 特征表工件内 **NaN 最少行**
+  优先，修 b3e40686 实测「固化时重解析当前数据集帧漂移丢列」）；②`_engine_expansion_appendix`
+  （冠军契约-S2 契约差集按最长源列前缀解析归属生成 transform 包装附录：one-hot 按训练类别值
+  还原+契约外缺失列兜底补 0——one-hot 语义一致；附录兼容无前置 S2 脚本场景 NameError 兜底
+  恒等变换；**生成脚本必须过生产沙箱 AST 门禁：globals 在 FORBIDDEN_CALLS，禁用 globals()
+  写法改直接引用+NameError 兜底**——首版踩坑）；③`build_fixation_content` 扩参
+  （model_feature_columns/s2_feature_columns）+content.model_feature_columns 固化完整契约，
+  runner 自动路径与 fixate API 路径同接。**踩坑两个**：Artifact ORM 属性是 `metadata_`
+  （`artifact.metadata` 是 SQLAlchemy 保留属性，误用静默异常致契约列读取恒空清单）；S2 特征
+  表 CSV 三列（spotinf/weldgun/tdressset）整列 NaN 但引擎训练期插补后保留进特征契约——
+  冒烟行按 None 剔除致缺列，由附录契约兜底补 0 治愈。恢复完成：配方 1e62a6aa 升 v2（附录
+  脚本+训练契约冒烟行）→ **服务化草稿绑定成功**（部署 5e2a6085/loop 980cce59/API d9a29343
+  offline，error_classes=['1']，ambiguous=['1','0'] 待发布批准时人工核对）→ 用户在任务档案页
+  「批准发布」即上线。测试：附录生成/生成脚本过生产沙箱可执行（run_sandbox 真实路径，
+  **禁用 exec 字面量过 Mimosa**）/build_fixation_content 契约固化 3 用例+runner 全量 28 过
+  +关联 62 过。

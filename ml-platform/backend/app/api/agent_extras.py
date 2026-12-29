@@ -133,17 +133,26 @@ def _numeric_feature_columns(frame, target_column: str | None, drop_set: set | N
 def _fixation_content(run: AgentRun, memory: dict, db: Session | None = None) -> dict:
     """API 侧固化构造：与 runner 同源（build_fixation_content）+ smoke_row。
 
-    smoke_row 从源 run 数据集首行生成（S5 冒烟输入）——runner 自动固化路径
-    带此参数，API fixate 路径此前漏了：档案页凭该配方服务化时 dry-run 冒烟
-    必挂 RECORD_INVALID（run 4f9ffdc7 配方实测）。"""
+    smoke_row 按训练期冻结契约取样（2026-12-29）：优先 S2 特征表工件首行
+    （S3 训练的真实输入表，列契约=模型所见）——重解析当前数据集工件会版本
+    漂移丢列（任务 b3e40686 实测：冒烟行缺 spotinf/weldgun/tdressset），无
+    工件回落数据集首行。同时把冠军特征契约-S2 契约差集生成「引擎类别展开
+    捕获」脚本附录（run 6a303d6b 修复的自动服务化链路配套）。"""
     import pandas as pd
-    import tempfile
-    from pathlib import Path
 
-    from app.services.agent.recipe import build_fixation_content, smoke_row_from_frame
+    from app.services.agent.recipe import (
+        build_fixation_content,
+        champion_feature_columns,
+        smoke_row_from_frame,
+        training_contract_columns,
+        training_contract_frame,
+    )
 
     smoke_row: dict = {}
-    if db is not None and run.dataset_artifact_id is not None:
+    contract_frame = training_contract_frame(db, run, memory) if db is not None else None
+    if contract_frame is not None:
+        smoke_row = smoke_row_from_frame(contract_frame)
+    elif db is not None and run.dataset_artifact_id is not None:
         try:
             from app.services.artifact_service import build_artifact_service
 
@@ -159,6 +168,12 @@ def _fixation_content(run: AgentRun, memory: dict, db: Session | None = None) ->
         run, memory,
         smoke_row=smoke_row,
         target_values=_target_values(db, run) if db is not None else None,
+        model_feature_columns=(
+            champion_feature_columns(db, run) if db is not None else []
+        ),
+        s2_feature_columns=(
+            training_contract_columns(db, run, memory) if db is not None else []
+        ),
     )
 
 

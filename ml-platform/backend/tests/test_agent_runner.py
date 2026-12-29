@@ -1036,3 +1036,73 @@ class TestAgentRunnerSkills(RunnerHarness, unittest.TestCase):
         self.assertNotIn("injected_skills_missing", memory)
         # 引述块通道没开：memory 里也不应有任何技能残留
         self.assertNotIn("injected_skills_notes", memory)
+
+
+def test_engine_expansion_appendix_generates_working_script():
+    """引擎类别展开捕获附录（任务 b3e40686 实证缺列场景）：差集解析归属 +
+    生成 transform 包装脚本过生产沙箱可执行——one-hot 还原+契约外缺失补 0。"""
+    import pandas as pd
+
+    from app.services.agent.recipe import _engine_expansion_appendix
+    from app.services.agent.sandbox import run_sandbox
+
+    model_cols = [
+        "set_time_2026/6/10 2:01", "set_time_2026/6/8 2:01", "set_time_nan",
+        "spotinf", "en_per_cur", "wld1c",
+    ]
+    s2_cols = ["set_time", "en_per_cur", "wld1c", "spotinf"]
+    appendix = _engine_expansion_appendix(model_cols, s2_cols)
+    assert appendix.strip(), "appendix should be generated for engine delta"
+    assert "_ENGINE_ONEHOT" in appendix
+    # set_time one-hot 族归 set_time 名下（最长前缀）；无归属列进兜底清单
+    assert "'set_time'" in appendix
+    assert "'__unmatched__': [" not in appendix
+
+    base = "def transform(df):\n    return df.copy()\n"
+    frame = pd.DataFrame({
+        "set_time": ["2026/6/10 2:01"],
+        "en_per_cur": [3.5],
+        "wld1c": [220.0],
+        "spotinf": [1.0],
+    })
+    result = run_sandbox(base + appendix, frame, timeout_seconds=120)
+    assert result.ok, f"generated script failed sandbox: {result.error} {result.violations}"
+    out = result.output
+    assert float(out["set_time_2026/6/10 2:01"].iloc[0]) == 1.0
+    assert float(out["set_time_2026/6/8 2:01"].iloc[0]) == 0.0
+    assert float(out["set_time_nan"].iloc[0]) == 0.0
+    # 契约列缺失兜底补 0（spotinf 本行有值 → 保留原值）
+    assert float(out["spotinf"].iloc[0]) == 1.0
+    assert "wld1c" in out.columns
+
+
+def test_build_fixation_content_embeds_expansion_and_contract():
+    """build_fixation_content 集成：附录进 feature_script + 完整契约入 content
+    + 生成脚本独立可执行（无前置 S2 脚本时附录自带 transform 兜底）。"""
+    import pandas as pd
+    from types import SimpleNamespace
+
+    from app.services.agent.recipe import build_fixation_content
+    from app.services.agent.sandbox import run_sandbox
+
+    run = SimpleNamespace(
+        id=uuid.uuid4(), target_column="label",
+        guidance_json={"task_type": "supervised"},
+        result_json={},
+    )
+    contract = ["set_time_2026/6/10 2:01", "set_time_nan", "en_per_cur"]
+    content = build_fixation_content(
+        run, {},
+        model_feature_columns=contract,
+        s2_feature_columns=["set_time", "en_per_cur"],
+    )
+    assert "_ENGINE_ONEHOT" in content["feature_script"]
+    assert "def transform(df):" in content["feature_script"]
+    assert content["model_feature_columns"] == contract
+    result = run_sandbox(
+        content["feature_script"], pd.DataFrame({"set_time": [None]}),
+        timeout_seconds=120,
+    )
+    assert result.ok, f"standalone appendix failed sandbox: {result.error}"
+    assert float(result.output["set_time_nan"].iloc[0]) == 1.0
+    assert float(result.output["en_per_cur"].iloc[0]) == 0.0
