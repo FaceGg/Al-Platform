@@ -76,33 +76,33 @@ describe("PromptTemplatesPage", () => {
     expect(screen.getByText("3")).toBeInTheDocument();
   });
 
-  it("renders stage tabs with per-stage counts and Chinese stage tag", async () => {
+  it("renders stage segmented with per-stage counts and Chinese stage tag", async () => {
     render(
       <AntApp>
         <PromptTemplatesPage />
       </AntApp>
     );
-    const tabs = await screen.findByRole("tablist");
-    expect(within(tabs).getByText("全部 (3)")).toBeInTheDocument();
-    expect(within(tabs).getByText("分析 (1)")).toBeInTheDocument();
-    expect(within(tabs).getByText("特征 (1)")).toBeInTheDocument();
-    expect(within(tabs).getByText("建模 (1)")).toBeInTheDocument();
-    expect(within(tabs).getByText("评审 (0)")).toBeInTheDocument();
+    const segmented = await screen.findByText("全部 (3)");
+    expect(segmented).toBeInTheDocument();
+    expect(screen.getByText("分析 (1)")).toBeInTheDocument();
+    expect(screen.getByText("特征 (1)")).toBeInTheDocument();
+    expect(screen.getByText("建模 (1)")).toBeInTheDocument();
+    expect(screen.getByText("评审 (0)")).toBeInTheDocument();
     // 阶段列用共享中文标签而非英文原始值
     expect(await screen.findByText("分析")).toBeInTheDocument();
   });
 
-  it("filters rows by the active stage tab and restores on 全部", async () => {
+  it("filters rows by the active stage segmented and restores on 全部", async () => {
     render(
       <AntApp>
         <PromptTemplatesPage />
       </AntApp>
     );
     await screen.findByText("聚焦扭矩偏差");
-    fireEvent.click(screen.getByRole("tab", { name: "特征 (1)" }));
+    fireEvent.click(screen.getByText("特征 (1)"));
     await waitFor(() => expect(screen.queryByText("聚焦扭矩偏差")).not.toBeInTheDocument());
     expect(screen.getByText("补齐缺失列")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "全部 (3)" }));
+    fireEvent.click(screen.getByText("全部 (3)"));
     await waitFor(() => expect(screen.getByText("聚焦扭矩偏差")).toBeInTheDocument());
     expect(screen.getByText("白名单收敛")).toBeInTheDocument();
   });

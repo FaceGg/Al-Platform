@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Input, message, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from "antd";
+import { Button, Input, message, Modal, Popconfirm, Segmented, Select, Space, Table, Tag } from "antd";
 import { CopyOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { useI18n } from "../i18n";
 import AppLayout from "../components/AppLayout";
@@ -18,9 +18,10 @@ import { formatApiError } from "../api/client";
 /**
  * 提示词模板页（§11.4）：向导中「存为模板」沉淀的提示词在此管理——
  * 与经验库刻意分离（经验=系统蒸馏的客观教训；模板=用户主观意图）。
- * 2026-12-29 用户反馈「按阶段区分，混在一起不便观看」：改 Tabs 分组
- * （全部/分析/特征/建模/评审，带数量），一次拉全量前端过滤；阶段列与
- * 新建弹窗同步改用共享中文阶段标签（此前显示英文原始值）。
+ * 2026-12-29 用户反馈「按阶段区分，混在一起不便观看」：改 Segmented 分栏
+ * （全部/分析/特征/建模/评审，带数量；样式对齐数据管理页分栏），一次拉
+ * 全量前端过滤；阶段列与新建弹窗同步改用共享中文阶段标签（此前显示英文
+ * 原始值）。
  */
 
 const STAGE_TAG_COLORS: Record<string, string> = {
@@ -151,17 +152,19 @@ export default function PromptTemplatesPage() {
           </>
         )}
       />
-      {/* 平台 v2 惯例：内容平铺不套 Card（与审批中心/数据标注等页一致，2026-12-29 用户反馈对齐样式） */}
-      <Tabs
-        activeKey={activeStage || "_all"}
-        onChange={(key) => setActiveStage(key === "_all" ? "" : key)}
-        items={[
-          { key: "_all", label: `${text.tabAll} (${items.length})` },
+      {/* 平台 v2 惯例：内容平铺不套 Card（与审批中心/数据标注等页一致，2026-12-29 用户反馈对齐样式）；
+          阶段切换用 Segmented 分栏（2026-12-29 用户指名对齐数据管理页「常规数据/智能体特征表」样式） */}
+      <Segmented
+        value={activeStage || "_all"}
+        onChange={(value) => setActiveStage(value === "_all" ? "" : (value as string))}
+        options={[
+          { value: "_all", label: `${text.tabAll} (${items.length})` },
           ...PROMPT_STAGES.map((value) => ({
-            key: value,
+            value,
             label: `${promptStageLabel(value, zh)} (${stageCount(value)})`,
           })),
         ]}
+        style={{ marginBottom: 12 }}
       />
       <Table rowKey="id" columns={columns as never} dataSource={visible} loading={loading} pagination={{ pageSize: 10 }} />
       <Modal
