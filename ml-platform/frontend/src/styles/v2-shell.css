@@ -630,26 +630,43 @@ table.v2-table td.tt { color: var(--v2-txt); }
   border: none !important;
   box-shadow: 0 1px 6px rgba(23, 43, 77, .22) !important;
 }
-/* 最高档炫效（2026-12-29 用户需求）：渐变流动 + 圆钮呼吸辉光；
+/* 最高档炫效（2026-12-29 用户需求，二版加强：首版动画太含蓄肉眼难辨）：
+   高对比渐变流动 + 高光扫过（shine sweep）+ 圆钮强呼吸辉光；
    prefers-reduced-motion 用户自动降级为静态粗条。 */
 .ant-slider.chat-thinking-slider--max .ant-slider-tracks {
-  background: linear-gradient(90deg, #1f9d55, #2f9bf5, #7b5cff, #2f9bf5, #1f9d55) !important;
-  background-size: 300% 100% !important;
-  animation: chatThinkingFlow 2.4s linear infinite;
+  background: linear-gradient(90deg, #00c853, #2f9bf5, #b388ff, #2f9bf5, #00c853) !important;
+  background-size: 250% 100% !important;
+  animation: chatThinkingFlow 1.6s linear infinite;
+  position: relative;
+  overflow: hidden;
+}
+.ant-slider.chat-thinking-slider--max .ant-slider-tracks::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 45%;
+  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, .6), transparent);
+  animation: chatThinkingShine 1.8s linear infinite;
 }
 .ant-slider.chat-thinking-slider--max .ant-slider-handle::after {
-  animation: chatThinkingGlow 1.8s ease-in-out infinite;
+  animation: chatThinkingGlow 1.4s ease-in-out infinite;
 }
 @keyframes chatThinkingFlow {
   0% { background-position: 0% 0; }
-  100% { background-position: 300% 0; }
+  100% { background-position: 250% 0; }
+}
+@keyframes chatThinkingShine {
+  0% { left: -45%; }
+  100% { left: 105%; }
 }
 @keyframes chatThinkingGlow {
-  0%, 100% { box-shadow: 0 1px 6px rgba(23, 43, 77, .22), 0 0 6px rgba(47, 155, 245, .35); }
-  50% { box-shadow: 0 1px 6px rgba(23, 43, 77, .22), 0 0 16px rgba(123, 92, 255, .55); }
+  0%, 100% { box-shadow: 0 1px 6px rgba(23, 43, 77, .22), 0 0 10px rgba(47, 155, 245, .5); }
+  50% { box-shadow: 0 1px 6px rgba(23, 43, 77, .22), 0 0 22px rgba(179, 136, 255, .85); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ant-slider.chat-thinking-slider--max .ant-slider-tracks,
+  .ant-slider.chat-thinking-slider--max .ant-slider-tracks::after,
   .ant-slider.chat-thinking-slider--max .ant-slider-handle::after {
     animation: none !important;
   }
