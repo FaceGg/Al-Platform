@@ -43,12 +43,12 @@ class ToolOrchestration:
         self.tool_call = tool_call
 
 
-def _enabled_tools(db: Session) -> set[str]:
-    """管理员停用的工具不进编排目录（与执行层同一份配置）。"""
-    from app.models.platform_option import get_option
+def _enabled_tools(db: Session, user=None) -> set[str]:
+    """管理员停用（全局∪当前角色附加）的工具不进编排目录（与执行层同一份口径）。"""
+    from app.services.chat_tools import disabled_for_role
 
-    disabled = set(get_option(db, "chat_tools_disabled", []) or [])
-    return (set(TOOL_PARAM_SPECS) | set(TOOL_PAGE_GUIDES)) - disabled
+    role = getattr(user, "role", None)
+    return (set(TOOL_PARAM_SPECS) | set(TOOL_PAGE_GUIDES)) - disabled_for_role(db, role)
 
 
 def _routing_prompt(message: str, pending: dict | None) -> str:
@@ -254,7 +254,7 @@ def _normalize_message(message: str) -> str:
 
 def orchestrate(db: Session, *, config, user, message: str, tool_context: dict | None) -> ToolOrchestration:
     """/chat 的工具编排分支。返回 mode=chat 表示未命中工具，走普通对话。"""
-    enabled = _enabled_tools(db)
+    enabled = _enabled_tools(db, user)
     pending = tool_context or {}
 
     # 1) 上一轮是写类确认 → 本轮文字就是确认/取消（不走 LLM，行为确定）

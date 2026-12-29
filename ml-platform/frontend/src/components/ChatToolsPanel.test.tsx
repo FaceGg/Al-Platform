@@ -44,6 +44,20 @@ describe("ChatToolsModal（白名单工具全局启停配置）", () => {
     fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
     await waitFor(() => expect(apiPut).toHaveBeenCalledWith("/chat-tools/config", {
       disabled: ["list_datasets", "offline_api"],
+      role_disabled: {},
+    }));
+  });
+
+  it("round-trips role_disabled without dropping untouched restrictions", async () => {
+    apiGet.mockResolvedValue({
+      data: { tools: TOOLS, role_disabled: { viewer: ["offline_api"] } },
+    });
+    renderModal();
+    await screen.findByText(/查看数据集列表/);
+    fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(apiPut).toHaveBeenCalledWith("/chat-tools/config", {
+      disabled: ["offline_api"],
+      role_disabled: { viewer: ["offline_api"] },
     }));
   });
 

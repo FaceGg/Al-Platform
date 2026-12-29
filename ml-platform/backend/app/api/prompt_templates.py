@@ -13,7 +13,7 @@ from app.models.user import User
 
 router = APIRouter(prefix="/api/prompt-templates", tags=["prompt-templates"])
 
-STAGES = ("analysis", "feature", "modeling", "evaluation")
+STAGES = ("analysis", "feature", "modeling", "evaluation", "chat")
 
 
 class PromptTemplateCreate(BaseModel):

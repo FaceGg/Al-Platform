@@ -28,6 +28,9 @@ READ_TOOLS = {
     "query_loop_status",
     "get_api_call_example",
     "query_recipe_reports",
+    "query_annotation_tasks",
+    "query_drift_reports",
+    "list_models",
     "save_insight",  # 写的是经验沉淀，不是平台资源；仍需确认（16.5）
 }
 WRITE_TOOLS = {
@@ -48,6 +51,9 @@ TOOL_CATALOG: dict[str, dict] = {
     "query_loop_status": {"label": "查询闭环任务状态", "kind": "read"},
     "get_api_call_example": {"label": "获取 API 调用示例", "kind": "read"},
     "query_recipe_reports": {"label": "查询配方报告", "kind": "read"},
+    "query_annotation_tasks": {"label": "查询标注任务", "kind": "read"},
+    "query_drift_reports": {"label": "查询漂移报告", "kind": "read"},
+    "list_models": {"label": "查询模型库", "kind": "read"},
     "save_insight": {"label": "沉淀对话洞察为经验", "kind": "insight"},
     "create_automl_task": {"label": "创建自动建模任务", "kind": "write"},
     "create_loop_task": {"label": "创建闭环任务", "kind": "write"},
@@ -78,6 +84,15 @@ TOOL_PARAM_SPECS: dict[str, dict[str, dict]] = {
     "query_recipe_reports": {
         "recipe": {"required": True, "kind": "recipe", "question": "要查询哪个配方的报告？"},
     },
+    "query_annotation_tasks": {
+        "project": {"required": True, "kind": "project", "question": "要查询哪个项目的标注任务？"},
+    },
+    "query_drift_reports": {
+        "project": {"required": True, "kind": "project", "question": "要查询哪个项目的漂移报告？"},
+    },
+    "list_models": {
+        "project": {"required": True, "kind": "project", "question": "要查询哪个项目的模型库？"},
+    },
     "get_api_call_example": {
         "api": {"required": True, "kind": "api", "question": "要查看哪个 API 的调用示例？"},
     },
@@ -104,6 +119,37 @@ TOOL_PAGE_GUIDES: dict[str, str] = {
 
 class ToolNotInWhitelist(LookupError):
     """Structural boundary: the tool does not exist for the LLM."""
+
+
+# 角色差异化停用（2026-12-29 用户需求「按角色差异化启用」）：全局停用之上按
+# 平台角色附加收紧——角色只能比全局**更严**，不能比全局更宽（安全单向）。
+# 角色集与 schemas/platform_audit 的 PLATFORM_ROLES 同源；admin 不做附加收紧
+# 的强制豁免（配置里可对 admin 附加停用，admin 仍受其约束——显式配置优先）。
+PLATFORM_TOOL_ROLES = ("admin", "engineer", "operator", "viewer", "quality")
+
+
+def role_disabled_map(db: Session) -> dict[str, list[str]]:
+    """按角色附加停用表（platform_option 存 {role: [tool,...]}，坏键容错）。"""
+    from app.models.platform_option import get_option
+
+    raw = get_option(db, "chat_tools_role_disabled", {}) or {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(role): [str(tool) for tool in tools if tool]
+        for role, tools in raw.items()
+        if isinstance(tools, list)
+    }
+
+
+def disabled_for_role(db: Session, role: str | None) -> set[str]:
+    """某角色实际被停用的工具集 = 全局停用 ∪ 该角色附加停用。"""
+    from app.models.platform_option import get_option
+
+    disabled = set(get_option(db, "chat_tools_disabled", []) or [])
+    if role:
+        disabled |= set(role_disabled_map(db).get(str(role), []))
+    return disabled
 
 
 class ToolConfirmationRequired(PermissionError):
@@ -167,6 +213,9 @@ def execute_tool(
     registry.setdefault("preview_dataset", _preview_dataset)
     registry.setdefault("query_training_status", _query_training_status)
     registry.setdefault("query_loop_status", _query_loop_status)
+    registry.setdefault("query_annotation_tasks", _query_annotation_tasks)
+    registry.setdefault("query_drift_reports", _query_drift_reports)
+    registry.setdefault("list_models", _list_models)
     registry.setdefault("create_recipe_task", _create_recipe_task)
     registry.setdefault("offline_api", _offline_api)
     handler = registry.get(tool)
@@ -426,6 +475,88 @@ def _query_loop_status(db, user, params):
             ],
         })
     return {"items": items, "total": len(items)}
+
+
+def _query_annotation_tasks(db, user, params):
+    """项目标注任务状态（通用标注任务：名称/模式/状态/轮次）。"""
+    from app.models.platform_models import GenericAnnotationTask
+
+    tasks = (
+        db.query(GenericAnnotationTask)
+        .filter(GenericAnnotationTask.project_id == UUID(str(params["project_id"])))
+        .order_by(GenericAnnotationTask.created_at.desc())
+        .limit(8)
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "id": str(t.id),
+                "name": t.name,
+                "mode": t.mode,
+                "status": t.status,
+                "task_revision": t.task_revision,
+                "created_at": t.created_at.isoformat() if t.created_at else None,
+            }
+            for t in tasks
+        ],
+        "total": len(tasks),
+    }
+
+
+def _query_drift_reports(db, user, params):
+    """项目漂移报告（最新若干条：级别/样本数/触发次数/最近确认）。"""
+    from app.models.drift import DriftReport
+
+    reports = (
+        db.query(DriftReport)
+        .filter(DriftReport.project_id == UUID(str(params["project_id"])))
+        .order_by(DriftReport.created_at.desc())
+        .limit(8)
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "id": str(r.id),
+                "level": r.level,
+                "sample_count": r.sample_count,
+                "occurrence_count": r.occurrence_count,
+                "last_seen_at": r.last_seen_at.isoformat() if r.last_seen_at else None,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in reports
+        ],
+        "total": len(reports),
+    }
+
+
+def _list_models(db, user, params):
+    """项目模型库（最新若干条：名称/版本/框架/状态/指标摘要）。"""
+    from app.models.model_library import ModelLibrary
+
+    models = (
+        db.query(ModelLibrary)
+        .filter(ModelLibrary.project_id == UUID(str(params["project_id"])))
+        .order_by(ModelLibrary.created_at.desc())
+        .limit(8)
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "id": str(m.id),
+                "name": m.name,
+                "version": m.version,
+                "framework": m.framework,
+                "status": m.status,
+                "metrics": m.metrics or {},
+                "created_at": m.created_at.isoformat() if m.created_at else None,
+            }
+            for m in models
+        ],
+        "total": len(models),
+    }
 
 
 def _create_recipe_task(db, user, params):

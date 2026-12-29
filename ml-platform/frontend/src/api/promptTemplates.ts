@@ -36,15 +36,17 @@ export async function usePromptTemplate(id: string): Promise<PromptTemplate> {
   return response.data;
 }
 
-export const PROMPT_STAGES = ["analysis", "feature", "modeling", "evaluation"] as const;
+export const PROMPT_STAGES = ["analysis", "feature", "modeling", "evaluation", "chat"] as const;
 
-/** 四阶段中英标签唯一来源：模板页 Tabs/阶段列/新建弹窗与向导模板控件共用，
- * 避免「存为模板」沉淀的阶段名与页面展示两处各写一份。 */
+/** 五阶段中英标签唯一来源：模板页分栏/阶段列/新建弹窗、向导模板控件与
+ * AI 对话系统提示词快选共用，避免「存为模板」沉淀的阶段名与页面展示
+ * 两处各写一份。chat=对话人设（AI 对话系统提示词，2026-12-29 新增）。 */
 export const PROMPT_STAGE_LABELS: Record<string, { zh: string; en: string }> = {
   analysis: { zh: "分析", en: "Analysis" },
   feature: { zh: "特征", en: "Feature" },
   modeling: { zh: "建模", en: "Modeling" },
   evaluation: { zh: "评审", en: "Review" },
+  chat: { zh: "对话人设", en: "Chat persona" },
 };
 
 export function promptStageLabel(stage: string, zh: boolean): string {

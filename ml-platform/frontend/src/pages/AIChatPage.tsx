@@ -12,6 +12,12 @@ import PageHeading from "../components/PageHeading";
 import ChatToolsModal from "../components/ChatToolsPanel";
 import apiClient from "../api/client";
 import { listSkills } from "../api/agentSkills";
+import {
+  type PromptTemplate,
+  createPromptTemplate,
+  listPromptTemplates,
+  usePromptTemplate,
+} from "../api/promptTemplates";
 import { useI18n } from "../i18n";
 import { effectiveModelConfig, fmtContextTokens, INPUT_TYPE_LABELS } from "../utils/llmModelConfig";
 
@@ -124,6 +130,9 @@ export default function AIChatPage() {
     // 旧版缺省文案视为未自定义（2026-12-08 去领域词迁移）：一并清空
     return saved === "你是汽车焊接制造领域的智能助手。" ? "" : (saved ?? "");
   });
+  // 对话人设模板（2026-12-29 用户需求）：系统提示词弹窗「从模板选择/存为模板」，
+  // 与建模向导模板同库不同阶段（stage=chat），使用计数同口径
+  const [chatTemplates, setChatTemplates] = useState<PromptTemplate[]>([]);
   const [temperature] = useState(() => Number(localStorage.getItem("chat.temperature") || "0.7"));
   const [kbId, setKbId] = useState(() => localStorage.getItem("chat.kbId") || "");
   const [kbs, setKbs] = useState<any[]>([]);
@@ -170,6 +179,43 @@ export default function AIChatPage() {
 
   const fetchKbs = () => {
     apiClient.get("/knowledge/bases").then(r => setKbs(Array.isArray(r.data) ? r.data : [])).catch(() => setKbs([]));
+  };
+
+  // 对话人设模板：弹窗打开时拉取（stage=chat），保存/使用后刷新
+  const fetchChatTemplates = () => {
+    listPromptTemplates({ stage: "chat" })
+      .then((items) => setChatTemplates(Array.isArray(items) ? items : []))
+      .catch(() => setChatTemplates([]));
+  };
+
+  useEffect(() => {
+    if (modal === "prompt") fetchChatTemplates();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modal]);
+
+  const pickChatTemplate = async (templateId: string) => {
+    const template = chatTemplates.find((item) => item.id === templateId);
+    if (!template) return;
+    setSystemPrompt(template.content);
+    // 与向导模板同口径：选中即计使用次数（失败不阻断回填）
+    try {
+      await usePromptTemplate(template.id);
+    } catch {
+      // 计数失败仅本地不刷新，回填已生效
+    }
+    antdMessage.success(zh ? "已填入模板内容（计入使用次数）" : "Template filled (usage counted)");
+  };
+
+  const saveChatTemplate = async () => {
+    if (!systemPrompt.trim()) return;
+    try {
+      const name = `${zh ? "对话人设模板" : "Chat persona"} ${new Date().toISOString().slice(5, 16).replace("T", " ")}`;
+      await createPromptTemplate({ name, stage: "chat", content: systemPrompt.trim() });
+      antdMessage.success(zh ? "已存为对话人设模板" : "Saved as chat persona template");
+      fetchChatTemplates();
+    } catch (error) {
+      antdMessage.error(zh ? "保存模板失败" : "Failed to save template");
+    }
   };
 
   // 技能选择持久化：生效的技能与自动匹配开关一并写入（与知识库、系统提示词同一做法）。
@@ -1165,7 +1211,7 @@ export default function AIChatPage() {
         />
         <Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 10 }}>{text.knowledgeBaseHint}</Text>
       </Modal>
-      {/* 系统提示词弹窗（每轮注入的角色设定） */}
+      {/* 系统提示词弹窗（每轮注入的角色设定；2026-12-29 起支持从「对话人设」模板快选/沉淀） */}
       <Modal
         title={text.systemPrompt}
         open={modal === "prompt"}
@@ -1174,9 +1220,27 @@ export default function AIChatPage() {
         onOk={() => { localStorage.setItem("chat.systemPrompt", systemPrompt); setModal(null); }}
         width={520}
       >
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+          <Select
+            style={{ minWidth: 240 }}
+            placeholder={zh ? "从模板选择（对话人设）" : "Pick a persona template"}
+            onChange={(value) => void pickChatTemplate(value as string)}
+            options={chatTemplates.map((item) => ({
+              value: item.id,
+              label: `${item.name} · ${zh ? "用" : "used "}${item.usage_count}${zh ? "次" : ""}`,
+            }))}
+            notFoundContent={zh ? "暂无对话人设模板——写好提示词后点「存为模板」沉淀" : "No persona templates yet — save one below"}
+          />
+          <Button
+            disabled={!systemPrompt.trim()}
+            onClick={() => void saveChatTemplate()}
+          >
+            {zh ? "存为模板" : "Save as template"}
+          </Button>
+        </div>
         <Input.TextArea autoComplete="off" value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} rows={6} />
         <Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 10 }}>
-          {zh ? "每轮对话开头注入的角色设定；保存后下次发送生效。" : "Injected at the start of every turn; applies from the next message."}
+          {zh ? "每轮对话开头注入的角色设定；保存后下次发送生效。模板沉淀在「智能体中心 / 提示词模板」的「对话人设」分组。" : "Injected at the start of every turn; applies from the next message. Saved templates live under Chat persona in Prompt Templates."}
         </Text>
       </Modal>
       {/* 技能弹窗（2026-12-15 运行时接入）：选用已安装技能 + 自动匹配开关。

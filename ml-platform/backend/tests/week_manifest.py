@@ -349,6 +349,7 @@ PHASE_TEST_MODULES: dict[str, list[str]] = {
     "p6": [
         "test_kb_bindings",
         "test_chat_tools",
+        "test_chat_tools_expansion",
         "test_chat_tool_orchestrator",
         "test_chat_stream2",
         "test_chat_sessions_pin",

@@ -29,6 +29,7 @@ const STAGE_TAG_COLORS: Record<string, string> = {
   feature: "green",
   modeling: "orange",
   evaluation: "purple",
+  chat: "cyan",
 };
 
 export default function PromptTemplatesPage() {
