@@ -599,3 +599,16 @@ table.v2-table td.tt { color: var(--v2-txt); }
   transition: border-color .15s, box-shadow .15s;
 }
 .llm-tpl-card:hover { border-color: var(--v2-blue); box-shadow: 0 0 0 2px rgba(47, 155, 245, .15); }
+
+/* AI 对话·思考强度滑条（用户反馈手柄圆心没落到粗渐变条中心，2026-12-29）：
+   antd 样式表按 4px 默认轨道计算手柄纵向位置，rail 加粗后三心错位——
+   容器定高 20px（手柄直径），条带 10px 显式 top 5px，手柄 top 0，三心必齐。
+   注意：该滑条在 Popover 弹层里（body 门户，无 .v2-shell 祖先），选择器不能带
+   .v2-shell 前缀；antd cssinjs 运行时注入可能晚于本表，几何声明用 !important 定死。 */
+.ant-slider.chat-thinking-slider { height: 20px !important; }
+.ant-slider.chat-thinking-slider .ant-slider-rail,
+.ant-slider.chat-thinking-slider .ant-slider-tracks,
+.ant-slider.chat-thinking-slider .ant-slider-track {
+  height: 10px !important; top: 5px !important; border-radius: 5px !important;
+}
+.ant-slider.chat-thinking-slider .ant-slider-handle { top: 0 !important; }

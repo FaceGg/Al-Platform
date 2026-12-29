@@ -1049,14 +1049,22 @@ export default function AIChatPage() {
                                 <b style={{ fontSize: 12.5, color: "var(--v2-txt)" }}>{levels[ti]?.label}</b>
                               </div>
                               <Slider
+                                className="chat-thinking-slider"
                                 min={0} max={Math.max(0, levels.length - 1)} step={1} value={ti}
                                 onChange={(v) => setThinkingLevel(levels[v]?.value ?? "off")}
                                 tooltip={{ open: false }}
-                                trackStyle={{ background: "linear-gradient(90deg, #1f9d55, #2f9bf5)", height: 10, borderRadius: 5 }}
+                                // 圆心对齐（2026-12-29 用户反馈「圆心没落到思考条中心」）：antd 样式表
+                                // 按 4px 默认轨道算手柄纵向位置，rail 加粗到 10px 后三心错位（实测
+                                // rail 499/track 496/handle 501）。几何在 v2-shell.css 的
+                                // .chat-thinking-slider 显式定死（容器 20px、条带 10px top 5px、
+                                // 手柄 top 0），渐变与阴影仍走 inline。
+                                styles={{
+                                  tracks: { background: "linear-gradient(90deg, #1f9d55, #2f9bf5)" },
+                                  handle: { boxShadow: "none" },
+                                }}
                                 // handle 不涂底色：antd v5 的 handle 容器是 20x20 矩形
                                 // （圆点在其 ::after 上），涂白会露白块（2026-12-08 用户反馈）
                                 handleStyle={{ width: 20, height: 20, boxShadow: "none" }}
-                                styles={{ handle: { boxShadow: "none" }, tracks: { background: "linear-gradient(90deg, #1f9d55, #2f9bf5)" } }}
                               />
                             </div>
                           </div>

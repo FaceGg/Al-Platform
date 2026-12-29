@@ -256,3 +256,12 @@
   模板按钮居右（按钮自 PageHeading actions 移入），表格面板紧随其下；Segmented 字号 14→15。
   测试：页面 6 过+全量 805 过+tsc 零错；部署后活体截图确认工具条一体（分栏+按钮同容器、
   computed font 15px）。
+- **2026-12-29 AI 对话思考强度滑条圆心对齐（用户反馈「圆形调节按钮圆心没落到思考条中心」）**：
+  实测定位根因——antd Slider 样式表按 4px 默认轨道计算手柄纵向位置，此前只把渐变条加粗到
+  10px（styles.tracks），rail 仍 4px、遗留 .ant-slider-track 4px、手柄圆心三值错位（rail
+  504/track 507/handle 509）。根修=新增 `.chat-thinking-slider` 类，v2-shell.css 显式定几何
+  （容器 20px=手柄直径、rail/tracks/track 10px top 5px、handle top 0，!important 压过 antd
+  cssinjs 运行时注入；**该滑条在 Popover 弹层 body 门户渲染，无 .v2-shell 祖先——选择器不可
+  带 .v2-shell 前缀**，首版踩坑实测不命中）。渐变与手柄阴影仍走 inline。验证：AIChatPage
+  15 过+tsc 零错+全量 805（改动前基线）；部署后活体三心实测 rail=tracks=handle=492.0
+  完全对齐（截图确认）。
