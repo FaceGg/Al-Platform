@@ -138,34 +138,45 @@ export default function PromptTemplatesPage() {
 
   return (
     <AppLayout>
-      <PageHeading
-        section="agent"
-        navKey="prompt_templates"
-        actions={(
-          <>
-            <Button icon={<ReloadOutlined />} onClick={load}>
-              {text.refresh}
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
-              {text.create}
-            </Button>
-          </>
-        )}
-      />
+      <PageHeading section="agent" navKey="prompt_templates" />
       {/* 平台 v2 惯例：内容平铺不套 Card（与审批中心/数据标注等页一致，2026-12-29 用户反馈对齐样式）；
-          阶段切换用 Segmented 分栏（2026-12-29 用户指名对齐数据管理页「常规数据/智能体特征表」样式） */}
-      <Segmented
-        value={activeStage || "_all"}
-        onChange={(value) => setActiveStage(value === "_all" ? "" : (value as string))}
-        options={[
-          { value: "_all", label: `${text.tabAll} (${items.length})` },
-          ...PROMPT_STAGES.map((value) => ({
-            value,
-            label: `${promptStageLabel(value, zh)} (${stageCount(value)})`,
-          })),
-        ]}
-        style={{ marginBottom: 12 }}
-      />
+          阶段切换用 Segmented 分栏（2026-12-29 用户指名对齐数据管理页「常规数据/智能体特征表」样式）；
+          分栏与操作按钮同置一条工具条不分离、再接表格面板（2026-12-29 用户反馈「不要和下面的
+          表格分离」「字体大一点」），布局同数据管理页工具条。 */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap",
+          border: "1px solid var(--v2-line)",
+          borderRadius: 12,
+          padding: "10px 12px",
+          marginBottom: 14,
+        }}
+      >
+        <Segmented
+          value={activeStage || "_all"}
+          onChange={(value) => setActiveStage(value === "_all" ? "" : (value as string))}
+          options={[
+            { value: "_all", label: `${text.tabAll} (${items.length})` },
+            ...PROMPT_STAGES.map((value) => ({
+              value,
+              label: `${promptStageLabel(value, zh)} (${stageCount(value)})`,
+            })),
+          ]}
+          style={{ fontSize: 15 }}
+        />
+        <Space wrap>
+          <Button icon={<ReloadOutlined />} onClick={load}>
+            {text.refresh}
+          </Button>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
+            {text.create}
+          </Button>
+        </Space>
+      </div>
       <Table rowKey="id" columns={columns as never} dataSource={visible} loading={loading} pagination={{ pageSize: 10 }} />
       <Modal
         title={text.create}
