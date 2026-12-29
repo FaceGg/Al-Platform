@@ -301,3 +301,23 @@
   - **手册**：智能体中心手册 §6.2（工具条五阶段分栏）+§6.3（系统提示词模板快选/存为模板+
     白名单角色附加禁用与新工具）重写，docx 重导（四锚点校验 HIT）；帮助中心评估：提及均为
     菜单级/建模算法白名单，无本批 UI 描述，不改章。
+- **2026-12-29 「启动并服务化」验收后无动作根修（用户报障任务 b3e40686 验收通过但未自动服务化）**：
+  实测定位=runner `_auto_servitize_if_requested` 三处引用不存在的 `self.dataset_frame`
+  （正确属性 `self.frame`；2a9a9501 补 smoke_row 生产方时引入即坏）→ 验收后固化在
+  `create_recipe` 参数求值时 AttributeError 被吞进 `result_json.auto_servitize.error`
+  （文案 "auto_servitize_failed (see backend log)"），**配方从未固化**、服务化无从续起；
+  无测试覆盖该路径故带病存活。根修=属性名三处改正+新增回归测试
+  `test_auto_servitize_fixates_recipe_on_acceptance`（accepted+auto_servitize 全链：
+  断言配方固化/无 error/无部署项目 servitize=pending_no_deployment——旧行为该测试必红）。
+  runner 26 过；runner.py 已 cp 四容器+重启。
+- **2026-12-29 任务 b3e40686 恢复与自动服务化链深水区发现**：fixate API 补固化（配方
+  1e62a6aa v1，content 含 feature_script 2073 字符+smoke_row 87 列）。绑旧演示部署
+  （290b33f9 多要素融合，11-20 建）冒烟失败——缺 cur_mean 族列=旧模型特征，与新配方脚本
+  产物（en_per_cur/wres_ron 等）不匹配 → 绑旧部署语义本就不成立。改 **s3 直接部署本次
+  冠军**（cast-deployment mode=s3：新部署 5e2a6085 running、模型 agent-s3-* 已注册）→
+  冒烟仍失败——缺 `set_time_* one-hot/spotinf/weldgun/tdressset` 列=**S3 引擎训练期内部
+  类别展开未进配方脚本**（S2 脚本只含行内变换；优化报告重要性第 1 位即 set_time one-hot，
+  属已登记的泄漏隐患）。**登记开放项：fixation 应捕获引擎侧类别展开进脚本/特征契约**，
+  否则带类别展开模型的自动服务化冒烟必挂（本批不做系统性改造）。恢复走 **mode=engine
+  引擎重铸**（按配方契约重训，模型列=脚本列，job 8bf7a576 max_trials=10 进行中），
+  铸成后绑服务化草稿；重训模型≠S4 评审那只（口径如实告知用户）。

@@ -708,11 +708,11 @@ class AgentRunner:
                 # 目标列取值 → target_semantics（auto_servitize 起草推导报错类的输入）
                 target_values: list = []
                 try:
-                    if self.dataset_frame is not None and self.run.target_column in getattr(
-                        self.dataset_frame, "columns", [],
+                    if self.frame is not None and self.run.target_column in getattr(
+                        self.frame, "columns", [],
                     ):
                         target_values = [
-                            value for value in self.dataset_frame[self.run.target_column].dropna().unique()
+                            value for value in self.frame[self.run.target_column].dropna().unique()
                         ]
                 except Exception:  # noqa: BLE001 - 取值失败不阻断固化
                     target_values = []
@@ -723,7 +723,7 @@ class AgentRunner:
                     name=name,
                     content=build_fixation_content(
                         self.run, self.memory,
-                        smoke_row=smoke_row_from_frame(self.dataset_frame),
+                        smoke_row=smoke_row_from_frame(self.frame),
                         target_values=target_values,
                     ),
                     change_note="auto-fixated on acceptance (auto_servitize)",

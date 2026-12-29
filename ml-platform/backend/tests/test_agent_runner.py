@@ -199,6 +199,48 @@ class TestAgentRunner(RunnerHarness, unittest.TestCase):
             str((champion_artifact.metadata_ or {}).get("feature_script") or ""),
         )
 
+    def test_auto_servitize_fixates_recipe_on_acceptance(self):
+        """「启动并服务化」回归（任务 b3e40686 实测）：验收通过后自动固化配方。
+
+        曾因 runner 方法引用不存在的 self.dataset_frame（正确属性=self.frame，
+        2a9a9501 引入即坏）在固化前 AttributeError 被吞进
+        result_json.auto_servitize.error——配方从未固化、服务化无从续起。
+        新项目无 running 部署 → 固化到配方为止，servitize=pending_no_deployment。
+        """
+        from app.models.project import Project
+        from app.models.recipe import PipelineRecipe
+
+        def fake_s1(db, **kwargs):
+            return _REPORT, None, {"total_tokens": 100}
+
+        with SessionLocal() as db:
+            project = Project(name="runner-servitize-" + uuid4().hex[:6], owner_id=None)
+            db.add(project)
+            db.commit()
+            project_id = uuid.UUID(str(project.id))
+
+        runner, db, run_id = self.build(
+            {
+                "run_s1": fake_s1,
+                "run_s2": lambda db, **kw: (_SCRIPT_OK, None, {"total_tokens": 100}),
+                "run_s4": lambda db, **kw: (_verdict("pass"), None, {"total_tokens": 100}),
+            },
+            run_kwargs={"project_id": project_id},
+            guidance={"auto_servitize": True},
+        )
+        result = runner.run_to_completion()
+        self.assertEqual(result.status, "accepted")
+
+        note = (result.result_json or {}).get("auto_servitize") or {}
+        self.assertIsNone(note.get("error"), f"auto servitize failed: {note}")
+        self.assertTrue(note.get("recipe_fixated"), f"recipe not fixated: {note}")
+        recipe_id = note.get("recipe_id")
+        self.assertTrue(recipe_id, "recipe_id missing from auto_servitize note")
+        recipe = db.get(PipelineRecipe, uuid.UUID(str(recipe_id)))
+        self.assertIsNotNone(recipe)
+        # 无既有 running 部署 → 按设计固化到配方为止
+        self.assertEqual(note.get("servitize"), "pending_no_deployment")
+
     def test_s3_feature_table_persisted_as_dataset_artifact(self):
         """特征表工件（可追溯性，2026-12-01）：S2 特征工程表落盘为 dataset。
 
