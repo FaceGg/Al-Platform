@@ -630,3 +630,27 @@ table.v2-table td.tt { color: var(--v2-txt); }
   border: none !important;
   box-shadow: 0 1px 6px rgba(23, 43, 77, .22) !important;
 }
+/* 最高档炫效（2026-12-29 用户需求）：渐变流动 + 圆钮呼吸辉光；
+   prefers-reduced-motion 用户自动降级为静态粗条。 */
+.ant-slider.chat-thinking-slider--max .ant-slider-tracks {
+  background: linear-gradient(90deg, #1f9d55, #2f9bf5, #7b5cff, #2f9bf5, #1f9d55) !important;
+  background-size: 300% 100% !important;
+  animation: chatThinkingFlow 2.4s linear infinite;
+}
+.ant-slider.chat-thinking-slider--max .ant-slider-handle::after {
+  animation: chatThinkingGlow 1.8s ease-in-out infinite;
+}
+@keyframes chatThinkingFlow {
+  0% { background-position: 0% 0; }
+  100% { background-position: 300% 0; }
+}
+@keyframes chatThinkingGlow {
+  0%, 100% { box-shadow: 0 1px 6px rgba(23, 43, 77, .22), 0 0 6px rgba(47, 155, 245, .35); }
+  50% { box-shadow: 0 1px 6px rgba(23, 43, 77, .22), 0 0 16px rgba(123, 92, 255, .55); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ant-slider.chat-thinking-slider--max .ant-slider-tracks,
+  .ant-slider.chat-thinking-slider--max .ant-slider-handle::after {
+    animation: none !important;
+  }
+}

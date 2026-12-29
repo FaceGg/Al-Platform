@@ -1095,7 +1095,12 @@ export default function AIChatPage() {
                                 <b style={{ fontSize: 12.5, color: "var(--v2-txt)" }}>{levels[ti]?.label}</b>
                               </div>
                               <Slider
-                                className="chat-thinking-slider"
+                                className={
+                                  "chat-thinking-slider"
+                                  + (ti >= levels.length - 1 && levels.length > 1
+                                    ? " chat-thinking-slider--max"
+                                    : "")
+                                }
                                 min={0} max={Math.max(0, levels.length - 1)} step={1} value={ti}
                                 onChange={(v) => setThinkingLevel(levels[v]?.value ?? "off")}
                                 tooltip={{ open: false }}

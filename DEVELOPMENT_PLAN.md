@@ -343,3 +343,10 @@
   圆心=条带中心（活体实测 delta=0）；白钮改**只染 ::after**（30px 圆、无边框、浅投影）——
   容器涂白会在矩形上露白块（2026-12-08 注记的坑以更大尺寸重现，首版即踩）；渐变保持 inline
   绿→蓝。tsc 零错+AIChatPage 15 过；前端 cp+commit 部署后截图确认与参考图同构。
+- **2026-12-29 思考强度最高档炫效（用户追问「开到最高有炫酷特效吗」）**：Slider className
+  按档位动态加 `chat-thinking-slider--max`（=最大档且档位数>1）；CSS 双动画——渐变流动
+  （五段渐变 background-position 循环 chatThinkingFlow 2.4s）+ 圆钮呼吸辉光（紫蓝光晕
+  chatThinkingGlow 1.8s）；`prefers-reduced-motion` 用户自动降级静态粗条（可访问性）。
+  活体：最高档类挂载+双动画 computedStyle 实测生效（tracks=chatThinkingFlow/
+  knob=chatThinkingGlow），截图确认；非最高档无动画（动态类按档位挂卸）。tsc 零错+
+  AIChatPage 15 过。
