@@ -637,7 +637,10 @@ table.v2-table td.tt { color: var(--v2-txt); }
   background: linear-gradient(90deg, #00c853, #2f9bf5, #b388ff, #2f9bf5, #00c853) !important;
   background-size: 250% 100% !important;
   animation: chatThinkingFlow 1.6s linear infinite;
-  position: relative;
+  /* 必须保住 antd 的 absolute 定位（内联 left/width 锚定填充段）——
+     改 relative 会脱锚下垂、视觉只剩底部一条（2026-12-29 用户实测踩坑）；
+     shine 扫光的 ::after 用该元素的 absolute 定位上下文即可。 */
+  position: absolute !important;
   overflow: hidden;
 }
 .ant-slider.chat-thinking-slider--max .ant-slider-tracks::after {
