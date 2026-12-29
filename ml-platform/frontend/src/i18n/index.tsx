@@ -170,6 +170,7 @@ const ZH = {
     colName: "名称", colStage: "阶段", colContent: "内容", colUsage: "使用次数",
     colActions: "操作", copyFailFallback: "请手动复制模板内容",
     namePlaceholder: "模板名称", contentPlaceholder: "提示词内容",
+    tabAll: "全部",
   },
   llm: {
     title: "大模型管理",
@@ -1111,6 +1112,7 @@ const EN: Record<string, any> = {
     colName: "Name", colStage: "Stage", colContent: "Content", colUsage: "Used",
     colActions: "Actions", copyFailFallback: "Copy manually please",
     namePlaceholder: "Template name", contentPlaceholder: "Prompt content",
+    tabAll: "All",
   },
   kbcenter: {
     title: "Retrieval Bindings", refresh: "Refresh", loadFailed: "Load failed", updateFailed: "Update failed", addBinding: "Add binding",

@@ -2,15 +2,9 @@ import { useEffect, useState } from "react";
 import {
   createPromptTemplate,
   listPromptTemplates,
+  promptStageLabel,
   usePromptTemplate,
 } from "../api/promptTemplates";
-
-const STAGE_LABELS: Record<string, { zh: string; en: string }> = {
-  analysis: { zh: "分析", en: "Analysis" },
-  feature: { zh: "特征", en: "Feature" },
-  modeling: { zh: "建模", en: "Modeling" },
-  evaluation: { zh: "评审", en: "Review" },
-};
 
 interface TemplateItem {
   id: string;
@@ -37,7 +31,7 @@ export default function PromptTemplateControl({ stage, zh, value, onChange }: {
       .catch(() => setTemplates([]));
   }, [stage]);
 
-  const stageLabel = STAGE_LABELS[stage]?.[zh ? "zh" : "en"] ?? stage;
+  const stageLabel = promptStageLabel(stage, zh);
   const hint = templates.length === 0
     ? (zh ? `暂无${stageLabel}模板——写好后点「存为模板」沉淀` : `No ${stageLabel} template yet — save one below`)
     : (zh ? "从模板选择（回填后可再编辑，并计入使用次数）" : "Pick a template (fills the prompt, counts usage)");

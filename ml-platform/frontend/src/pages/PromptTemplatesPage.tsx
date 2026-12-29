@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Button, Card, Input, message, Modal, Popconfirm, Select, Space, Table, Tag } from "antd";
+import { useEffect, useMemo, useState } from "react";
+import { Button, Card, Input, message, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from "antd";
 import { CopyOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { useI18n } from "../i18n";
 import AppLayout from "../components/AppLayout";
@@ -10,6 +10,7 @@ import {
   createPromptTemplate,
   deletePromptTemplate,
   listPromptTemplates,
+  promptStageLabel,
   usePromptTemplate,
 } from "../api/promptTemplates";
 import { formatApiError } from "../api/client";
@@ -17,14 +18,25 @@ import { formatApiError } from "../api/client";
 /**
  * 提示词模板页（§11.4）：向导中「存为模板」沉淀的提示词在此管理——
  * 与经验库刻意分离（经验=系统蒸馏的客观教训；模板=用户主观意图）。
+ * 2026-12-29 用户反馈「按阶段区分，混在一起不便观看」：改 Tabs 分组
+ * （全部/分析/特征/建模/评审，带数量），一次拉全量前端过滤；阶段列与
+ * 新建弹窗同步改用共享中文阶段标签（此前显示英文原始值）。
  */
 
+const STAGE_TAG_COLORS: Record<string, string> = {
+  analysis: "blue",
+  feature: "green",
+  modeling: "orange",
+  evaluation: "purple",
+};
+
 export default function PromptTemplatesPage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const zh = lang === "zh";
   const text = t.ptpl;
   const [items, setItems] = useState<PromptTemplate[]>([]);
   const [loading, setLoading] = useState(false);
-  const [stageFilter, setStageFilter] = useState<string | undefined>(undefined);
+  const [activeStage, setActiveStage] = useState<string>("");
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
@@ -33,13 +45,21 @@ export default function PromptTemplatesPage() {
 
   const load = () => {
     setLoading(true);
-    listPromptTemplates(stageFilter ? { stage: stageFilter } : undefined)
-      .then(setItems)
+    // 全量拉取前端按 Tab 过滤：Tab 上能显示各阶段数量，且切 Tab 零请求。
+    listPromptTemplates()
+      .then((all) => setItems(Array.isArray(all) ? all : []))
       .catch((error) => message.error(formatApiError(error, text.loadFailed)))
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, [stageFilter]);
+  useEffect(load, []);
+
+  const visible = useMemo(
+    () => (activeStage ? items.filter((item) => item.stage === activeStage) : items),
+    [items, activeStage],
+  );
+
+  const stageCount = (value: string) => items.filter((item) => item.stage === value).length;
 
   const submit = async () => {
     if (!name.trim() || !content.trim()) return;
@@ -88,7 +108,8 @@ export default function PromptTemplatesPage() {
     {
       title: text.colStage,
       dataIndex: "stage",
-      render: (value: string) => <Tag>{value}</Tag>,
+      width: 110,
+      render: (value: string) => <Tag color={STAGE_TAG_COLORS[value] ?? "default"}>{promptStageLabel(value, zh)}</Tag>,
     },
     {
       title: text.colContent,
@@ -121,14 +142,6 @@ export default function PromptTemplatesPage() {
         navKey="prompt_templates"
         actions={(
           <>
-            <Select
-              allowClear
-              placeholder={text.colStage}
-              style={{ width: 140 }}
-              value={stageFilter}
-              onChange={setStageFilter}
-              options={PROMPT_STAGES.map((value) => ({ value, label: value }))}
-            />
             <Button icon={<ReloadOutlined />} onClick={load}>
               {text.refresh}
             </Button>
@@ -139,7 +152,18 @@ export default function PromptTemplatesPage() {
         )}
       />
       <Card>
-        <Table rowKey="id" columns={columns as never} dataSource={items} loading={loading} pagination={{ pageSize: 10 }} />
+        <Tabs
+          activeKey={activeStage || "_all"}
+          onChange={(key) => setActiveStage(key === "_all" ? "" : key)}
+          items={[
+            { key: "_all", label: `${text.tabAll} (${items.length})` },
+            ...PROMPT_STAGES.map((value) => ({
+              key: value,
+              label: `${promptStageLabel(value, zh)} (${stageCount(value)})`,
+            })),
+          ]}
+        />
+        <Table rowKey="id" columns={columns as never} dataSource={visible} loading={loading} pagination={{ pageSize: 10 }} />
       </Card>
       <Modal
         title={text.create}
@@ -156,7 +180,7 @@ export default function PromptTemplatesPage() {
             style={{ width: "100%" }}
             value={stage}
             onChange={setStage}
-            options={PROMPT_STAGES.map((value) => ({ value, label: value }))}
+            options={PROMPT_STAGES.map((value) => ({ value, label: promptStageLabel(value, zh) }))}
           />
           <Input.TextArea
             rows={4}
