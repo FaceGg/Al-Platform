@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Card, Input, message, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from "antd";
+import { Button, Input, message, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from "antd";
 import { CopyOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { useI18n } from "../i18n";
 import AppLayout from "../components/AppLayout";
@@ -151,20 +151,19 @@ export default function PromptTemplatesPage() {
           </>
         )}
       />
-      <Card>
-        <Tabs
-          activeKey={activeStage || "_all"}
-          onChange={(key) => setActiveStage(key === "_all" ? "" : key)}
-          items={[
-            { key: "_all", label: `${text.tabAll} (${items.length})` },
-            ...PROMPT_STAGES.map((value) => ({
-              key: value,
-              label: `${promptStageLabel(value, zh)} (${stageCount(value)})`,
-            })),
-          ]}
-        />
-        <Table rowKey="id" columns={columns as never} dataSource={visible} loading={loading} pagination={{ pageSize: 10 }} />
-      </Card>
+      {/* 平台 v2 惯例：内容平铺不套 Card（与审批中心/数据标注等页一致，2026-12-29 用户反馈对齐样式） */}
+      <Tabs
+        activeKey={activeStage || "_all"}
+        onChange={(key) => setActiveStage(key === "_all" ? "" : key)}
+        items={[
+          { key: "_all", label: `${text.tabAll} (${items.length})` },
+          ...PROMPT_STAGES.map((value) => ({
+            key: value,
+            label: `${promptStageLabel(value, zh)} (${stageCount(value)})`,
+          })),
+        ]}
+      />
+      <Table rowKey="id" columns={columns as never} dataSource={visible} loading={loading} pagination={{ pageSize: 10 }} />
       <Modal
         title={text.create}
         open={modalOpen}
