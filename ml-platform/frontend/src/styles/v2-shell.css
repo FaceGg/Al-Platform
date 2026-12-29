@@ -605,10 +605,28 @@ table.v2-table td.tt { color: var(--v2-txt); }
    容器定高 20px（手柄直径），条带 10px 显式 top 5px，手柄 top 0，三心必齐。
    注意：该滑条在 Popover 弹层里（body 门户，无 .v2-shell 祖先），选择器不能带
    .v2-shell 前缀；antd cssinjs 运行时注入可能晚于本表，几何声明用 !important 定死。 */
-.ant-slider.chat-thinking-slider { height: 20px !important; }
+/* 2026-12-29 用户指名对齐 ZCode 样式（第二张参考图）：粗渐变条 20px +
+   大白圆钮 30px 居中嵌入（圆心=条带中心：容器 32px，条带 top 6px，手柄
+   top 0）；白底无边框+浅投影（参考图圆钮纯白无描边）。 */
+.ant-slider.chat-thinking-slider { height: 32px !important; }
 .ant-slider.chat-thinking-slider .ant-slider-rail,
 .ant-slider.chat-thinking-slider .ant-slider-tracks,
 .ant-slider.chat-thinking-slider .ant-slider-track {
-  height: 10px !important; top: 5px !important; border-radius: 5px !important;
+  height: 20px !important; top: 6px !important; border-radius: 10px !important;
 }
-.ant-slider.chat-thinking-slider .ant-slider-handle { top: 0 !important; }
+.ant-slider.chat-thinking-slider .ant-slider-handle {
+  top: 1px !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+/* 可见圆点在 ::after（容器是矩形，涂白露白块——2026-12-08 注记）：白底
+   无边框圆点撑满容器（30px），浅投影浮在粗渐变条上（参考图形态）。 */
+.ant-slider.chat-thinking-slider .ant-slider-handle::after {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 50% !important;
+  background: #fff !important;
+  border: none !important;
+  box-shadow: 0 1px 6px rgba(23, 43, 77, .22) !important;
+}
