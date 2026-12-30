@@ -326,7 +326,8 @@ def _chat_kb(db, kb_id, actor_id):
     return kb
 
 
-def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None, gen_params=None) -> PlatformAPI:
+def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None, gen_params=None,
+                     skill_ids=None) -> PlatformAPI:
     """发布对话 API（2026-12-23 扩展：多知识库联合 + 大模型档案绑定）。
 
     kb_ids：1–10 个知识库 id（同属主，去重保序）。单库=既有语义完全兼容
@@ -335,6 +336,8 @@ def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None, ge
     同属主+同库集合（排序后一致）的既有条目复用激活（可更新模型绑定）；
     不同集合新建——一个库可同时出现在多个组合里。
     llm_profile_id：绑定的大模型档案（可空=平台默认解析链），须为已存在档案。
+    skill_ids（2026-12-30 技能拓展）：绑定的技能 id 列表（≤5，须存在且启用）；
+    None=不动既有绑定，[]/列表=覆盖（与 gen_params 同语义）。
     """
     from app.models.knowledge import KnowledgeBase
     from app.models.llm_profile import LLMProfile
@@ -372,6 +375,31 @@ def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None, ge
         if db.query(LLMProfile).filter(LLMProfile.id == profile_uuid).first() is None:
             raise APIPublicationError("LLM_PROFILE_NOT_FOUND", "LLM profile not found")
 
+    # 技能绑定（2026-12-30 技能拓展）：≤5 个、须存在且启用；None=不动既有绑定，
+    # []/列表=覆盖（与 gen_params 同语义）
+    normalized_skills: list[str] | None = None
+    if skill_ids is not None:
+        from app.models.agent_skill import AgentSkill
+
+        if len(skill_ids) > 5:
+            raise APIPublicationError("CHAT_SKILL_TOO_MANY", "最多绑定 5 个技能")
+        seen_skills: set = set()
+        normalized_skills = []
+        for raw in skill_ids:
+            try:
+                skill_uuid = raw if isinstance(raw, uuid.UUID) else uuid.UUID(str(raw))
+            except (TypeError, ValueError) as error:
+                raise APIPublicationError("CHAT_SKILL_INVALID", f"技能不存在: {raw}") from error
+            if skill_uuid in seen_skills:
+                continue
+            seen_skills.add(skill_uuid)
+            skill_row = db.query(AgentSkill).filter(AgentSkill.id == skill_uuid).first()
+            if skill_row is None or not skill_row.enabled:
+                raise APIPublicationError(
+                    "CHAT_SKILL_INVALID", f"技能不存在或已停用: {getattr(skill_row, 'name', raw)}"
+                )
+            normalized_skills.append(str(skill_uuid))
+
     api_version = "v1"
     signature = sorted(str(kb.id) for kb in kbs)
     existing_match = None
@@ -397,6 +425,8 @@ def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None, ge
             existing_match.llm_profile_id = profile_uuid
         if normalized_gen is not None:
             existing_match.gen_params = normalized_gen or None
+        if skill_ids is not None:
+            existing_match.skill_ids = normalized_skills or None
         db.commit()
         db.refresh(existing_match)
         return existing_match
@@ -417,6 +447,7 @@ def publish_chat_api(db, kb_ids, actor_id: uuid.UUID, *, llm_profile_id=None, ge
         kb_ids=[str(kb.id) for kb in kbs],
         llm_profile_id=profile_uuid,
         gen_params=(normalized_gen or None),
+        skill_ids=(normalized_skills or None),
         description=(
             f"RAG chat API bound to knowledge base {kbs[0].name}" if single
             else f"RAG chat API across {len(kbs)} knowledge bases: {'、'.join(kb.name for kb in kbs)[:400]}"

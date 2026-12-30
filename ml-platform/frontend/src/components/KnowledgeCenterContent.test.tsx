@@ -78,6 +78,7 @@ describe("KnowledgeCenterContent 对话 API 发布入口", () => {
       {
         kb_ids: ["kb-1"],
         gen_params: { thinking_level: null, temperature: null, max_tokens: null },
+        skill_ids: [],
       },
     ));
     expect(await screen.findByText(/kb_publish_ok/)).toBeInTheDocument();

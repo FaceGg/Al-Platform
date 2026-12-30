@@ -220,7 +220,8 @@ export async function publishChatApi(
   kbIds: string[],
   llmProfileId?: string | null,
   genParams?: { thinking_level?: string | null; temperature?: number | null; max_tokens?: number | null },
-): Promise<{ id: string; name: string; endpoint: string; kb_ids: string[]; llm_profile_name: string | null; gen_params: Record<string, unknown> | null }> {
+  skillIds?: string[],
+): Promise<{ id: string; name: string; endpoint: string; kb_ids: string[]; llm_profile_name: string | null; gen_params: Record<string, unknown> | null; skill_ids?: string[] }> {
   const payload: Record<string, unknown> = { kb_ids: kbIds };
   if (llmProfileId) payload.llm_profile_id = llmProfileId;
   payload.gen_params = {
@@ -228,6 +229,8 @@ export async function publishChatApi(
     temperature: genParams?.temperature ?? null,
     max_tokens: genParams?.max_tokens ?? null,
   };
+  // 技能绑定（2026-12-30 技能拓展）：≤5；空数组=清空条目绑定（覆盖语义与 gen_params 一致）
+  if (skillIds) payload.skill_ids = skillIds;
   const res = await apiClient.post("/platform/apis/publish/chat", payload);
   return res.data;
 }

@@ -304,6 +304,31 @@ def _collect_evidence(db: Session, *, project_id, template_key: str, params: dic
     return items
 
 
+def _matched_skill_reference(db: Session, text: str, limit: int = 2) -> str | None:
+    """审计叙述的技能自动匹配（2026-12-30 技能拓展）：按模板/证据文本对启用
+    技能词法打分取前 limit 个，返回技能文档拼装块；无启用技能/无匹配/失败
+    返回 None（不阻断叙述）。预算从紧（per_skill 2000/total 4000——参考性
+    注入，非主驱动）。"""
+    try:
+        from app.models.agent_skill import AgentSkill
+        from app.services.agent.skill_runtime import (
+            build_skill_context,
+            rank_skills,
+        )
+
+        enabled = db.query(AgentSkill).filter(AgentSkill.enabled.is_(True)).all()
+        if not enabled:
+            return None
+        ranked = [pair for pair in rank_skills(enabled, text) if pair[1] >= 1.0][:limit]
+        if not ranked:
+            return None
+        budget = {"per_skill": 2000, "total": 4000, "max_skills": limit}
+        block, _records = build_skill_context(ranked, budget)
+        return block or None
+    except Exception:  # noqa: BLE001 - 技能匹配失败静默跳过
+        return None
+
+
 def _narrative(db: Session, *, project_id, template_key: str, evidence: list[dict],
                actor_id=None) -> str:
     """叙述生成（三批复审补实现——曾恒返回回退文案，「LLM 叙述 not_run」实为
@@ -322,11 +347,21 @@ def _narrative(db: Session, *, project_id, template_key: str, evidence: list[dic
         from app.services.llm_gateway import chat_completion, resolve_profile
 
         config = resolve_profile(db, purpose="audit_report")
+        # 技能注入（2026-12-30 技能拓展）：按模板/证据关键词自动匹配 ≤2 个启用
+        # 技能，作为审计口径参考注入；无匹配/失败静默跳过（不阻断叙述）。
+        skill_reference = _matched_skill_reference(
+            db, f"{template_key}\n" + "\n".join(summary_lines),
+        )
         prompt = (
             f"你是质量审计助手。基于以下结构化证据，为「{template_key}」审计报告"
             f"写 3–5 句中文概述（先结论后依据；引用证据时使用 [E编号] 格式；"
             f"不要编造证据清单之外的数字）：\n" + "\n".join(summary_lines)
         )
+        if skill_reference:
+            prompt = (
+                f"以下平台技能资料供审计口径参考（与当前证据冲突时以证据为准）：\n"
+                f"{skill_reference}\n\n" + prompt
+            )
         reply, _usage, _reasoning = chat_completion(
             db, config=config,
             messages=[{"role": "user", "content": prompt}],

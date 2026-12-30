@@ -370,3 +370,23 @@
   引导语）经共享源与页面内文案同步更新。手册 §6.2/§6.3 三处同步+docx 重导（AI对话 HIT、
   残留 0）。tsc 零错+AIChatPage/PromptTemplatesPage 21 过+全量 806 过。前端 cp+commit
   部署；活体：模板页分栏显「AI对话 (1)」。
+- **2026-12-30 技能拓展两模块（用户「开工」拍板：对话 API 绑定+审计问答注入）**：
+  - **对话 API 技能绑定（第四件套）**：迁移 `_128`（platform_apis 加 skill_ids JSON，可空）；
+    `publish_chat_api` 扩参 skill_ids（≤5、须存在且启用，None=不动/[]或列表=覆盖——与
+    gen_params 同语义）；`ChatApiPublishRequest.skill_ids`（None 缺省=不动）；发布端点透传+
+    `_publish_error` 映射 CHAT_SKILL_INVALID/TOO_MANY→422；`_serialize_api` 与市场列表
+    chat_extensions 均带 skill_ids；`_run_chat_invoke` 注入条目绑定技能文档进 system
+    （resolve_selected_skills 依赖图+build_skill_context chat_selected 预算+format_skill_block，
+    失败静默跳过）+成功后 mark_skills_used 计数。前端发布弹窗（知识中心）加「技能」多选
+    （≤5，启用的技能进选项；空=不绑定），qualitySpc.publishChatApi 扩参 skill_ids；i18n
+    kb_publish_skill_label/hint/placeholder 中英。
+  - **审计问答叙述技能注入**：`_matched_skill_reference`（启用技能按模板/证据文本词法匹配
+    ≥1.0 分取前 2，预算 per_skill 2000/total 4000）注入报告叙述 prompt 前置（与证据冲突时
+    以证据为准——提示词内建约束）；指标意图识别（受限选择任务）刻意不注入防噪。
+  - **测试**：新增 test_chat_api_skills.py 5 用例（发布绑定序列化/未知与停用与超限 422/空
+    列表清空/invoke 注入技能文档进 system+use_count 计数/无技能无块）入册周清单；前端
+    发布弹窗断言更新（payload 带 skill_ids）+全量 806 过+tsc 零错。
+  - **部署**：迁移 `_128` 在 backend 容器内 alembic upgrade head（127→128 实证）+四文件 cp
+    四容器重启+前端 cp+commit。活体：带技能发布→201 且条目 skill_ids 落库（验证后删除临时
+    条目恢复原状）。手册：智能体中心手册发布弹窗段（技能绑定）+§6.5 审计报告（技能注入）+
+    docx 重导（技能绑定/技能注入 HIT）。

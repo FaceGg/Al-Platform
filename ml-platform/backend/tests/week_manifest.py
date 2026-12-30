@@ -245,6 +245,7 @@ WEEK_TEST_MODULES: dict[int, list[str]] = {
         "test_demo_loop",
         "test_agent_loop_retrain",
         "test_chat_api_publication",
+        "test_chat_api_skills",
         "test_model_port",
         "test_model_port_envelope",
         "test_announcements_api",

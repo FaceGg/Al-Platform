@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { useI18n } from '../i18n'
 import apiClient from '../api/client'
 import { listLlmProfiles } from '../api/llmProfiles'
+import { listSkills } from '../api/agentSkills'
 import { publishChatApi } from '../api/qualitySpc'
 import {
   ExperienceEntry,
@@ -48,6 +49,9 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   const [publishThinking, setPublishThinking] = useState<string | undefined>(undefined)
   const [publishTemperature, setPublishTemperature] = useState<number | undefined>(undefined)
   const [publishMaxTokens, setPublishMaxTokens] = useState<number | undefined>(undefined)
+  // 技能绑定（2026-12-30 技能拓展）：发布条目绑定技能 ≤5，invoke 注入技能文档
+  const [publishSkillIds, setPublishSkillIds] = useState<string[]>([])
+  const [skillOptions, setSkillOptions] = useState<Array<{ id: string; name: string; enabled?: boolean }>>([])
   // 2026-12-24 用户反馈：灰字占位显示真实缺省值（温度=绑定档案值或 0.7；
   // 用户设置后正常黑字显示），最大输出缺省 2000，思考=跟随档案
   const publishTemperatureDefault = publishProfileId
@@ -97,10 +101,15 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
     setPublishThinking(undefined)
     setPublishTemperature(undefined)
     setPublishMaxTokens(undefined)
+    setPublishSkillIds([])
     setPublishOpen(true)
     listLlmProfiles()
       .then((items) => setProfiles((items as any[]).filter((item) => item.enabled !== false)))
       .catch(() => setProfiles([]))
+    // 技能绑定（2026-12-30 技能拓展）：启用的技能进选项
+    listSkills()
+      .then((items) => setSkillOptions((items as any[]).filter((item) => item.enabled !== false)))
+      .catch(() => setSkillOptions([]))
   }
 
   const submitPublish = async () => {
@@ -112,7 +121,7 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
         temperature: publishTemperature ?? null,
         max_tokens: publishMaxTokens ?? null,
       }
-      const entry = await publishChatApi(publishKbIds, publishProfileId || null, genParams)
+      const entry = await publishChatApi(publishKbIds, publishProfileId || null, genParams, publishSkillIds)
       message.success(`${text.kb_publish_ok}：${entry.name}`)
       setPublishOpen(false)
       load()
@@ -862,6 +871,23 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
               optionFilterProp="label"
               showSearch
               placeholder={text.kb_publish_model_placeholder}
+            />
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--v2-sub)', marginBottom: 4 }}>
+              {text.kb_publish_skill_label}（{text.kb_publish_skill_hint}）
+            </div>
+            <Select
+              mode="multiple"
+              style={{ width: '100%' }}
+              allowClear
+              value={publishSkillIds}
+              onChange={(value: string[]) => setPublishSkillIds(value)}
+              options={skillOptions.map((skill) => ({ value: String(skill.id), label: String(skill.name ?? skill.id) }))}
+              optionFilterProp="label"
+              showSearch
+              maxCount={5}
+              placeholder={text.kb_publish_skill_placeholder}
             />
           </div>
           <Alert type="info" showIcon message={text.kb_publish_hint} />

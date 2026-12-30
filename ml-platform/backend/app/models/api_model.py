@@ -54,6 +54,9 @@ class PlatformAPI(Base):
     # 对话 API 生成参数（2026-12-24 用户需求：思考档位/温度/最大输出可配置；
     # 空 = 全跟随档案与全局缺省）
     gen_params = Column(JSON, nullable=True)
+    # 对话 API 技能绑定（2026-12-30 用户需求：技能拓展到服务化对话 API）：
+    # 发布条目绑定的技能 id 列表（≤5），invoke 时注入技能文档；空 = 不带技能
+    skill_ids = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, onupdate=func.now())
     published_at = Column(DateTime, nullable=True)
