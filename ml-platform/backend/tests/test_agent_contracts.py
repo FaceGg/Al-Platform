@@ -20,6 +20,9 @@ from app.services.agent.contracts import (  # noqa: E402
     validate_contract,
 )
 from app.services.agent.llm_client import (  # noqa: E402
+    S4_SKILL_PROMPT_SUFFIX,
+    S4_SYSTEM_PROMPT,
+    S4_SYSTEM_PROMPT_ANOMALY,
     build_s1_messages,
     build_s2_messages,
     build_s4_messages,
@@ -463,3 +466,64 @@ class TestSkillPromptInjection(unittest.TestCase):
         self.assertLess(guidance_pos, skill_pos)
         self.assertLess(skill_pos, error_pos)
         self.assertIn("import 白名单", messages[0]["content"])
+
+
+class TestS4SkillReferences(unittest.TestCase):
+    """S4 评审技能参考注入（2026-12-30 技能拓展）：领域验收口径作为评审参考。
+
+    落位与边界和 S1/S2 同口径：引述块在收尾指令「请输出 ReviewVerdict JSON.」
+    之前，系统提示追加 S4_SKILL_PROMPT_SUFFIX（verdict 仍只依据评估数据与硬
+    门禁）；无技能时系统提示与用户消息逐字节不变。
+    """
+
+    _ARGS = {
+        "metrics": {"f1": 0.93},
+        "importance": [{"name": "en_per_cur", "importance": 0.2}],
+        "expectations": [{"name": "energy", "direction": "up"}],
+        "gate_failures": [],
+        "round_number": 1,
+        "task_type": "supervised",
+    }
+    _BLOCK = "【已安装技能开始】点焊判定口径资料【已安装技能结束】"
+
+    def test_s4_messages_inject_skill_references(self):
+        messages = build_s4_messages(**self._ARGS, skill_references=self._BLOCK)
+        system, user = messages[0]["content"], messages[1]["content"]
+        self.assertEqual([m["role"] for m in messages], ["system", "user"])
+        # 引述块在评估数据之后、收尾指令之前，收尾指令仍是最后一句
+        self.assertLess(user.index("【评估数据开始】"), user.index("【已安装技能开始】"))
+        self.assertLess(
+            user.index("【已安装技能开始】"), user.index("请输出 ReviewVerdict JSON。")
+        )
+        self.assertTrue(user.endswith("请输出 ReviewVerdict JSON。"))
+        # 系统提示声明参考边界：原提示在前、边界句追加在末尾
+        self.assertEqual(system, S4_SYSTEM_PROMPT + S4_SKILL_PROMPT_SUFFIX)
+        self.assertIn("不得据此放宽或收紧门禁", system)
+
+    def test_s4_messages_anomaly_task_also_injects(self):
+        messages = build_s4_messages(
+            **{**self._ARGS, "task_type": "anomaly"}, skill_references=self._BLOCK
+        )
+        self.assertIn("点焊判定口径资料", messages[1]["content"])
+        self.assertEqual(
+            messages[0]["content"], S4_SYSTEM_PROMPT_ANOMALY + S4_SKILL_PROMPT_SUFFIX
+        )
+
+    def test_s4_messages_without_skill_references_unchanged(self):
+        for empty in ({}, {"skill_references": None}, {"skill_references": ""}):
+            with self.subTest(empty=empty):
+                messages = build_s4_messages(**self._ARGS, **empty)
+                self.assertEqual(messages[0]["content"], S4_SYSTEM_PROMPT)
+                self.assertEqual(
+                    messages[1]["content"],
+                    "【评估数据开始】\n"
+                    '{"round": 1, "metrics": {"f1": 0.93}, "feature_importance": '
+                    '[{"name": "en_per_cur", "importance": 0.2}], '
+                    '"hard_gate_failures": []}\n'
+                    "【评估数据结束】\n\n"
+                    "【S1 预期特征开始】\n"
+                    '[{"name": "energy", "direction": "up"}]\n'
+                    "【S1 预期特征结束】\n\n"
+                    "请输出 ReviewVerdict JSON。",
+                )
+                self.assertNotIn("已安装技能", messages[1]["content"])

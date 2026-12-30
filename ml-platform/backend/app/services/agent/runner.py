@@ -1398,6 +1398,8 @@ class AgentRunner:
                 data_fidelity=trainer_result.get("data_fidelity"),
                 task_type=self.task_type,
                 on_retry=self._note_reconnect,
+                # 技能参考（2026-12-30 技能拓展）：领域验收口径作为评审参考
+                skill_references=skill_block or None,
             )
             if not self._absorb_usage(usage):
                 return self._escalate("AGENT_TOKEN_BUDGET_EXCEEDED")

@@ -36,6 +36,7 @@ from app.services.agent.skill_runtime import (
     build_skill_context,
     format_skill_block,
     mark_skills_used,
+    match_skill_reference,
     rank_skills,
     resolve_selected_skills,
 )
@@ -278,6 +279,76 @@ class SkillRuntimeCase(unittest.TestCase):
         self.assertGreaterEqual(records[0].get("chars"), 3000)
         self.assertLess(records[0].get("chars"), 3200)
         self.assertEqual(records[1].get("skipped"), "total_budget")
+
+    # ------------------------------------------------------------- 自动匹配
+    def test_match_skill_reference_builds_block_from_ranked_skills(self):
+        """自动消费面共享入口：打分→截断→拼块一次完成，产物非空、来源记 auto。
+
+        回归：rank_skills 返回三元组、build_skill_context 按二元组解包——各消费
+        面自行拼装时曾漏转换，ValueError 被调用方 except 吞成静默空转。
+        """
+        target = self._flush(
+            self._make("tightening", category="工艺", tags=["拧紧", "扭矩"],
+                       description="拧紧质量分析方法"),
+        )[0]
+        block, records = match_skill_reference(
+            self.db, "拧紧 扭矩 工艺", budget=BUDGETS["chat_auto"],
+        )
+        self.assertIn("tightening", block)
+        self.assertEqual([record["name"] for record in records], [target.name])
+        self.assertEqual(records[0]["source"], "auto")
+        # 只出正文：块头（优先级/禁区）由各消费面按场景声明
+        self.assertNotIn("【已安装技能开始】", block)
+
+    def test_match_skill_reference_skips_disabled_and_non_matching(self):
+        self._flush(self._make("auto-off", enabled=False))[0]
+        self._flush(self._make("auto-idle"))[0]
+        # 停用技能不参与；纯常见词/无词元命中不产出
+        self.assertEqual(match_skill_reference(self.db, "auto-off"), ("", []))
+        self.assertEqual(match_skill_reference(self.db, "的 和 与"), ("", []))
+        self.assertEqual(match_skill_reference(self.db, "完全不相关的文本"), ("", []))
+        self.assertEqual(match_skill_reference(self.db, "auto-idle", limit=0), ("", []))
+
+    def test_match_skill_reference_respects_limit_and_budget(self):
+        self._flush(*(self._make(name) for name in ("rank-a", "rank-b", "rank-c")))
+        text = "rank-a rank-b rank-c"
+        _block, records = match_skill_reference(self.db, text, limit=2)
+        self.assertEqual(len(records), 2)
+        self.assertTrue(all(record["source"] == "auto" for record in records))
+        # 预算透传：正文加长到单技能 200 字符截断（单块 ≈200 出头）、合计 300
+        # → 第一块装得下，第二块超合计预算整体不注入，记 skipped
+        self._flush(*(
+            self._make(name, skill_md=_skill_md(name, body=f"{name} " + "甲" * 600))
+            for name in ("budget-a", "budget-b")
+        ))
+        _block, records = match_skill_reference(
+            self.db, "budget-a budget-b", limit=2,
+            budget={"per_skill": 200, "total": 300, "max_skills": 2},
+        )
+        self.assertEqual([r.get("skipped") for r in records], [None, "total_budget"])
+        self.assertTrue(records[0]["truncated"])
+        self.assertLessEqual(len(_block), 300)
+        self.assertNotIn("budget-b 技能", _block)
+
+    def test_match_skill_reference_requires_more_than_one_description_hit(self):
+        """自动注入门槛高于推荐阈值（宁少勿多）：描述里只命中一个词（1.0）不注入；
+        分类命中（2.0）或描述命中两个词（2×1.0）才注入；有确认环节的调用方可
+        显式放低到推荐阈值。"""
+        weak = self._flush(self._make("weak-desc", description="只有质量一个词沾边"))[0]
+        self.assertEqual(match_skill_reference(self.db, "质量"), ("", []))
+        _block, records = match_skill_reference(self.db, "质量", min_score=RECOMMEND_MIN_SCORE)
+        self.assertEqual([record["name"] for record in records], [weak.name])
+
+        strong = self._flush(
+            self._make("strong-cat", category="质量", description="完全不相关的描述")
+        )[0]
+        _block, records = match_skill_reference(self.db, "质量")
+        self.assertEqual([record["name"] for record in records], [strong.name])
+        self.assertIn("strong-cat", _block)
+
+        two_hits = self._flush(self._make("two-hits", description="拧紧与扭矩都提到"))[0]
+        _block, records = match_skill_reference(self.db, "拧紧 扭矩")
+        self.assertEqual([record["name"] for record in records], [two_hits.name])
 
     def test_format_skill_block_declares_priority_and_forbidden(self):
         block = format_skill_block("技能正文", "禁止读写文件、联网与执行脚本")

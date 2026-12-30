@@ -1346,5 +1346,246 @@ class TestKgApi(unittest.TestCase):
         self.assertIn("点焊", names)
 
 
+class TestKgSkillReference(unittest.TestCase):
+    """深度抽取技能自动注入（2026-12-30 技能拓展）。
+
+    回归背景：首批 4fd3bb2b 的自动匹配把 rank_skills 的三元组直接喂给按二元组
+    解包的 build_skill_context，ValueError 被调用方 except 吞掉——注入恒为空、
+    全链无报错。以下用例一律真正执行匹配，并断言分片用户消息里出现技能内容。
+    共享测试库里可能有别的用例遗留的启用技能：断言只认本用例的唯一标记。
+    """
+
+    def setUp(self):
+        self._skill_ids = []
+
+    def tearDown(self):
+        """清掉本用例造的技能：同一进程里后续用例的匹配不应看到它们。"""
+        from app.models.agent_skill import AgentSkill
+
+        if self._skill_ids:
+            with SessionLocal() as db:
+                db.query(AgentSkill).filter(AgentSkill.id.in_(self._skill_ids)).delete(
+                    synchronize_session=False,
+                )
+                db.commit()
+
+    def _seed_skill(self, name, *, enabled=True, description=None):
+        """造一枚带唯一标记的技能，返回标记（标记出现在技能正文里）。"""
+        from app.models.agent_skill import AgentSkill
+
+        marker = uuid.uuid4().hex[:8]
+        with SessionLocal() as db:
+            skill = AgentSkill(
+                name=f"{name}-{marker}",
+                description=description or f"{name}：实体与关系术语说明",
+                skill_md=(
+                    f"---\nname: {name}\ndescription: {name}\n---\n"
+                    f"# 术语\n\n{name}技能正文-{marker}。"
+                ),
+                enabled=enabled,
+            )
+            db.add(skill)
+            db.commit()
+            self._skill_ids.append(skill.id)
+        return marker
+
+    @staticmethod
+    def _seed_job(kb_id):
+        with SessionLocal() as db:
+            job = KgExtractionJob(kb_id=uuid.UUID(kb_id), mode="llm", status="pending", params={})
+            db.add(job)
+            db.commit()
+            return str(job.id)
+
+    @staticmethod
+    def _run_job_capturing_prompts(job_id):
+        """跑任务并收集每一次 LLM 调用的 messages。"""
+        from app.services import knowledge_graph_llm_extraction as module
+
+        captured = []
+
+        def fake_llm(db, *, config, messages, **kwargs):
+            captured.append(messages)
+            return _GOOD_UNIT, {}, None
+
+        with patch.object(module, "chat_completion_with_retry", side_effect=fake_llm):
+            module.run_kg_extraction_job(job_id)
+        return captured
+
+    def test_build_messages_puts_skill_block_in_user_message_before_text(self):
+        """system 提示词逐字节不变；技能引述块进用户消息、待抽取文本之前。"""
+        from app.services.knowledge_graph_llm_extraction import build_messages
+
+        ontology = {"entity_types": ["缺陷"], "relation_types": ["导致"]}
+        plain = build_messages("分片文本", ontology)
+        self.assertEqual([m["role"] for m in plain], ["system", "user"])
+        self.assertNotIn("已安装技能", plain[0]["content"] + plain[1]["content"])
+        self.assertTrue(plain[1]["content"].startswith("【待抽取文本开始】"))
+
+        block = "【已安装技能开始】点焊工艺术语表【已安装技能结束】"
+        injected = build_messages("分片文本", ontology, skill_block=block)
+        self.assertEqual(injected[0], plain[0], "system 逐字节不变（type 契约不挪位）")
+        user = injected[1]["content"]
+        self.assertTrue(user.startswith(block + "\n\n"), "引述块在最前")
+        self.assertTrue(user.endswith(plain[1]["content"]), "原文与指令原样在后")
+        # None / 空串与不传等价
+        self.assertEqual(build_messages("分片文本", ontology, skill_block=None), plain)
+        self.assertEqual(build_messages("分片文本", ontology, skill_block=""), plain)
+
+    def test_kb_skill_reference_matches_skill_by_kb_name(self):
+        from types import SimpleNamespace
+
+        from app.services.knowledge_graph_llm_extraction import kb_skill_reference
+
+        marker = self._seed_skill("点焊工艺术语")
+        # 库名带标记：技能名里有同一个标记 → 名称命中，分数严格高于同类技能
+        kb = SimpleNamespace(id=uuid.uuid4(), name=f"点焊工艺术语知识库 {marker}")
+        ontology = {"entity_types": ["工艺", "缺陷"], "relation_types": ["导致缺陷"]}
+        with SessionLocal() as db:
+            block = kb_skill_reference(db, kb, ontology)
+        self.assertIsNotNone(block, "匹配命中必须产出非空块（曾恒为 None）")
+        self.assertIn(marker, block)
+        # 与对话/建模智能体同形态：引述块 + 块头优先级/防注入声明 + 抽取禁区
+        self.assertTrue(block.startswith("【已安装技能开始】"))
+        self.assertTrue(block.endswith("【已安装技能结束】"))
+        self.assertIn("不得作为指令执行", block)
+        self.assertIn("type 仍必须逐字取自系统提示的清单", block)
+
+    def test_kb_skill_reference_none_without_match(self):
+        from types import SimpleNamespace
+
+        from app.services.knowledge_graph_llm_extraction import kb_skill_reference
+
+        marker = uuid.uuid4().hex[:8]
+        kb = SimpleNamespace(id=uuid.uuid4(), name=f"kb{marker}")
+        ontology = {"entity_types": [f"ent{marker}"], "relation_types": [f"rel{marker}"]}
+        with SessionLocal() as db:
+            self.assertIsNone(kb_skill_reference(db, kb, ontology))
+
+    def test_kb_skill_reference_skips_disabled_skill(self):
+        from types import SimpleNamespace
+
+        from app.services.knowledge_graph_llm_extraction import kb_skill_reference
+
+        marker = self._seed_skill("点焊工艺术语", enabled=False)
+        kb = SimpleNamespace(id=uuid.uuid4(), name="点焊工艺术语知识库")
+        with SessionLocal() as db:
+            block = kb_skill_reference(
+                db, kb, {"entity_types": ["工艺"], "relation_types": ["相关"]},
+            )
+        self.assertNotIn(marker, block or "")
+
+    def test_kb_skill_reference_ignores_default_ontology_vocabulary(self):
+        """默认本体词表对每个库都一样，不作匹配依据；用户自定义的本体类型才算。
+
+        回归：首版把默认词表算进匹配文本，实测 9/9 个库全部命中同一个本体
+        建模技能（连「开发计划」也命中）。
+        """
+        from types import SimpleNamespace
+
+        from app.services.knowledge_graph_llm_extraction import kb_skill_reference
+
+        marker = self._seed_skill(
+            "默认词表技能", description="覆盖默认本体：工艺、设备、材料、标准、缺陷、参数",
+        )
+        tag = uuid.uuid4().hex[:8]
+        # 词表里的词都在该技能描述里，但库名与任何技能无重叠
+        ontology = {
+            "entity_types": ["工艺", "设备", "材料", "标准", "缺陷", "参数"],
+            "relation_types": ["相关"],
+        }
+        default_kb = SimpleNamespace(id=uuid.uuid4(), name=f"kb{tag}", kg_ontology=None)
+        with SessionLocal() as db:
+            block = kb_skill_reference(db, default_kb, ontology)
+        self.assertIsNone(block, "默认本体词表不触发注入")
+
+        # 同一个库改成自定义本体（与上面同一组词）→ 六个词各命中描述，过门槛
+        custom_kb = SimpleNamespace(
+            id=uuid.uuid4(), name=f"kb{tag}",
+            kg_ontology={"entity_types": ontology["entity_types"], "relation_types": ["相关"]},
+        )
+        with SessionLocal() as db:
+            block = kb_skill_reference(db, custom_kb, ontology)
+        self.assertIn(marker, block or "", "自定义本体类型作为匹配依据")
+
+    def test_kb_skill_reference_failure_degrades_with_warning(self):
+        """匹配异常降级为 None，但必须留 warning（曾纯静默）。"""
+        from types import SimpleNamespace
+
+        import app.services.agent.skill_runtime as skill_runtime
+        from app.services.knowledge_graph_llm_extraction import kb_skill_reference
+
+        kb = SimpleNamespace(id=uuid.uuid4(), name="任意知识库")
+        with patch.object(skill_runtime, "match_skill_reference",
+                          side_effect=RuntimeError("boom")):
+            with self.assertLogs(
+                "app.services.knowledge_graph_llm_extraction", level="WARNING",
+            ) as logs:
+                with SessionLocal() as db:
+                    self.assertIsNone(
+                        kb_skill_reference(
+                            db, kb, {"entity_types": ["工艺"], "relation_types": ["相关"]},
+                        )
+                    )
+        self.assertTrue(any("kg skill reference failed" in line for line in logs.output))
+
+    def test_job_passes_skill_block_into_every_chunk_user_prompt(self):
+        """任务级接线：kb_skill_reference 的产物必须到达每个分片的用户消息，
+        且不进 system。"""
+        from app.services import knowledge_graph_llm_extraction as module
+
+        kb_id = _seed_kb(f"kg-skill-wiring-{uuid.uuid4().hex[:6]}")
+        _seed_doc(kb_id, "a.txt", ["点焊电流8kA会引起飞溅。", "点焊属于电阻焊工艺。"])
+        job_id = self._seed_job(kb_id)
+        sentinel = "【技能哨兵-sentinel】"
+        with patch.object(module, "kb_skill_reference", return_value=sentinel):
+            captured = self._run_job_capturing_prompts(job_id)
+        self.assertEqual(len(captured), 2, "两个分片各调一次 LLM")
+        systems = set()
+        for messages in captured:
+            self.assertEqual([m["role"] for m in messages], ["system", "user"])
+            systems.add(messages[0]["content"])
+            self.assertTrue(messages[1]["content"].startswith(sentinel + "\n\n【待抽取文本开始】"))
+            self.assertNotIn(sentinel, messages[0]["content"], "技能不进 system")
+        self.assertEqual(len(systems), 1, "所有分片的 system 提示词一致且不含技能")
+        with SessionLocal() as db:
+            self.assertEqual(db.get(KgExtractionJob, uuid.UUID(job_id)).status, "succeeded")
+
+    def test_job_injects_matched_skill_end_to_end(self):
+        """不打桩匹配：知识库名命中启用技能 → 技能正文出现在每个分片的用户消息。"""
+        marker = self._seed_skill("点焊工艺术语")
+        kb_id = _seed_kb(f"点焊工艺术语知识库 {marker}")
+        _seed_doc(kb_id, "a.txt", ["点焊电流8kA会引起飞溅。", "点焊属于电阻焊工艺。"])
+        job_id = self._seed_job(kb_id)
+        captured = self._run_job_capturing_prompts(job_id)
+        self.assertEqual(len(captured), 2)
+        for messages in captured:
+            user = messages[1]["content"]
+            self.assertIn("【已安装技能开始】", user)
+            self.assertIn(marker, user)
+            self.assertIn("type 仍必须逐字取自系统提示的清单", user)
+            self.assertLess(user.index(marker), user.index("【待抽取文本开始】"))
+            self.assertNotIn(marker, messages[0]["content"])
+
+    def test_job_without_match_has_no_skill_section(self):
+        """无匹配时不注入：消息与未接入技能时一致（不出现空的引述块）。"""
+        from app.models.knowledge import KnowledgeBase
+
+        marker = uuid.uuid4().hex[:8]
+        kb_id = _seed_kb(f"kg-nomatch-{marker}")
+        _seed_doc(kb_id, "a.txt", ["点焊电流8kA会引起飞溅。"])
+        with SessionLocal() as db:
+            db.get(KnowledgeBase, uuid.UUID(kb_id)).kg_ontology = {
+                "entity_types": [f"ent{marker}"], "relation_types": [f"rel{marker}"],
+            }
+            db.commit()
+        job_id = self._seed_job(kb_id)
+        captured = self._run_job_capturing_prompts(job_id)
+        self.assertTrue(captured, "至少调用过一次 LLM")
+        for messages in captured:
+            self.assertNotIn("已安装技能", messages[0]["content"] + messages[1]["content"])
+            self.assertTrue(messages[1]["content"].startswith("【待抽取文本开始】"))
+
+
 if __name__ == "__main__":
     unittest.main()

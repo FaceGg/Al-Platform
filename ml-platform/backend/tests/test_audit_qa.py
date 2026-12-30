@@ -270,5 +270,132 @@ class TestCardAndCBPE(S4Case):
         self.assertIn("校准", result["footnote"])
 
 
+class TestNarrativeSkillReference(S4Case):
+    """审计叙述的技能自动注入（2026-12-30 技能拓展）。
+
+    回归背景：首批 4fd3bb2b 的匹配把 rank_skills 的三元组直接喂给按二元组
+    解包的 build_skill_context，ValueError 被调用方 except 吞掉——注入恒为空、
+    全链无报错。以下用例一律真正执行匹配，并断言 prompt 里出现技能内容。
+    """
+
+    _SKILL_PREFIX = "以下平台技能资料供审计口径参考（与当前证据冲突时以证据为准）："
+
+    def _seed_skill(self, *, enabled=True):
+        from app.models.agent_skill import AgentSkill
+
+        suffix = uuid.uuid4().hex[:6]
+        skill = AgentSkill(
+            name=f"点焊验收口径-{suffix}",
+            description="点焊验收口径：先结论后依据",
+            skill_md=(
+                "---\nname: 点焊验收口径\ndescription: 点焊验收口径\n---\n"
+                f"# 口径\n\n点焊验收口径技能正文-{suffix}。"
+            ),
+            enabled=enabled,
+        )
+        self.db.add(skill)
+        self.db.commit()
+        return skill
+
+    def _run_narrative(self, evidence, template_key="quality"):
+        """_narrative 经假网关执行，返回 (叙述, 传给模型的 prompt)。"""
+        from unittest.mock import patch
+
+        import app.services.llm_gateway as gateway_module
+        from app.services import audit_qa as audit_qa_module
+
+        captured = {}
+
+        def _fake_chat(db, *, config, messages, temperature=None, max_tokens=None,
+                       purpose="chat", actor=None, **kwargs):
+            captured["prompt"] = messages[0]["content"]
+            return ("审计叙述。", {"tokens": 1}, None)
+
+        # _narrative 内部延迟 import 网关——mock 网关模块的源头函数
+        with patch.object(gateway_module, "chat_completion", _fake_chat), \
+                patch.object(gateway_module, "resolve_profile",
+                             lambda db, purpose=None: object()):
+            narrative = audit_qa_module._narrative(
+                self.db, project_id=self.project.id, template_key=template_key,
+                evidence=evidence,
+            )
+        return narrative, captured.get("prompt", "")
+
+    def test_matched_skill_reference_returns_block_for_matching_text(self):
+        from app.services.audit_qa import _matched_skill_reference
+
+        skill = self._seed_skill()
+        block = _matched_skill_reference(self.db, "点焊验收口径 审计")
+        self.assertIsNotNone(block, "匹配命中必须产出非空块（曾恒为 None）")
+        self.assertIn(skill.name, block)
+        self.assertIn("技能正文", block)
+
+    def test_matched_skill_reference_none_without_usable_skill(self):
+        from app.services.audit_qa import _matched_skill_reference
+
+        self.assertIsNone(_matched_skill_reference(self.db, "点焊验收口径 审计"))  # 无技能
+        self._seed_skill(enabled=False)
+        self.assertIsNone(_matched_skill_reference(self.db, "点焊验收口径 审计"))  # 仅停用
+
+    def test_narrative_prompt_carries_matched_skill_before_task(self):
+        skill = self._seed_skill()
+        evidence = [{"ref": "E1", "table": "quality_alerts", "record_id": "1",
+                     "summary": "点焊验收口径相关预警 3 条"}]
+        narrative, prompt = self._run_narrative(evidence)
+        self.assertEqual(narrative, "审计叙述。")
+        self.assertTrue(prompt.startswith(self._SKILL_PREFIX))
+        self.assertIn(skill.name, prompt)
+        self.assertIn("技能正文", prompt)
+        # 参考资料在前、审计任务在后
+        self.assertLess(prompt.index("技能正文"), prompt.index("你是质量审计助手"))
+
+    def test_narrative_prompt_without_match_has_no_skill_section(self):
+        self._seed_skill(enabled=False)  # 停用技能不注入
+        evidence = [{"ref": "E1", "table": "quality_alerts", "record_id": "1",
+                     "summary": "预警 1 条"}]
+        narrative, prompt = self._run_narrative(evidence)
+        self.assertEqual(narrative, "审计叙述。")
+        self.assertNotIn("平台技能资料", prompt)
+        self.assertTrue(prompt.startswith("你是质量审计助手"))
+
+    def test_narrative_survives_skill_matching_failure_and_logs_warning(self):
+        """匹配异常不阻断叙述，但必须留 warning（曾纯静默，空转三批无人知）。"""
+        from unittest.mock import patch
+
+        import app.services.agent.skill_runtime as skill_runtime
+        from app.services.audit_qa import _matched_skill_reference
+
+        evidence = [{"ref": "E1", "table": "quality_alerts", "record_id": "1",
+                     "summary": "预警 1 条"}]
+        with patch.object(skill_runtime, "match_skill_reference",
+                          side_effect=RuntimeError("boom")):
+            with self.assertLogs("app.services.audit_qa", level="WARNING") as logs:
+                narrative, prompt = self._run_narrative(evidence)
+                self.assertIsNone(_matched_skill_reference(self.db, "任意文本"))
+        self.assertEqual(narrative, "审计叙述。", "匹配失败不阻断叙述")
+        self.assertNotIn("平台技能资料", prompt)
+        self.assertTrue(any("audit skill reference failed" in line for line in logs.output))
+
+    def test_narrative_template_key_alone_does_not_trigger_match(self):
+        """模板键是程序标识符不是报告内容：证据摘要与技能无重叠时不注入。
+        回归：`model` 模板键曾子串命中 *-ontology-modeling 技能名造成假命中。"""
+        from app.models.agent_skill import AgentSkill
+
+        suffix = uuid.uuid4().hex[:6]
+        self.db.add(AgentSkill(
+            name=f"industrial-ontology-modeling-{suffix}",
+            description="面向工业知识构建本体",
+            skill_md=f"---\nname: x\n---\n本体建模方法正文-{suffix}。",
+            enabled=True,
+        ))
+        self.db.commit()
+        evidence = [{"ref": "E1", "table": "model_registry", "record_id": "1",
+                     "summary": "生产模型 3 个，均已签署模型卡"}]
+        narrative, prompt = self._run_narrative(evidence, template_key="model")
+        self.assertEqual(narrative, "审计叙述。")
+        self.assertNotIn("平台技能资料", prompt)
+        self.assertTrue(prompt.startswith("你是质量审计助手"))
+
+
 if __name__ == "__main__":
     unittest.main()

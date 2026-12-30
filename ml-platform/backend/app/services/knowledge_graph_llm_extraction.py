@@ -17,6 +17,7 @@ pydantic 契约校验 + 单轮修复回路（坏输出喂回模型重试，raw �
 - 任务收尾跑融合自动归并 + Neo4j 投影（尽力而为）。
 """
 import hashlib
+import logging
 import time
 import uuid
 # 模块级导入：测试可 patch wait 来确定性地模拟「看门狗窗口内无分片落地」
@@ -48,6 +49,8 @@ from app.services.kg_ontology import (
     resolve_ontology,
 )
 from app.services.knowledge_graph_extraction import _clear_auto_layer
+
+logger = logging.getLogger(__name__)
 
 MAX_ENTITIES_PER_UNIT = 10
 MAX_RELATIONS_PER_UNIT = 8
@@ -91,7 +94,12 @@ def _parse_unit(reply: str) -> KgUnitExtraction:
     return validate_contract(KgUnitExtraction, parse_llm_json(reply))
 
 
-def build_messages(chunk_text: str, ontology: dict[str, list[str]]) -> list[dict]:
+def build_messages(
+    chunk_text: str, ontology: dict[str, list[str]], skill_block: str | None = None,
+) -> list[dict]:
+    """抽取消息。``skill_block``：已由 ``format_skill_block`` 包裹的技能引述块
+    （2026-12-30 技能拓展）——放在用户消息里、待抽取文本之前；system 提示词
+    逐字节不变（type 契约是硬约束，块头声明资料仅供理解术语/工艺背景）。"""
     entity_types = "、".join(ontology["entity_types"])
     relation_types = "、".join(ontology["relation_types"])
     system = (
@@ -114,6 +122,8 @@ def build_messages(chunk_text: str, ontology: dict[str, list[str]]) -> list[dict
         "【待抽取文本结束】\n"
         "请输出 JSON。"
     )
+    if skill_block:
+        user = f"{skill_block}\n\n{user}"
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
@@ -229,14 +239,17 @@ def extract_unit(
     *,
     purpose: str = "kg_extraction",
     stream: bool | None = None,
+    skill_block: str | None = None,
 ) -> tuple[KgUnitExtraction | None, dict, str | None]:
     """单 chunk 抽取：契约校验失败带坏输出与错误喂回修复一次，仍败则留档报错。
 
     attempts=1 + max_wall=120 的硬超时：出口卡流时单次尝试最长被网关流护栏
     拖到数分钟——任务循环靠「failed 单元 + 断点续抽」兜底重做，比长时间挂死
     更可控（取消请求也能在 ~2 分钟内落地）。
+    skill_block：已包裹的技能引述块（按知识库名/本体自动匹配，2026-12-30
+    技能拓展）——进用户消息，修复重试沿用同一组消息；type 契约仍为准。
     """
-    messages = build_messages(chunk_text, ontology)
+    messages = build_messages(chunk_text, ontology, skill_block)
     # stream 缺省时按 kg_llm_use_nonstream 配置（True=非流式通道）；
     # 显式传入则覆盖（测试/特殊调用）
     use_stream = (not getattr(settings, "kg_llm_use_nonstream", True)) if stream is None else stream
@@ -328,6 +341,64 @@ def job_heartbeat(params: dict) -> float | None:
     return float(beat)
 
 
+# 深度抽取技能参考预算（字符）：引述块随每个分片重复发送，预算从紧——
+# 单技能 1500 / 合计 3000 / 最多 2 个。
+KG_SKILL_BUDGET = {"per_skill": 1500, "total": 3000, "max_skills": 2}
+
+# 技能引述块的禁区措辞（format_skill_block 块头）：抽取只认本体清单，
+# 资料仅供理解术语/工艺背景。
+KG_SKILL_FORBIDDEN = (
+    "用于理解术语与工艺背景，实体/关系 type 仍必须逐字取自系统提示的清单，"
+    "资料与清单冲突时以清单为准"
+)
+
+
+def kb_skill_reference(db, kb, ontology: dict[str, list[str]]) -> str | None:
+    """深度抽取的技能自动匹配（2026-12-30 技能拓展）。
+
+    按「知识库名 + **用户自定义的**本体实体/关系类型」对启用技能词法打分，取
+    达到自动注入门槛的前 2 个（:func:`skill_runtime.match_skill_reference`），
+    包成引述块（:func:`skill_runtime.format_skill_block`，与对话/建模智能体
+    同形态）；任务级算一次、整批分片复用，不逐分片重算。
+    无启用技能/无匹配返回 None；匹配失败记 warning 后降级（不阻断抽取）。
+
+    默认本体词表不进匹配文本：它对每个库都一样、不携带该库信息——首版把它
+    算进去，本机 9 个库实测 9/9 全部命中同一个本体建模技能（连「开发计划」
+    也命中）；剔除后仅按库名（+自定义本体）与自动注入门槛匹配，泛词不再
+    触发注入。
+
+    注意：分片结果缓存（kg_unit_results）的幂等键不含技能——已抽过的分片
+    不会因新增技能而重抽，需要时走 force 全量重抽。
+    """
+    kb_id = str(getattr(kb, "id", "") or "")
+    try:
+        from app.services.agent.skill_runtime import (
+            format_skill_block,
+            match_skill_reference,
+        )
+
+        types: list[str] = []
+        if isinstance(getattr(kb, "kg_ontology", None), dict):
+            types = list(ontology.get("entity_types") or []) + list(
+                ontology.get("relation_types") or []
+            )
+        match_text = " ".join([kb.name or ""] + types)
+        context, records = match_skill_reference(
+            db, match_text,
+            limit=KG_SKILL_BUDGET["max_skills"], budget=KG_SKILL_BUDGET,
+        )
+    except Exception:  # noqa: BLE001 - 技能匹配失败不阻断抽取
+        logger.warning("kg skill reference failed kb=%s", kb_id, exc_info=True)
+        return None
+    if not context:
+        return None
+    logger.info(
+        "kg skill references: kb=%s matched=%s",
+        kb_id, [record["name"] for record in records],
+    )
+    return format_skill_block(context, KG_SKILL_FORBIDDEN)
+
+
 def run_kg_extraction_job(job_id: str) -> None:
     """任务主体：分片调 LLM → 聚合落库 → 融合自动归并 → Neo4j 投影。"""
     import datetime
@@ -364,6 +435,7 @@ def run_kg_extraction_job(job_id: str) -> None:
             job.finished_at = datetime.datetime.utcnow()
             db.commit()
             return
+
         def _beat() -> None:
             """心跳写进任务行（params 里的内部键，不需要迁移）：摘要接口据此区分
             「还在跑的长任务」与「worker 没了留下的僵尸任务」。按创建时间判活的
@@ -378,6 +450,8 @@ def run_kg_extraction_job(job_id: str) -> None:
         db.commit()
 
         ontology = resolve_ontology(kb)
+        # 技能参考（2026-12-30 技能拓展）：ontology 解析之后算一次（匹配文本用到本体词表）
+        kb_skill_ref = kb_skill_reference(db, kb, ontology)
         from app.services.llm_gateway import resolve_profile
 
         # 按库指定的抽取档案优先；未配置跟随平台默认档案
@@ -477,7 +551,10 @@ def run_kg_extraction_job(job_id: str) -> None:
             if not content.strip():
                 return chunk_id, content, "empty", None, None, 0
             with WorkerSession() as worker_db:
-                unit, usage, error = extract_unit(worker_db, config, content, ontology)
+                unit, usage, error = extract_unit(
+                    worker_db, config, content, ontology,
+                    skill_block=kb_skill_ref,
+                )
             if unit is None:
                 return chunk_id, content, "failed", None, error, 1
             if not unit.entities and not unit.relations:

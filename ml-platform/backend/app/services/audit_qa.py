@@ -7,12 +7,15 @@
 """
 from __future__ import annotations
 
+import logging
 import re
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.audit_qa import AuditReport, REPORT_TEMPLATES
+
+logger = logging.getLogger(__name__)
 
 # 指标注册表内置条目（qa.metric_registry PlatformOption 可扩展）：
 # 指标名 → SQL 模板（命名占位符 :project_id）+ 口径脚注
@@ -304,29 +307,26 @@ def _collect_evidence(db: Session, *, project_id, template_key: str, params: dic
     return items
 
 
-def _matched_skill_reference(db: Session, text: str, limit: int = 2) -> str | None:
-    """审计叙述的技能自动匹配（2026-12-30 技能拓展）：按模板/证据文本对启用
-    技能词法打分取前 limit 个，返回技能文档拼装块；无启用技能/无匹配/失败
-    返回 None（不阻断叙述）。预算从紧（per_skill 2000/total 4000——参考性
-    注入，非主驱动）。"""
-    try:
-        from app.models.agent_skill import AgentSkill
-        from app.services.agent.skill_runtime import (
-            build_skill_context,
-            rank_skills,
-        )
+# 审计叙述技能参考预算（字符）：参考性注入、非主驱动，预算从紧。
+AUDIT_SKILL_BUDGET = {"per_skill": 2000, "total": 4000, "max_skills": 2}
 
-        enabled = db.query(AgentSkill).filter(AgentSkill.enabled.is_(True)).all()
-        if not enabled:
-            return None
-        ranked = [pair for pair in rank_skills(enabled, text) if pair[1] >= 1.0][:limit]
-        if not ranked:
-            return None
-        budget = {"per_skill": 2000, "total": 4000, "max_skills": limit}
-        block, _records = build_skill_context(ranked, budget)
-        return block or None
-    except Exception:  # noqa: BLE001 - 技能匹配失败静默跳过
+
+def _matched_skill_reference(db: Session, text: str) -> str | None:
+    """审计叙述的技能自动匹配（2026-12-30 技能拓展）：按证据摘要文本对启用
+    技能词法打分，取达到自动注入门槛的前 2 个
+    （:func:`skill_runtime.match_skill_reference`——打分与推荐接口同源，门槛
+    高于推荐阈值），返回技能文档拼装块；无启用技能/无匹配返回 None，匹配
+    失败记 warning 后降级（不阻断叙述）。预算从紧（:data:`AUDIT_SKILL_BUDGET`）。"""
+    try:
+        from app.services.agent.skill_runtime import match_skill_reference
+
+        block, _records = match_skill_reference(
+            db, text, limit=AUDIT_SKILL_BUDGET["max_skills"], budget=AUDIT_SKILL_BUDGET,
+        )
+    except Exception:  # noqa: BLE001 - 技能匹配失败不阻断叙述
+        logger.warning("audit skill reference failed", exc_info=True)
         return None
+    return block or None
 
 
 def _narrative(db: Session, *, project_id, template_key: str, evidence: list[dict],
@@ -347,11 +347,12 @@ def _narrative(db: Session, *, project_id, template_key: str, evidence: list[dic
         from app.services.llm_gateway import chat_completion, resolve_profile
 
         config = resolve_profile(db, purpose="audit_report")
-        # 技能注入（2026-12-30 技能拓展）：按模板/证据关键词自动匹配 ≤2 个启用
-        # 技能，作为审计口径参考注入；无匹配/失败静默跳过（不阻断叙述）。
-        skill_reference = _matched_skill_reference(
-            db, f"{template_key}\n" + "\n".join(summary_lines),
-        )
+        # 技能注入（2026-12-30 技能拓展）：按证据摘要关键词自动匹配启用技能
+        # （门槛见 skill_runtime.AUTO_INJECT_MIN_SCORE），作为审计口径参考注入；
+        # 无匹配/失败降级跳过（不阻断叙述）。匹配文本只带证据摘要——模板键是
+        # 程序标识符，不是报告内容：`model` 曾子串命中 `industrial-ontology-modeling`
+        # 造成假命中。
+        skill_reference = _matched_skill_reference(db, "\n".join(summary_lines))
         prompt = (
             f"你是质量审计助手。基于以下结构化证据，为「{template_key}」审计报告"
             f"写 3–5 句中文概述（先结论后依据；引用证据时使用 [E编号] 格式；"

@@ -783,7 +783,7 @@ class TestAgentRunnerAnomaly(RunnerHarness, unittest.TestCase):
 class TestAgentRunnerSkills(RunnerHarness, unittest.TestCase):
     """已安装技能运行时接入（2026-12-15，实施计划 §4.2）。
 
-    注入通道接线：S1/S2 引述块透传、落档 injected_skills（版本+指纹）、
+    注入通道接线：S1/S2/S4 引述块透传、落档 injected_skills（版本+指纹）、
     停用/缺失跳过并记 injected_skills_missing、无技能时行为与之前逐字节一致。
     """
 
@@ -839,6 +839,7 @@ class TestAgentRunnerSkills(RunnerHarness, unittest.TestCase):
             return _SCRIPT_OK, None, {"total_tokens": 100}
 
         def fake_s4(db, **kwargs):
+            captured["s4_skill"] = kwargs.get("skill_references")
             return _verdict("pass"), None, {"total_tokens": 50}
 
         runner, db, run_id = self.build(
@@ -855,6 +856,8 @@ class TestAgentRunnerSkills(RunnerHarness, unittest.TestCase):
         self.assertIn(child.name, block)
         self.assertLess(block.index(base.name), block.index(child.name))
         self.assertEqual(captured["s2_skill"], block)
+        # S4 结果评审拿到同一个引述块（2026-12-30 技能拓展：S4 纳入覆盖）
+        self.assertEqual(captured["s4_skill"], block)
         # 落档：版本 + 内容指纹 + 来源（selected/dependency）
         memory = db.get(AgentRun, uuid.UUID(str(run_id))).memory_json
         records = memory.get("injected_skills") or []
