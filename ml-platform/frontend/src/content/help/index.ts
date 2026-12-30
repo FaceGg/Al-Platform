@@ -39,6 +39,7 @@ import agentSkillsMd from "./agent-skills.md?raw";
 import automlMd from "./automl.md?raw";
 import apiMarketplaceMd from "./api-marketplace.md?raw";
 import knowledgeMd from "./knowledge.md?raw";
+import knowledgeGraphMd from "./knowledge-graph.md?raw";
 
 export interface HelpChapter {
   id: string;
@@ -305,6 +306,14 @@ export const HELP_CHAPTERS: HelpChapter[] = [
     order: 35,
     md: knowledgeMd,
     navPrefixes: ["/knowledge", "/knowledge-center"],
+  },
+  {
+    id: "knowledge-graph",
+    titleZh: "知识图谱",
+    titleEn: "Knowledge graph",
+    order: 36,
+    md: knowledgeGraphMd,
+    navPrefixes: ["/knowledge-graph"],
   },
   {
     id: "closed-loop-demo",

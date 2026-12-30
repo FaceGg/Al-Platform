@@ -15,8 +15,9 @@ import type { KgExtractionApi, KgExtractSummary } from "./useKgExtraction";
  * 分片，全部重做作为对话框里的次要动作——重做要重花全部大模型调用。
  *
  * 技能参考（2026-12-30）：深度抽取默认参考自动匹配的已安装技能（每个分片约多
- * 1.5K 字符），确认框里可按次关掉。首次抽取沿用「直接开始、不弹确认」的既有
- * 设计，只能用缺省值。确认框正文是静态节点——勾选状态经回调写回本次调用的
+ * 1.5K 字符），确认框里可按次关掉。首次抽取也先确认（同日用户拍板：深度抽取要
+ * 花大模型调用，且技能参考只能在这里按次关掉）；库里没有可抽的分片时不弹框，
+ * 直接交给服务端报错。确认框正文是静态节点——勾选状态经回调写回本次调用的
  * 局部变量，确认/次要动作触发时读取。
  */
 export default function ExtractionActions({ extraction }: { extraction: KgExtractionApi }) {
@@ -120,9 +121,58 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
         : ` (at most ${maxChunks} chunks per run, several runs, this takes a while)`)
       : (zh ? "（耗时较长）" : " (this takes a while)");
 
-    // 从未抽取：直接开始（此前抽过的分片若有缓存会直接恢复）
+    // 分片计划说明：首次抽取与「改用深度抽取」共用
+    const plan = pending === 0
+      ? (zh
+        ? `此前抽取过的 ${cached} 个分片将直接恢复，不再调用大模型。`
+        : `The ${cached} previously extracted chunk(s) are restored from cache without calling the LLM.`)
+      : cached > 0
+        ? (zh
+          ? `此前抽取过的 ${cached} 个分片直接恢复，其余 ${pending} 个分片调用大模型抽取${effort}。`
+          : `The ${cached} previously extracted chunk(s) are restored from cache; the remaining ${pending} chunk(s) call the LLM${effort}.`)
+        : (zh
+          ? `需调用大模型抽取 ${pending} 个分片${effort}。`
+          : `The LLM extracts ${pending} chunk(s)${effort}.`);
+
+    // 从未抽取：先确认（2026-12-30 用户拍板）。此前抽过的分片若有缓存会直接恢复，
+    // 全部重做作为对话框里的次要动作
     if (s.current === null) {
-      extraction.startDeep(false);
+      if (pending === 0 && cached === 0) {
+        extraction.startDeep(false);
+        return;
+      }
+      let dialog: { destroy: () => void } | undefined;
+      let useSkills = true;
+      dialog = Modal.confirm({
+        title: zh ? "开始深度抽取？" : "Start deep extraction?",
+        width: 520,
+        content: (
+          <div>
+            <div>
+              {zh ? `该知识库还没有抽取结果。${plan}` : `This knowledge base has no extraction yet. ${plan}`}
+            </div>
+            {skillOption((checked) => { useSkills = checked; })}
+            {cached > 0 && (
+              <div style={{ marginTop: 8 }}>
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ padding: 0 }}
+                  onClick={() => {
+                    dialog?.destroy();
+                    extraction.startDeep(true, useSkills);
+                  }}
+                >
+                  {rerunAllText}
+                </Button>
+              </div>
+            )}
+          </div>
+        ),
+        okText: zh ? "开始抽取" : "Start extraction",
+        cancelText,
+        onOk: () => extraction.startDeep(false, useSkills),
+      });
       return;
     }
 
@@ -226,17 +276,6 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
     }
 
     // 当前图谱是快速抽取结果（或两层并存时期留下的混杂数据）：改用深度抽取
-    const plan = pending === 0
-      ? (zh
-        ? `此前抽取过的 ${cached} 个分片将直接恢复，不再调用大模型。`
-        : `The ${cached} previously extracted chunk(s) are restored from cache without calling the LLM.`)
-      : cached > 0
-        ? (zh
-          ? `此前抽取过的 ${cached} 个分片直接恢复，其余 ${pending} 个分片调用大模型抽取${effort}。`
-          : `The ${cached} previously extracted chunk(s) are restored from cache; the remaining ${pending} chunk(s) call the LLM${effort}.`)
-        : (zh
-          ? `需调用大模型抽取 ${pending} 个分片${effort}。`
-          : `The LLM extracts ${pending} chunk(s)${effort}.`);
     let dialog: { destroy: () => void } | undefined;
     let useSkills = true;
     dialog = Modal.confirm({

@@ -153,16 +153,25 @@ describe("extraction actions and status", () => {
     });
   });
 
-  it("deep extract starts directly the first time and reloads the graph when the job ends", async () => {
+  it("deep extract asks before the first run and reloads the graph when the job ends", async () => {
     mockApi({ summary: summaryOf(), job: DONE_JOB });
     post.mockResolvedValue({ data: { mode: "llm", job_id: "job-1", channel: "celery" } });
     const onExtracted = vi.fn();
     render(<Harness onExtracted={onExtracted} />);
     await screen.findAllByText("未抽取");
 
+    // 首次抽取也先确认（2026-12-30 用户拍板）：确认前不发请求；正文说明要抽几片，
+    // 并带技能参考勾选
     fireEvent.click(screen.getByRole("button", { name: /深度抽取/ }));
+    const config = await openedConfirm();
+    expect(post).not.toHaveBeenCalled();
+    expect(config.okText).toBe("开始抽取");
+    render(config.content as React.ReactElement);
+    expect(screen.getByText(/该知识库还没有抽取结果。需调用大模型抽取 8 个分片/)).toBeTruthy();
+    expect(screen.getByTestId("kg-deep-skill-option")).toBeTruthy();
+
+    await config.onOk?.();
     await waitFor(() => expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm" }));
-    expect(confirmMock).not.toHaveBeenCalled();
     // 轮询间隔 2s（真实定时器），首次轮询即终态：图谱重新拉取
     await waitFor(() => {
       expect(get).toHaveBeenCalledWith(JOB_URL);
@@ -171,6 +180,44 @@ describe("extraction actions and status", () => {
       expect(onExtracted).toHaveBeenCalled();
     }, { timeout: 5000 });
   }, 15000);
+
+  it("the first-run dialog honors the skill option and offers re-extracting everything when chunks are cached", async () => {
+    // 图谱被清空但分片缓存还在：3 片直接恢复，其余 5 片调用大模型
+    mockApi({ summary: summaryOf({ llm: { pending_chunks: 5, cached_chunks: 3 } }) });
+    render(<Harness onExtracted={vi.fn()} />);
+    await screen.findAllByText("未抽取");
+
+    fireEvent.click(screen.getByRole("button", { name: /深度抽取/ }));
+    const config = await openedConfirm();
+    render(config.content as React.ReactElement);
+    expect(screen.getByText(/此前抽取过的 3 个分片直接恢复，其余 5 个分片调用大模型抽取/)).toBeTruthy();
+
+    // 取消勾选后点「全部重新抽取」：作废缓存、本次不带技能
+    fireEvent.click(screen.getByRole("checkbox", { name: "参考已安装技能" }));
+    fireEvent.click(screen.getByRole("button", { name: "全部重新抽取" }));
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true, use_skills: false });
+    });
+
+    // 主按钮（恢复缓存 + 抽其余分片）同样带上关闭标记
+    post.mockClear();
+    await config.onOk?.();
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", use_skills: false });
+    });
+  });
+
+  it("a KB with nothing to extract skips the confirm and lets the server reject it", async () => {
+    mockApi({ summary: summaryOf({ llm: { pending_chunks: 0, cached_chunks: 0 } }) });
+    post.mockRejectedValue({ response: { status: 422, data: { detail: "No chunks available for LLM extraction" } } });
+    render(<Harness onExtracted={vi.fn()} />);
+    await screen.findAllByText("未抽取");
+
+    // 没有可抽的分片时弹确认框没有意义（确认了也只会失败）：直接发请求，由服务端报错
+    fireEvent.click(screen.getByRole("button", { name: /深度抽取/ }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm" }));
+    expect(confirmMock).not.toHaveBeenCalled();
+  });
 
   it("deep extract on a deep-extracted KB with everything done asks before re-extracting all", async () => {
     mockApi({ summary: summaryOf({ current: "llm", graph: { entities: 24, relations: 22 } }) });

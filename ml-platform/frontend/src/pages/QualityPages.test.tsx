@@ -153,9 +153,21 @@ describe("HelpCenterPage（帮助中心）", () => {
     // 阅读头标题与进度指示都随切换更新
     fireEvent.click(screen.getByRole("button", { name: /下一章/ }));
     expect(screen.getAllByText("预警中心").length).toBeGreaterThan(0);
-    // 总节数随章节增长变化（2026-12-23 新增 API 市场/知识库两章 33→35），
-    // 预警中心在质量组内序不变，但全局序随前序组（算法/智能体）增章右移 2
-    expect(screen.getByText("18 / 35")).toBeInTheDocument();
+    // 总节数随章节增长变化（2026-12-23 新增 API 市场/知识库两章 33→35；2026-12-30
+    // 新增知识图谱一章 35→36），预警中心在质量组内序不变，但全局序随前序组
+    // （算法/智能体）增章右移 3
+    expect(screen.getByText("19 / 36")).toBeInTheDocument();
+  });
+
+  it("locates the knowledge graph chapter for its own page, not the knowledge base chapter", async () => {
+    // /knowledge-graph 与知识库章的 /knowledge 前缀只差连字符：按「前缀 + /」匹配，
+    // 不能被知识库章接走（2026-12-30 补建知识图谱章）
+    renderPage(<HelpCenterPage />, ["/help?page=/knowledge-graph"]);
+    expect(await screen.findByText("本页帮助：知识图谱")).toBeInTheDocument();
+    expect(screen.queryByText("本页帮助：知识库")).toBeNull();
+    expect(screen.getAllByText("知识图谱").length).toBeGreaterThan(0);
+    // 正文是知识图谱章自己的内容（断言不依赖唯一：同一词在正文多处出现）
+    expect(screen.getAllByText(/视图上限/).length).toBeGreaterThan(0);
   });
 
   it("searches chapters by body substring", async () => {
