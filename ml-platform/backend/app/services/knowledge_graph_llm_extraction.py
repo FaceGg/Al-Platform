@@ -450,8 +450,14 @@ def run_kg_extraction_job(job_id: str) -> None:
         db.commit()
 
         ontology = resolve_ontology(kb)
-        # 技能参考（2026-12-30 技能拓展）：ontology 解析之后算一次（匹配文本用到本体词表）
-        kb_skill_ref = kb_skill_reference(db, kb, ontology)
+        # 技能参考（2026-12-30 技能拓展）：ontology 解析之后算一次（匹配文本用到本体词表）。
+        # 按次开关：请求显式 use_skills=false 时本次任务不注入（缺省参考）。
+        use_skills = (job.params or {}).get("use_skills") is not False
+        if use_skills:
+            kb_skill_ref = kb_skill_reference(db, kb, ontology)
+        else:
+            kb_skill_ref = None
+            logger.info("kg skill references skipped by request kb=%s", str(getattr(kb, "id", "")))
         from app.services.llm_gateway import resolve_profile
 
         # 按库指定的抽取档案优先；未配置跟随平台默认档案

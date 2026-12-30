@@ -181,11 +181,69 @@ describe("extraction actions and status", () => {
     const config = await openedConfirm();
     expect(post).not.toHaveBeenCalled();
     expect(config.okText).toBe("重新抽取");
-    expect(String(config.content)).toContain("24");
+    // 正文带技能参考勾选（2026-12-30）：是 React 节点，渲染出来再断言文字
+    render(config.content as React.ReactElement);
+    expect(screen.getByText(/实体 24、关系 22/)).toBeTruthy();
+    expect(screen.getByTestId("kg-deep-skill-option")).toBeTruthy();
 
     await config.onOk?.();
     await waitFor(() => {
       expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true });
+    });
+  });
+
+  it("the deep extraction dialog references installed skills by default and lets you opt out", async () => {
+    mockApi({ summary: summaryOf({ current: "llm", graph: { entities: 24, relations: 22 } }) });
+    render(<Harness onExtracted={vi.fn()} />);
+    await screen.findByTestId("kg-deep-current");
+
+    fireEvent.click(screen.getByRole("button", { name: /深度抽取/ }));
+    const config = await openedConfirm();
+    render(config.content as React.ReactElement);
+    const box = screen.getByRole("checkbox", { name: "参考已安装技能" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(screen.getByText(/每个分片约多 1.5K 字符/)).toBeTruthy();
+
+    // 勾选保持缺省：不带 use_skills（与旧后端兼容，既有精确断言也依赖这一点）
+    await config.onOk?.();
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true });
+    });
+
+    // 取消勾选：本次运行关闭技能参考
+    post.mockClear();
+    fireEvent.click(box);
+    expect(box.checked).toBe(false);
+    await config.onOk?.();
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true, use_skills: false });
+    });
+  });
+
+  it("the re-extract-everything link honors the skill option", async () => {
+    mockApi({
+      summary: summaryOf({
+        current: "llm", graph: { entities: 24, relations: 22 },
+        llm: { pending_chunks: 5, cached_chunks: 3 },
+      }),
+    });
+    render(<Harness onExtracted={vi.fn()} />);
+    await screen.findByTestId("kg-deep-current");
+
+    fireEvent.click(screen.getByRole("button", { name: /深度抽取/ }));
+    const config = await openedConfirm();
+    render(config.content as React.ReactElement);
+    fireEvent.click(screen.getByRole("checkbox", { name: "参考已安装技能" }));
+    fireEvent.click(screen.getByRole("button", { name: "全部重新抽取" }));
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true, use_skills: false });
+    });
+
+    // 主按钮（只补未完成分片）同样带上关闭标记
+    post.mockClear();
+    await config.onOk?.();
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", use_skills: false });
     });
   });
 

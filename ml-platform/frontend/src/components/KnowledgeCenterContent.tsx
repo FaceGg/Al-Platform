@@ -19,6 +19,24 @@ import {
 import { formatApiError } from '../api/client'
 
 /**
+ * 市场列表里的对话 API 条目（GET /platform/apis 顶层字段）：发布弹窗按「知识库
+ * 组合完全一致」回显当前绑定。
+ */
+type PublishedChatApi = {
+  id: string
+  name: string
+  status?: string
+  source_id?: string | null
+  kb_ids?: string[] | null
+  llm_profile_id?: string | null
+  gen_params?: { thinking_level?: string | null; temperature?: number | null; max_tokens?: number | null } | null
+  skill_ids?: string[] | null
+}
+
+const entryKbIds = (entry: PublishedChatApi): string[] => entry.kb_ids || (entry.source_id ? [entry.source_id] : [])
+const sameKbSet = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id))
+
+/**
  * 知识中心内容（绑定配置表 + 平台经验真源条目）：独立于路由壳，
  * 供 /knowledge-center 独立页与智能体中心 knowledge subtab 内嵌共用（§16.1 合并呈现）。
  */
@@ -52,6 +70,12 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
   // 技能绑定（2026-12-30 技能拓展）：发布条目绑定技能 ≤5，invoke 注入技能文档
   const [publishSkillIds, setPublishSkillIds] = useState<string[]>([])
   const [skillOptions, setSkillOptions] = useState<Array<{ id: string; name: string; enabled?: boolean }>>([])
+  // 回显当前绑定（2026-12-30 用户拍板）：市场里的对话 API 条目（顶层即带知识库组合、
+  // 模型档案、生成参数、技能）。所选知识库组合与某个条目完全一致时，把它的绑定
+  // 载入弹窗——此前弹窗每次都是空的，再次发布不重选就等于把原绑定清空。
+  const [chatApiEntries, setChatApiEntries] = useState<PublishedChatApi[]>([])
+  // 已载入绑定的条目名；null = 当前所选组合没有已发布条目
+  const [publishLoadedFrom, setPublishLoadedFrom] = useState<string | null>(null)
   // 2026-12-24 用户反馈：灰字占位显示真实缺省值（温度=绑定档案值或 0.7；
   // 用户设置后正常黑字显示），最大输出缺省 2000，思考=跟随档案
   const publishTemperatureDefault = publishProfileId
@@ -94,15 +118,40 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
     return `${vendor}·${profile.model_id}${profile.is_default ? "（默认）" : ""}`
   }
 
+  /**
+   * 回显当前绑定（2026-12-30 用户拍板）：所选知识库组合（不计顺序）与某个对话
+   * API 条目完全一致时，载入它的模型档案/生成参数/技能，并提示「再次发布将
+   * 覆盖」。没有匹配条目时保持弹窗里已填的内容不动（不抹掉用户的修改）。
+   */
+  const applyExistingBinding = (kbIds: string[]) => {
+    const match = kbIds.length > 0
+      ? chatApiEntries.find((entry) => sameKbSet(entryKbIds(entry), kbIds))
+      : undefined
+    if (!match) {
+      setPublishLoadedFrom(null)
+      return
+    }
+    const params = match.gen_params || {}
+    setPublishProfileId(match.llm_profile_id || undefined)
+    setPublishThinking(params.thinking_level ?? undefined)
+    setPublishTemperature(params.temperature ?? undefined)
+    setPublishMaxTokens(params.max_tokens ?? undefined)
+    setPublishSkillIds([...(match.skill_ids || [])])
+    setPublishLoadedFrom(match.name || '')
+  }
+
   const openPublish = (kb?: Record<string, unknown>) => {
     // 2026-12-24 用户裁定重设计：入口收拢到右上角，预选可选（行按钮移除）
-    setPublishKbIds(kb ? [String(kb.id)] : [])
+    const ids = kb ? [String(kb.id)] : []
+    setPublishKbIds(ids)
     setPublishProfileId(undefined)
     setPublishThinking(undefined)
     setPublishTemperature(undefined)
     setPublishMaxTokens(undefined)
     setPublishSkillIds([])
     setPublishOpen(true)
+    // 所选组合已有条目 → 载入它的当前绑定（覆盖上面清掉的缺省值）
+    applyExistingBinding(ids)
     listLlmProfiles()
       .then((items) => setProfiles((items as any[]).filter((item) => item.enabled !== false)))
       .catch(() => setProfiles([]))
@@ -181,6 +230,8 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
         // （source_id 为空）参与的库同样计入；记录每库参与的条目（id/名/状态）供展示
         const participation: Record<string, Array<{ id: string; sourceId: string | null; name: string; status: string; totalCalls: number }>> = {}
         const entries_: any[] = marketRes.data?.items || (Array.isArray(marketRes.data) ? marketRes.data : [])
+        // 对话 API 条目留给发布弹窗回显当前绑定（组合一致才载入）
+        setChatApiEntries(entries_.filter((a) => a.source_kind === 'chat') as PublishedChatApi[])
         for (const a of entries_) {
           if (a.source_kind !== 'chat') continue
           const ids: string[] = a.kb_ids || (a.source_id ? [a.source_id] : [])
@@ -846,7 +897,11 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
               mode="multiple"
               style={{ width: '100%' }}
               value={publishKbIds}
-              onChange={(value: string[]) => setPublishKbIds(value)}
+              onChange={(value: string[]) => {
+                setPublishKbIds(value)
+                // 所选组合已有条目 → 回显它的当前绑定
+                applyExistingBinding(value)
+              }}
               options={kbs.map((kb) => ({ value: String(kb.id), label: String(kb.name ?? kb.id) }))}
               optionFilterProp="label"
               showSearch
@@ -854,6 +909,16 @@ export default function KnowledgeCenterContent({ t }: { t: any }) {
               placeholder={text.choose_kb}
             />
           </div>
+          {publishLoadedFrom && (
+            <Alert
+              type="info"
+              showIcon
+              data-testid="kb-publish-loaded"
+              message={lang === 'zh'
+                ? `已载入「${publishLoadedFrom}」的当前绑定（模型、生成参数、技能）。再次发布会按本弹窗的配置覆盖它。`
+                : `Loaded the current binding of "${publishLoadedFrom}" (model, generation params, skills). Publishing again overwrites it with this dialog.`}
+            />
+          )}
           <div>
             <div style={{ fontSize: 12, color: 'var(--v2-sub)', marginBottom: 4 }}>
               {text.kb_publish_model_label}（{text.kb_publish_model_hint}）

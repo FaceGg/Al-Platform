@@ -1390,9 +1390,10 @@ class TestKgSkillReference(unittest.TestCase):
         return marker
 
     @staticmethod
-    def _seed_job(kb_id):
+    def _seed_job(kb_id, params=None):
         with SessionLocal() as db:
-            job = KgExtractionJob(kb_id=uuid.UUID(kb_id), mode="llm", status="pending", params={})
+            job = KgExtractionJob(kb_id=uuid.UUID(kb_id), mode="llm", status="pending",
+                                 params=dict(params or {}))
             db.add(job)
             db.commit()
             return str(job.id)
@@ -1585,6 +1586,48 @@ class TestKgSkillReference(unittest.TestCase):
         for messages in captured:
             self.assertNotIn("已安装技能", messages[0]["content"] + messages[1]["content"])
             self.assertTrue(messages[1]["content"].startswith("【待抽取文本开始】"))
+
+    def test_job_respects_use_skills_false(self):
+        """按次开关（2026-12-30 用户拍板）：请求显式 use_skills=false 的任务不做
+        技能匹配、不注入——即便匹配函数能产出内容。"""
+        from app.services import knowledge_graph_llm_extraction as module
+
+        kb_id = _seed_kb(f"kg-skill-off-{uuid.uuid4().hex[:6]}")
+        _seed_doc(kb_id, "a.txt", ["点焊电流8kA会引起飞溅。", "点焊属于电阻焊工艺。"])
+        job_id = self._seed_job(kb_id, params={"use_skills": False})
+        with patch.object(module, "kb_skill_reference", return_value="【技能哨兵-sentinel】") as fake_ref:
+            captured = self._run_job_capturing_prompts(job_id)
+        fake_ref.assert_not_called()
+        self.assertEqual(len(captured), 2)
+        for messages in captured:
+            self.assertNotIn("已安装技能", messages[0]["content"] + messages[1]["content"])
+            self.assertNotIn("技能哨兵", messages[0]["content"] + messages[1]["content"])
+            self.assertTrue(messages[1]["content"].startswith("【待抽取文本开始】"))
+
+    def test_extract_api_records_use_skills_false_and_defaults_to_on(self):
+        """接口：use_skills=false 写进任务参数；缺省不写该键（=参考技能）。"""
+        h = login_headers()
+        tag = uuid.uuid4().hex[:6]
+
+        def post(kb_name, payload):
+            kb_id = _seed_kb(kb_name)
+            _seed_doc(kb_id, "a.txt", ["点焊电流8kA会引起飞溅。"])
+            with patch("app.tasks.kg_tasks.dispatch_kg_extraction"):
+                r = client.post(
+                    f"/api/knowledge/bases/{kb_id}/graph/extract", json=payload, headers=h,
+                )
+            self.assertEqual(r.status_code, 200, r.text)
+            with SessionLocal() as db:
+                return db.get(KgExtractionJob, uuid.UUID(r.json()["job_id"])).params or {}
+
+        params = post(f"kg-skill-api-off-{tag}", {"mode": "llm", "use_skills": False})
+        self.assertIs(params.get("use_skills"), False)
+        self.assertNotIn("force", params)
+        params = post(f"kg-skill-api-default-{tag}", {"mode": "llm"})
+        self.assertNotIn("use_skills", params)
+        params = post(f"kg-skill-api-on-{tag}", {"mode": "llm", "use_skills": True, "force": True})
+        self.assertNotIn("use_skills", params, "显式 True 与缺省同义，不落键")
+        self.assertTrue(params.get("force"))
 
 
 if __name__ == "__main__":

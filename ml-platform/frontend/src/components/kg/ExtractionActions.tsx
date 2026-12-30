@@ -1,4 +1,4 @@
-import { Button, Modal, Space, Tooltip, message } from "antd";
+import { Button, Checkbox, Modal, Space, Tooltip, Typography, message } from "antd";
 import { RobotOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { useI18n } from "../../i18n";
 import type { KgExtractionApi, KgExtractSummary } from "./useKgExtraction";
@@ -13,6 +13,11 @@ import type { KgExtractionApi, KgExtractSummary } from "./useKgExtraction";
  * - 点的是另一种 →「改用××抽取」：提示会替换现有图谱。
  * 深度抽取另有续建语义：有未完成分片（新增文档/上次失败）时默认只补这些
  * 分片，全部重做作为对话框里的次要动作——重做要重花全部大模型调用。
+ *
+ * 技能参考（2026-12-30）：深度抽取默认参考自动匹配的已安装技能（每个分片约多
+ * 1.5K 字符），确认框里可按次关掉。首次抽取沿用「直接开始、不弹确认」的既有
+ * 设计，只能用缺省值。确认框正文是静态节点——勾选状态经回调写回本次调用的
+ * 局部变量，确认/次要动作触发时读取。
  */
 export default function ExtractionActions({ extraction }: { extraction: KgExtractionApi }) {
   const { lang } = useI18n();
@@ -46,6 +51,22 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
     }
     return s;
   };
+
+  // 技能参考勾选（缺省勾选）：只影响本次运行里调用大模型的分片
+  const skillOption = (onChange: (checked: boolean) => void) => (
+    <div style={{ marginTop: 12 }} data-testid="kg-deep-skill-option">
+      <Checkbox defaultChecked onChange={(e) => onChange(e.target.checked)}>
+        {zh ? "参考已安装技能" : "Use installed skills"}
+      </Checkbox>
+      <div>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {zh
+            ? "自动匹配与知识库名、自定义本体相关的已启用技能，作为术语与工艺背景参考；每个分片约多 1.5K 字符。"
+            : "Auto-matches enabled skills related to the KB name and custom ontology as terminology background; about 1.5K more characters per chunk."}
+        </Typography.Text>
+      </div>
+    </div>
+  );
 
   const onQuick = async () => {
     if (!kbId || busy) return;
@@ -111,6 +132,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
       const lastStatus = s.llm?.latest_job?.status;
       if (pending === 0 && (lastStatus === "failed" || lastStatus === "cancelled")) {
         let dialog: { destroy: () => void } | undefined;
+        let useSkills = true;
         dialog = Modal.confirm({
           title: zh ? "上次深度抽取没有完成" : "The last deep extraction did not finish",
           width: 520,
@@ -121,6 +143,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                   ? `当前图谱由深度抽取生成${scale}，全部 ${chunks} 个分片都已抽取。重试只重新归并并同步图谱，不调用大模型。`
                   : `The current graph comes from deep extraction${scale}; all ${chunks} chunks are extracted. Retrying only re-runs the merge and sync steps without calling the LLM.`}
               </div>
+              {skillOption((checked) => { useSkills = checked; })}
               <div style={{ marginTop: 8 }}>
                 <Button
                   type="link"
@@ -128,7 +151,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                   style={{ padding: 0 }}
                   onClick={() => {
                     dialog?.destroy();
-                    extraction.startDeep(true);
+                    extraction.startDeep(true, useSkills);
                   }}
                 >
                   {rerunAllText}
@@ -144,6 +167,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
       }
       if (pending > 0) {
         let dialog: { destroy: () => void } | undefined;
+        let useSkills = true;
         dialog = Modal.confirm({
           title: zh ? "继续深度抽取？" : "Continue deep extraction?",
           width: 520,
@@ -158,6 +182,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                     ? `The current graph comes from deep extraction${scale}. ${pending} chunk(s) are not finished yet (new documents or previous failures). Deep extraction handles at most ${maxChunks} chunks per run: this run does ${batch}, the remaining ${pending - batch} continue next time.`
                     : `The current graph comes from deep extraction${scale}. ${pending} chunk(s) are not finished yet (new documents or previous failures); this run extracts only those.`)}
               </div>
+              {skillOption((checked) => { useSkills = checked; })}
               <div style={{ marginTop: 8 }}>
                 <Button
                   type="link"
@@ -165,7 +190,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                   style={{ padding: 0 }}
                   onClick={() => {
                     dialog?.destroy();
-                    extraction.startDeep(true);
+                    extraction.startDeep(true, useSkills);
                   }}
                 >
                   {rerunAllText}
@@ -175,19 +200,27 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
           ),
           okText: zh ? `抽取未完成的 ${batch} 片` : `Extract ${batch} pending chunk(s)`,
           cancelText,
-          onOk: () => extraction.startDeep(false),
+          onOk: () => extraction.startDeep(false, useSkills),
         });
         return;
       }
+      let rerunSkills = true;
       Modal.confirm({
         title: zh ? "该知识库已深度抽取过" : "Deep extraction already done",
         width: 520,
-        content: zh
-          ? `当前图谱由深度抽取生成${scale}，全部 ${chunks} 个分片都已抽取。重新抽取会用当前模型与词表重做全部分片并重建图谱，是否继续？`
-          : `The current graph comes from deep extraction${scale}; all ${chunks} chunks are extracted. Re-extraction redoes every chunk with the current model and ontology and rebuilds the graph. Continue?`,
+        content: (
+          <div>
+            <div>
+              {zh
+                ? `当前图谱由深度抽取生成${scale}，全部 ${chunks} 个分片都已抽取。重新抽取会用当前模型与词表重做全部分片并重建图谱，是否继续？`
+                : `The current graph comes from deep extraction${scale}; all ${chunks} chunks are extracted. Re-extraction redoes every chunk with the current model and ontology and rebuilds the graph. Continue?`}
+            </div>
+            {skillOption((checked) => { rerunSkills = checked; })}
+          </div>
+        ),
         okText: zh ? "重新抽取" : "Re-extract",
         cancelText,
-        onOk: () => extraction.startDeep(true),
+        onOk: () => extraction.startDeep(true, rerunSkills),
       });
       return;
     }
@@ -205,6 +238,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
           ? `需调用大模型抽取 ${pending} 个分片${effort}。`
           : `The LLM extracts ${pending} chunk(s)${effort}.`);
     let dialog: { destroy: () => void } | undefined;
+    let useSkills = true;
     dialog = Modal.confirm({
       title: zh ? "改用深度抽取？" : "Switch to deep extraction?",
       width: 520,
@@ -216,6 +250,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
               : `The current graph comes from ${source}${scale}. Quick and deep extraction do not coexist — the latest one wins: this run replaces the current graph.`}
           </div>
           <div>{plan}</div>
+          {skillOption((checked) => { useSkills = checked; })}
           {cached > 0 && (
             <div style={{ marginTop: 8 }}>
               <Button
@@ -224,7 +259,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                 style={{ padding: 0 }}
                 onClick={() => {
                   dialog?.destroy();
-                  extraction.startDeep(true);
+                  extraction.startDeep(true, useSkills);
                 }}
               >
                 {rerunAllText}
@@ -235,7 +270,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
       ),
       okText: zh ? "改用深度抽取" : "Switch to deep",
       cancelText,
-      onOk: () => extraction.startDeep(false),
+      onOk: () => extraction.startDeep(false, useSkills),
     });
   };
 
