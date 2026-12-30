@@ -209,9 +209,9 @@ export default function AIChatPage() {
   const saveChatTemplate = async () => {
     if (!systemPrompt.trim()) return;
     try {
-      const name = `${zh ? "对话人设模板" : "Chat persona"} ${new Date().toISOString().slice(5, 16).replace("T", " ")}`;
+      const name = `${zh ? "AI对话模板" : "AI chat template"} ${new Date().toISOString().slice(5, 16).replace("T", " ")}`;
       await createPromptTemplate({ name, stage: "chat", content: systemPrompt.trim() });
-      antdMessage.success(zh ? "已存为对话人设模板" : "Saved as chat persona template");
+      antdMessage.success(zh ? "已存为AI对话模板" : "Saved as AI chat template");
       fetchChatTemplates();
     } catch (error) {
       antdMessage.error(zh ? "保存模板失败" : "Failed to save template");
@@ -1213,7 +1213,7 @@ export default function AIChatPage() {
         />
         <Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 10 }}>{text.knowledgeBaseHint}</Text>
       </Modal>
-      {/* 系统提示词弹窗（每轮注入的角色设定；2026-12-29 起支持从「对话人设」模板快选/沉淀） */}
+      {/* 系统提示词弹窗（每轮注入的角色设定；2026-12-29 起支持从「AI对话」模板快选/沉淀） */}
       <Modal
         title={text.systemPrompt}
         open={modal === "prompt"}
@@ -1225,13 +1225,13 @@ export default function AIChatPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
           <Select
             style={{ minWidth: 240 }}
-            placeholder={zh ? "从模板选择（对话人设）" : "Pick a persona template"}
+            placeholder={zh ? "从模板选择（AI对话）" : "Pick an AI chat template"}
             onChange={(value) => void pickChatTemplate(value as string)}
             options={chatTemplates.map((item) => ({
               value: item.id,
               label: `${item.name} · ${zh ? "用" : "used "}${item.usage_count}${zh ? "次" : ""}`,
             }))}
-            notFoundContent={zh ? "暂无对话人设模板——写好提示词后点「存为模板」沉淀" : "No persona templates yet — save one below"}
+            notFoundContent={zh ? "暂无AI对话模板——写好提示词后点「存为模板」沉淀" : "No AI chat templates yet — save one below"}
           />
           <Button
             disabled={!systemPrompt.trim()}
@@ -1242,7 +1242,7 @@ export default function AIChatPage() {
         </div>
         <Input.TextArea autoComplete="off" value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} rows={6} />
         <Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 10 }}>
-          {zh ? "每轮对话开头注入的角色设定；保存后下次发送生效。模板沉淀在「智能体中心 / 提示词模板」的「对话人设」分组。" : "Injected at the start of every turn; applies from the next message. Saved templates live under Chat persona in Prompt Templates."}
+          {zh ? "每轮对话开头注入的角色设定；保存后下次发送生效。模板沉淀在「智能体中心 / 提示词模板」的「AI对话」分组。" : "Injected at the start of every turn; applies from the next message. Saved templates live under AI chat in Prompt Templates."}
         </Text>
       </Modal>
       {/* 技能弹窗（2026-12-15 运行时接入）：选用已安装技能 + 自动匹配开关。
