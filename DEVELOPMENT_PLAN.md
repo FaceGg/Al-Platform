@@ -685,6 +685,18 @@
   - **部署回执（2026-12-31 11:03）**：栈安静后（重启脚本内再次确认进行中任务为 0）已重启 worker 与
     scheduler，至此 backend / worker / scheduler 三个容器都在运行本批代码——上文「进程未重启」与 not_run 里
     的对应项关闭。not_run 里仍开放的只剩：真实浏览器等到超时、CI 全量门禁、推送。
+  - **推送回执（2026-12-31，用户裁定「推送」）**：本批 `c9efc6b0`、`e8861cce` 与并行会话在同一主干上的提交
+    （推送时为 `6796de8b`、`87794ff4`、`4fc8cef6`、`fd99f9d1`）一并推送 origin/main；推送触发的 CI 按用户
+    2026-11-16 指示不等待结果。not_run 里仍开放的只剩：真实浏览器等到超时、CI 全量门禁。
+  - **上一批 CI 定性（本次推送前核对时查到）**：第五批推送触发的 run 52877495700 结论为 **failure**——只有
+    `Quality (windows-latest)` 的「Run frontend tests」步骤失败，前端 117 个文件里 1 条：
+    `AgentSkillsPage.test.tsx` › offers repository and catalog-entry deletion only for custom repositories
+    `expected undefined to be truthy`（第 760 行：`waitFor` 用默认 1s 时限等可见的 Popconfirm 弹层，调用栈为
+    `wait-for.js` 的 `checkCallback`，即等待超时）；同一次运行里 Ubuntu 作业与后端套件通过。**不是第五、六批
+    的回归**：该测试文件、页面与技能接口自 `02f13eb4` 起无改动（最后修改于 `355728a4`），上一次 run
+    52694037908 的 Windows 作业通过，本机（同为 Windows）第六批全量 817 过里这条用例也通过——定性为既有用例
+    在慢运行器上的时序偶发（同文件 `0b55cdf1` 修过同类问题）。**用户指示不需要现在处理**（「你推送就行，
+    不用解决 CI 测试报错的问题」，并澄清不是不处理）：先推送；放宽该 `waitFor` 时限（只改测试代码）留待后续。
 - **2026-12-31 a297e663 重跑终态登记（接「a297e663 根修的部署、重跑与连带修复回执」）**：`02:57:34 UTC`
   **accepted**（一轮通过，13,916 token）。S3：recall_minority 0.9171 / f1 0.8389 / precision 0.7729 /
   accuracy 0.9456 / roc_auc 0.9855（全量 5000 行）；集成未采纳（soft voting recall 0.8549 < 单模型）；S4
