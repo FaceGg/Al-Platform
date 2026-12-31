@@ -35,6 +35,7 @@ from app.models.project import Project  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.agent.servitize import (  # noqa: E402
     activate_servitize,
+    deployment_owned_by_run,
     derive_error_classes,
     servitize_lock,
     servitize_recipe,
@@ -52,6 +53,90 @@ _RECIPE_CONTENT = {
     "acceptance_gates": {"recall_minority": 0.90},
     "smoke_row": {"f1": 5.0, "f2": -1.0},
 }
+
+
+class _StubDb:
+    """deployment_owned_by_run 的 db.get 桩：按 (模型类名, id) 取预置对象。"""
+
+    def __init__(self, table=None):
+        self._table = table or {}
+
+    def get(self, model, key):
+        return self._table.get((model.__name__, str(key)))
+
+
+class _Obj:
+    def __init__(self, **attrs):
+        for name, value in attrs.items():
+            setattr(self, name, value)
+
+
+class TestDeploymentOwnedByRun(unittest.TestCase):
+    """自动服务化绑定归属校验（任务 a297e663 实证：曾绑「项目内最新 running
+    部署」绑到其他任务，真实冒烟 fail-closed 拒发布）。"""
+
+    RUN_ID = "12345678-aaaa-bbbb-cccc-dddddddddddd"
+
+    def _run(self, champion=None):
+        return _Obj(
+            id=self.RUN_ID,
+            result_json=(
+                {"s3_champion_artifact_id": champion} if champion else {}
+            ),
+        )
+
+    def test_deployment_name_prefix_owned(self):
+        dep = _Obj(name="智能体部署-12345678-ab12cd", model_version_id=None)
+        self.assertTrue(deployment_owned_by_run(_StubDb(), dep, self._run()))
+
+    def test_foreign_deployment_not_owned(self):
+        # 12-29 实测被误绑的部署名（属任务 b3e40686）
+        dep = _Obj(name="智能体部署-b3e40686-9450a9", model_version_id=None)
+        self.assertFalse(deployment_owned_by_run(_StubDb(), dep, self._run()))
+
+    def test_registered_model_name_owned(self):
+        from app.models.model_registry import ModelVersion, RegisteredModel
+
+        version = _Obj(registered_model_id="r1", source_model_library_id="l1")
+        db = _StubDb({
+            ("ModelVersion", "v1"): version,
+            ("RegisteredModel", "r1"): _Obj(name="agent-s3-12345678 - r - LightGBM"),
+        })
+        dep = _Obj(name="手工命名的部署", model_version_id="v1")
+        self.assertTrue(deployment_owned_by_run(db, dep, self._run()))
+
+    def test_library_name_and_champion_artifact_owned(self):
+        from app.models.model_library import ModelLibrary
+        from app.models.model_registry import ModelVersion
+
+        db = _StubDb({
+            ("ModelVersion", "v1"): _Obj(registered_model_id="r-none", source_model_library_id="l1"),
+            ("RegisteredModel", "r-none"): None,
+            ("ModelLibrary", "l1"): _Obj(name="智能体S3冠军-12345678 - CatBoost", model_artifact_id="x"),
+        })
+        dep = _Obj(name=None, model_version_id="v1")
+        self.assertTrue(deployment_owned_by_run(db, dep, self._run()))
+        # ④ 跨命名兜底：库名无前缀，但库条目物化自本 run 冠军工件
+        db2 = _StubDb({
+            ("ModelVersion", "v2"): _Obj(registered_model_id="r-none", source_model_library_id="l2"),
+            ("RegisteredModel", "r-none"): None,
+            ("ModelLibrary", "l2"): _Obj(name="AutoML 模型结果：LightGBM", model_artifact_id="champ-9"),
+        })
+        dep2 = _Obj(name="whatever", model_version_id="v2")
+        run2 = _Obj(id=self.RUN_ID, result_json={"s3_champion_artifact_id": "champ-9"})
+        self.assertTrue(deployment_owned_by_run(db2, dep2, run2))
+        self.assertFalse(deployment_owned_by_run(db2, dep2, self._run(champion="other")))
+
+    def test_missing_version_and_db_errors_fail_closed(self):
+        self.assertFalse(deployment_owned_by_run(
+            _StubDb(), _Obj(name="x", model_version_id="nope"), self._run()))
+
+        class _BoomDb:
+            def get(self, model, key):
+                raise RuntimeError("db down")
+
+        self.assertFalse(deployment_owned_by_run(
+            _BoomDb(), _Obj(name="x", model_version_id="v"), self._run()))
 
 
 class TestDeriveErrorClasses(unittest.TestCase):

@@ -13,6 +13,7 @@ tests inject a deterministic fake.
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from collections import Counter
 from typing import Callable
@@ -44,6 +45,11 @@ DEFAULT_GATES = {PRIMARY_METRIC: 0.90}
 # 重连不嵌套——网络失败（重连耗尽）计入同一总预算，达限直接升级人工，不再
 # 「8 轮生成 × 每轮 5 次重连」相乘成 40 次底层调用/80 分钟挂起。成功即清零。
 NETWORK_FAILURE_LIMIT = 8
+# S2 阶段网络失败的累计墙钟预算：单次调用的重连护栏（30 次×10s + 最长 1h 墙钟，
+# 用户裁定）不动，但 8 次失败相乘最坏可挂 8 小时才升级。实测恢复窗口 41 分钟
+# （2026-12-31 任务 a297e663 重跑：S2 连断 26 次后上游放行），2h ≈ 3 倍余量；
+# 与次数预算「或」语义，先到先判，达限升级 AGENT_S2_LLM_FAILED。
+S2_NETWORK_WALL_BUDGET_SECONDS = 2 * 3600
 # 无监督（anomaly）默认门禁（2026-12-01 放宽，用户实测后裁定）：无监督无真值，
 # 合成基准指标只衡量「对合成扰动的可分性」——perturbation 低是数据特性非模型
 # 缺陷；用户没设置硬指标时不应该把每个任务都判不合格（数据不可增，判死=不可
@@ -87,6 +93,24 @@ def anomaly_default_gates(contamination: float | None = None) -> dict:
     return gates
 
 
+def _running_deployments(db, project_id):
+    """项目内 running 部署（新→旧）。
+
+    独立成模块级函数是测试缝：部署行链重（model_version FK 不可空，须先建
+    注册模型/版本/工件链），单测以本函数名注入桩部署，不必造全链。"""
+    from app.models.model_registry import InferenceDeployment
+
+    return (
+        db.query(InferenceDeployment)
+        .filter(
+            InferenceDeployment.project_id == project_id,
+            InferenceDeployment.observed_state == "running",
+        )
+        .order_by(InferenceDeployment.created_at.desc())
+        .all()
+    )
+
+
 class AgentRunner:
     def __init__(
         self,
@@ -116,6 +140,8 @@ class AgentRunner:
         self._s3_champion: dict | None = None
         # 网络失败连续计数（跨轮次共享的总预算，见 NETWORK_FAILURE_LIMIT）
         self._network_fail_streak = 0
+        # 网络失败累计墙钟（S2_NETWORK_WALL_BUDGET_SECONDS 总预算，与次数「或」）
+        self._network_fail_wall_seconds = 0.0
         # 已注入、尚未计入使用统计的技能 id：等 S1 模型调用成功返回后才计数
         # （见 _mark_skills_used_once）
         self._skills_pending_use: list[str] = []
@@ -755,19 +781,24 @@ class AgentRunner:
             else:
                 note["recipe_fixated"] = "already"
             note["recipe_id"] = result.get("recipe_id")
-            # 绑定既有部署起草三资产：项目内取最新 running 部署，无则待档案页续。
+            # 绑定既有部署起草三资产：只绑「溯源到本任务」的 running 部署——
+            # a297e663 实证：按「项目内最新 running」会绑到其他任务的部署
+            # （特征契约不匹配 → 真实冒烟 fail-closed 拒发布，用户只看到
+            # auto_servitize_failed 而非「本任务尚无部署」）。归属判定见
+            # servitize.deployment_owned_by_run；无归属部署 → pending_no_deployment，
+            # 档案页「一键部署」铸出本任务部署后续起。
             deployment = None
+            running_candidates: list = []
             try:
-                from app.models.model_registry import InferenceDeployment
+                from app.services.agent.servitize import deployment_owned_by_run
 
-                query = self.db.query(InferenceDeployment).filter(
-                    InferenceDeployment.project_id == self.run.project_id
+                running_candidates = _running_deployments(
+                    self.db, self.run.project_id
                 )
-                deployment = (
-                    query.filter(InferenceDeployment.observed_state == "running")
-                    .order_by(InferenceDeployment.created_at.desc())
-                    .first()
-                )
+                for candidate in running_candidates:
+                    if deployment_owned_by_run(self.db, candidate, self.run):
+                        deployment = candidate
+                        break
             except Exception:  # noqa: BLE001 - 部署探测失败按无部署处理
                 deployment = None
             if deployment is not None:
@@ -791,6 +822,12 @@ class AgentRunner:
                 }
             else:
                 note["servitize"] = "pending_no_deployment"
+                if running_candidates:
+                    note["servitize_note"] = (
+                        f"项目内有 {len(running_candidates)} 个运行中部署但都不属于"
+                        "本任务（自动绑定只认本任务冠军铸出的部署）——请在任务"
+                        "档案页「一键部署」铸出本任务的部署后再续服务化"
+                    )
         except Exception:  # noqa: BLE001 - 自动服务化失败不影响验收终态
             logger.warning(
                 "agent run %s: auto servitize failed", self.run.id, exc_info=True
@@ -854,15 +891,21 @@ class AgentRunner:
         guidance_feature = (self.guidance or {}).get("feature")
 
         for attempt in range(1, MAX_S2_ATTEMPTS + 1):
-            # 网络失败总预算（「或」语义，不与重连嵌套）：连续网络失败达限
+            # 网络失败总预算（「或」语义，不与重连嵌套）：次数或累计墙钟达限
             # 直接升级人工——不再「8 轮 × 每轮 5 次重连」相乘挂起 80 分钟。
-            if self._network_fail_streak >= NETWORK_FAILURE_LIMIT:
-                return self._escalate(
-                    "AGENT_S2_LLM_FAILED",
-                    detail=(
-                        f"网络失败已达 {self._network_fail_streak} 次总预算上限"
-                        "（出网链路对长流式连接间歇阻断）。请检查网络后重提。"
-                    ),
+            # 墙钟预算 2h：单次调用 1h 护栏不动，8 次相乘最坏 8h 压到 2h。
+            # 用异常上抛而非 return self._escalate(...)——调用方按三元组解包
+            # 本函数返回值，直接返回 AgentRun 曾使预算路径 TypeError 崩执行线程
+            # （用户看到 AGENT_EXECUTOR_CRASHED 而非 AGENT_S2_LLM_FAILED）。
+            if (
+                self._network_fail_streak >= NETWORK_FAILURE_LIMIT
+                or self._network_fail_wall_seconds >= S2_NETWORK_WALL_BUDGET_SECONDS
+            ):
+                raise _S2BudgetExhausted(
+                    f"网络失败已达总预算上限（{self._network_fail_streak} 次，"
+                    f"累计 {int(self._network_fail_wall_seconds)}s / "
+                    f"{S2_NETWORK_WALL_BUDGET_SECONDS}s；出网链路对长流式连接"
+                    "间歇阻断）。请检查网络后重提。"
                 )
             counter = Counter(entry.get("error", "") for entry in error_history)
             meta_hint = bool(
@@ -873,6 +916,7 @@ class AgentRunner:
             # 持有）→ 全平台所有带审计写的 POST 在锁后排队冻死（2026-12-01
             # 任务 e0aa24ac 实证：S2 事务 idle 6 分钟，登录/回传等 POST 全挂）。
             self.db.commit()
+            network_call_started = time.monotonic()
             script, error, usage = run_s2(
                 self.db,
                 config=self.config,
@@ -902,6 +946,9 @@ class AgentRunner:
                 # 网络层失败（重连耗尽/传输错误）计入总预算；脚本/契约失败不计
                 if error.startswith("llm_call_failed"):
                     self._network_fail_streak += 1
+                    self._network_fail_wall_seconds += (
+                        time.monotonic() - network_call_started
+                    )
                 attempt_record["error"] = error
                 error_history.append(attempt_record)
                 attempts.append(attempt_record)
@@ -1095,9 +1142,15 @@ class AgentRunner:
             # ---- S2 -------------------------------------------------
             self.run.current_stage = "s2"
             self.db.commit()
-            feature_df, s2_attempts, feature_script = self._run_s2_stage(
-                report, skill_references=skill_block or None
-            )
+            try:
+                feature_df, s2_attempts, feature_script = self._run_s2_stage(
+                    report, skill_references=skill_block or None
+                )
+            except _S2BudgetExhausted as budget_error:
+                self._record_round(round_number, s2_attempts=[], verdict=None, hints=[])
+                return self._escalate(
+                    "AGENT_S2_LLM_FAILED", detail=budget_error.detail
+                )
             if feature_df is None:
                 self._record_round(
                     round_number, s2_attempts=s2_attempts, verdict=None, hints=[]
@@ -1550,6 +1603,16 @@ class AgentRunner:
 
 class _BudgetExceeded(Exception):
     """Token 预算熔断（内部信号，由 run_to_completion 统一落终态）。"""
+
+
+class _S2BudgetExhausted(Exception):
+    """S2 网络失败总预算（次数/累计墙钟）耗尽——携带升级 detail，
+    由 _execute 捕获后落 AGENT_S2_LLM_FAILED（不可直接 return escalate：
+    _run_s2_stage 返回值按三元组解包）。"""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
 
 
 class _RunCancelled(Exception):

@@ -760,3 +760,25 @@
   - **部署 / 遗留**：提交与部署回执见下一条。未做（范围外，待裁定）——删除实验不清理追踪侧（追踪库 166 个
     实验 vs 平台表 5 个，孤儿来源未逐一核实）；AutoML 任务在进度列仍显示「轮次」文案；手动训练固定 SGD
     线性模型且本机 0 使用。
+- **2026-12-31 服务化绑定归属校验 + S2 网络失败墙钟预算（用户对前条「待裁定」两项裁定「2、3 按照你的建议来实施」，同轮指示推送）**：
+  - **② 归属校验**：`servitize.deployment_owned_by_run`——部署名（`智能体部署-{run8}-…`）/ 注册模型名
+    （`agent-s3-{run8} - …`）/ 模型库名（`智能体S3冠军-{run8} …`）任一带本 run8 段，或库条目物化自本 run
+    冠军工件（跨命名兜底），任一命中即本任务产物；判定异常按不归属 fail-closed（宁可待人工部署，不绑错）。
+    runner 自动路径改为逐候选过滤；无归属部署 → `pending_no_deployment` + `servitize_note` 说明（前端档案
+    静态标签不渲染 note，形态兼容）。`_running_deployments` 抽成模块级测试缝（部署行 model_version FK
+    不可空须建全链，单测免造）。测试：归属跳过（复现 b3e40686 部署名）/归属绑定/OwnedByRun 5 例。
+  - **③a S2 网络失败总预算**：单次重连护栏（30 次×10s + 最长 1h 墙钟）不动；阶段级新增累计墙钟预算 2h，
+    与 8 次次数预算「或」语义先到先判——8×1h=8h 最坏挂起压到 2h（实测恢复窗口 41 分钟：本日重跑 S2 连断
+    26 次后放行，2h ≈ 3 倍余量）。
+  - **连带根修（新测试暴露的潜伏 bug）**：`_run_s2_stage` 预算耗尽原写法 `return self._escalate(...)` 返回单个
+    AgentRun，调用方按三元组解包 → TypeError 崩执行线程 → 用户看到 `AGENT_EXECUTOR_CRASHED` 而非
+    `AGENT_S2_LLM_FAILED`；旧 8 次次数路径同样中招且零测试覆盖（全测试文件无引用）。改专用异常
+    `_S2BudgetExhausted` 上抛 + `_execute` 捕获落正确错误码。
+  - **验证**：新增 9 用例（runner 4 + servitize OwnedByRun 5）全过；8 模块 CI 口径隔离回归 212 用例全过
+    （runner 33 / servitize 24 / contracts 36 / llm_retry 15 / loop_retrain 52 / extras 10 / center_api 32 /
+    wizard 10）；前端 `TERMINAL_EXPLAIN` 补 `AGENT_S2_LLM_FAILED`（手册错误码表「原文照录」对齐），
+    tsc 零错。脚本 `temp_test/regress_servitize_bound.py`。
+  - **文档**：技术方案 §12.1 追加「绑定归属」与「S2 总预算」两注；手册 §5.1「启动并服务化」行改写 +
+    §3.8 补 `AGENT_S2_LLM_FAILED` 行 + docx 重导（4 锚点 HIT）；帮助中心 oneclick-deploy FAQ 两行（S2 预算
+    护栏 + 服务化绑定归属）；本台账。
+  - **部署 / 推送**：见下一条回执。

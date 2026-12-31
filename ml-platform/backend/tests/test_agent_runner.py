@@ -241,6 +241,95 @@ class TestAgentRunner(RunnerHarness, unittest.TestCase):
         # 无既有 running 部署 → 按设计固化到配方为止
         self.assertEqual(note.get("servitize"), "pending_no_deployment")
 
+    def _build_with_auto_servitize(self):
+        """共用骨架：新项目 + 全链 fake 通过 + auto_servitize=True。"""
+        from app.models.project import Project
+
+        with SessionLocal() as db:
+            project = Project(name="runner-servitize-" + uuid4().hex[:6], owner_id=None)
+            db.add(project)
+            db.commit()
+            project_id = uuid.UUID(str(project.id))
+        passes = {
+            "run_s1": lambda db, **kw: (_REPORT, None, {"total_tokens": 10}),
+            "run_s2": lambda db, **kw: (_SCRIPT_OK, None, {"total_tokens": 10}),
+            "run_s4": lambda db, **kw: (_verdict("pass"), None, {"total_tokens": 10}),
+        }
+        return self.build(
+            passes,
+            run_kwargs={"project_id": project_id},
+            guidance={"auto_servitize": True},
+        )
+
+    def test_auto_servitize_skips_foreign_running_deployment(self):
+        """a297e663 回归：自动服务化不得绑定其他任务的 running 部署——
+        项目里有 running 部署但都不属于本任务 → pending_no_deployment + 说明。"""
+        runner, db, _run_id = self._build_with_auto_servitize()
+        foreign = mock.Mock()
+        foreign.name = "智能体部署-b3e40686-9450a9"  # 12-29 实测被误绑的部署名
+        foreign.model_version_id = None
+        self.addCleanup(setattr, runner_module, "_running_deployments", runner_module._running_deployments)
+        runner_module._running_deployments = lambda db, project_id: [foreign]
+        result = runner.run_to_completion()
+        note = (result.result_json or {}).get("auto_servitize") or {}
+        self.assertIsNone(note.get("error"), f"auto servitize failed: {note}")
+        self.assertEqual(note.get("servitize"), "pending_no_deployment")
+        self.assertIn("不属于", note.get("servitize_note") or "")
+
+    def test_auto_servitize_binds_owned_deployment(self):
+        """归属命中（部署名带本 run8 段）→ 正常绑定起草三资产。"""
+        runner, db, run_id = self._build_with_auto_servitize()
+        owned = mock.Mock()
+        owned.name = f"智能体部署-{str(run_id)[:8]}-abcd12"
+        owned.id = uuid.uuid4()
+        draft = mock.Mock()
+        draft.deployment_id = owned.id
+        draft.loop_config_id = uuid.uuid4()
+        draft.model_api_id = uuid.uuid4()
+        self.addCleanup(setattr, runner_module, "_running_deployments", runner_module._running_deployments)
+        runner_module._running_deployments = lambda db, project_id: [owned]
+        with mock.patch(
+            "app.services.agent.servitize.servitize_recipe", return_value=draft
+        ) as fake_servitize:
+            result = runner.run_to_completion()
+        note = (result.result_json or {}).get("auto_servitize") or {}
+        self.assertIsNone(note.get("error"), f"auto servitize failed: {note}")
+        self.assertEqual(note["servitize"]["deployment_id"], str(owned.id))
+        fake_servitize.assert_called_once()
+        self.assertEqual(fake_servitize.call_args.kwargs["deployment_id"], owned.id)
+
+    def test_s2_network_wall_budget_escalates(self):
+        """S2 网络失败累计墙钟达预算（2h）即升级——次数未超限也拦。
+
+        a297e663 实证恢复窗口 41 分钟（预算须给足余量），但 8 次 × 单次 1h
+        重连护栏相乘最坏挂 8h 不许。假时钟：每次调用耗 1h 后放弃。"""
+        class _FakeClock:
+            def __init__(self):
+                self.now = 0.0
+
+            def monotonic(self):
+                return self.now
+
+        clock = _FakeClock()
+
+        def fake_s2(db, **kwargs):
+            clock.now += 3600.0  # 单次调用 1h 重连护栏耗尽
+            return None, "llm_call_failed: ReadTimeout: no progress", {"total_tokens": 10}
+
+        runner, db, _run_id = self.build(
+            {
+                "run_s1": lambda db, **kw: (_REPORT, None, {"total_tokens": 10}),
+                "run_s2": fake_s2,
+                "run_s4": lambda db, **kw: (_verdict("pass"), None, {"total_tokens": 10}),
+                "time": clock,
+            },
+        )
+        result = runner.run_to_completion()
+        self.assertEqual(result.status, "waiting_escalate")
+        self.assertEqual(result.error_code, "AGENT_S2_LLM_FAILED")
+        detail = result.memory_json["escalation"]["detail"]
+        self.assertIn("7200", detail, f"escalation detail should carry wall seconds: {detail}")
+
     def test_s3_feature_table_persisted_as_dataset_artifact(self):
         """特征表工件（可追溯性，2026-12-01）：S2 特征工程表落盘为 dataset。
 

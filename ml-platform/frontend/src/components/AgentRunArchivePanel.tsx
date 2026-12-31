@@ -92,6 +92,11 @@ const TERMINAL_EXPLAIN: Record<string, { signal: string; why: string; advice: st
     why: "多轮生成的特征脚本均未通过沙箱验证（违反列数/泄漏/运行约束）。",
     advice: "建议：在向导第二步明确数据形态与必留列，或换个能力更强的模型档案。",
   },
+  AGENT_S2_LLM_FAILED: {
+    signal: "特征工程大模型服务不可用",
+    why: "S2 阶段调用大模型网络失败超出总预算（8 次或累计 2 小时墙钟；出网链路对长流式连接间歇阻断）。",
+    advice: "建议：检查网络后重提；期间任务详情可见「正在重连」状态与最后错误。",
+  },
   AGENT_S3_TRANSFORM_FAILED: {
     signal: "特征脚本全量执行失败",
     why: "特征脚本在沙箱样本上通过，但对全量数据重放时失败（行数/内存/超时）。",

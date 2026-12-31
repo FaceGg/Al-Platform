@@ -42,6 +42,61 @@ def servitize_lock(project_id) -> threading.Lock:
         return lock
 
 
+def deployment_owned_by_run(db: Session, deployment, run) -> bool:
+    """部署是否溯源到本任务（自动服务化绑定的归属校验）。
+
+    背景（2026-12-31 任务 a297e663 实证）：自动服务化曾绑「项目内最新 running
+    部署」且不校验归属——多任务共项目时绑到别人的部署，真实冒烟 fail-closed
+    拒发布，用户只看到 auto_servitize_failed 而非「本任务尚无部署」。
+
+    归属信号（S3 直部署链三处命名都带 run8 段；引擎重铸链换版不换部署，
+    同样被部署名覆盖），任一命中即本任务产物：
+    ① 部署名 ``智能体部署-{run8}-…``；
+    ② 注册模型名 ``agent-s3-{run8} - …``；
+    ③ 模型库名 ``智能体S3冠军-{run8} …``；
+    ④ 部署版本的库条目直接物化自本 run 的 S3 冠军工件（跨命名约定兜底）。
+    判定异常按不归属处理（fail-closed：宁可待人工部署，不绑错）。
+    """
+    run_key = str(getattr(run, "id", "") or "")[:8]
+    if not run_key:
+        return False
+    deployment_name = str(getattr(deployment, "name", "") or "")
+    if deployment_name.startswith(f"智能体部署-{run_key}-"):
+        return True
+    version_id = getattr(deployment, "model_version_id", None)
+    if version_id is None:
+        return False
+    try:
+        from app.models.model_library import ModelLibrary
+        from app.models.model_registry import ModelVersion, RegisteredModel
+
+        version = db.get(ModelVersion, version_id)
+        if version is None:
+            return False
+        registered = db.get(RegisteredModel, version.registered_model_id)
+        if registered is not None and str(registered.name or "").startswith(
+            f"agent-s3-{run_key} "
+        ):
+            return True
+        library_id = getattr(version, "source_model_library_id", None)
+        if library_id is None:
+            return False
+        library = db.get(ModelLibrary, library_id)
+        if library is None:
+            return False
+        if str(library.name or "").startswith(f"智能体S3冠军-{run_key} "):
+            return True
+        champion_id = str(
+            ((getattr(run, "result_json", None) or {}).get("s3_champion_artifact_id"))
+            or ""
+        )
+        return bool(champion_id) and str(
+            getattr(library, "model_artifact_id", "") or ""
+        ) == champion_id
+    except Exception:  # noqa: BLE001 - 归属判定失败按不归属（fail-closed）
+        return False
+
+
 def _bridge_feature_script(script: str | None) -> str:
     """S2 沙箱契约（def transform(df)）→ 闭环 python_script 算子契约（result=）。
 
