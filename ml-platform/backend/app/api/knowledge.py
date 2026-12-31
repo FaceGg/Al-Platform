@@ -1285,7 +1285,11 @@ def extract_kb_graph_endpoint(
         doc_query = doc_query.filter(Document.id.in_(wanted))
     documents = doc_query.all()
     if not documents:
-        raise HTTPException(422, "No documents to extract from")
+        # 用户点「抽取」能看到的业务提示用中文（与本文件其它可据此行动的提示一致）
+        raise HTTPException(
+            422,
+            "所选文档不存在" if doc_ids else "该知识库还没有文档，请先上传文档再抽取",
+        )
 
     from app.models.knowledge import KgExtractionJob
 
@@ -1315,7 +1319,7 @@ def extract_kb_graph_endpoint(
             is not None
         )
         if not has_chunks:
-            raise HTTPException(422, "No chunks available for LLM extraction")
+            raise HTTPException(422, "文档尚未完成切分，请稍后再试")
         params: dict = {}
         if doc_ids:
             params["doc_ids"] = [str(x) for x in doc_ids]

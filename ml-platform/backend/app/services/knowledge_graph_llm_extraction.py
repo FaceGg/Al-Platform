@@ -384,6 +384,25 @@ def selected_skill_reference(db, skill_ids) -> str | None:
     return format_skill_block(context, KG_SKILL_FORBIDDEN)
 
 
+def _count_selected_skill_usage(db, job) -> list[str]:
+    """任务成功收尾后给手选的技能各计一次使用（按任务计，不按分片）。
+
+    只计执行期真正注入了的技能（:func:`skill_runtime.skills_by_ids_lenient`：建任务
+    后被停用/卸载的跳过）。统计是旁路：失败只记 warning，不能把已成功的任务拖成
+    失败。返回实际计数的技能 id。
+    """
+    from app.services.agent.skill_runtime import mark_skills_used, skills_by_ids_lenient
+
+    try:
+        skills = skills_by_ids_lenient(db, (job.params or {}).get("skill_ids"))
+        if not skills:
+            return []
+        return mark_skills_used(db, [str(skill.id) for skill in skills])
+    except Exception:  # noqa: BLE001 - 统计是旁路，不影响任务状态
+        logger.warning("kg skill usage count failed job=%s", job.id, exc_info=True)
+        return []
+
+
 def run_kg_extraction_job(job_id: str) -> None:
     """任务主体：分片调 LLM → 聚合落库 → 融合自动归并 → Neo4j 投影。"""
     import datetime
@@ -519,6 +538,9 @@ def run_kg_extraction_job(job_id: str) -> None:
         failed_chunk_ids: set = set()
         ok_chunk_ids: set = set()
         chunk_errors: dict = {}
+        # 本次运行里「带技能引述块、且由模型返回」的分片数（ok/empty 都是模型调用成功，
+        # failed 不算）——任务成功后据此决定是否给手选技能计一次使用（按任务计）
+        skill_model_returns = 0
         for row in replay:
             touched_entities, touched_relations = _merge_unit_into_graph(
                 db, kb, ontology, row.result,
@@ -549,7 +571,10 @@ def run_kg_extraction_job(job_id: str) -> None:
 
         def _record(chunk_id, content, status, unit, error, calls) -> None:
             """落地一个分片的结果（单元结果 upsert；成功则即时并入图），单事务提交。"""
+            nonlocal skill_model_returns
             job.llm_calls += calls
+            if kb_skill_ref and status in ("ok", "empty"):
+                skill_model_returns += 1
             content_hash = _content_hash(content)
             # upsert：failed 分片续抽重做时旧行还在（唯一约束），更新
             # 原行而不是插入——重试成功会把 failed 行转 ok
@@ -699,6 +724,11 @@ def run_kg_extraction_job(job_id: str) -> None:
                     )
         job.finished_at = datetime.datetime.utcnow()
         db.commit()
+        # 技能使用统计（2026-12-31）：手选的技能按「一次任务」计一次，不按分片计
+        # （一个任务几十上百片，按片计会把使用次数放大到没有参考价值）。任务成功、
+        # 且本次确有带技能引述块的分片由模型返回（不是全走缓存回放）才计。
+        if job.status == "succeeded" and kb_skill_ref and skill_model_returns:
+            _count_selected_skill_usage(db, job)
     except Exception as error:  # noqa: BLE001 - 任务层兜底：失败原因进 job 行
         if job is not None:
             import datetime

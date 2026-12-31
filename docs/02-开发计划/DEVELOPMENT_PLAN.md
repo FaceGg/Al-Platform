@@ -628,3 +628,57 @@
     ⑤ 上游持续故障时 S2 的失败预算=8 次 × 单次最长 1h，任务最长可挂 8 小时才升级 AGENT_S2_LLM_FAILED，
     是否收紧待裁定；⑥ `waiting_escalate` 无应用内「重试」入口，仍只能 DB 复位；⑦ Mimosa 提交前扫描
     `scanner_no_output`，本次不构成安全结论。
+- **2026-12-31 技能拓展第六批（用户裁定「1、2、3、4 都按照你建议的方案实施」：第五批登记的四项待裁定落地）**：
+  - **第五批推送回执**：`fc210243` 已推 origin/main（`02f13eb4..fc210243`，连同第四批 `6e6d7e78`）；推送触发的
+    CI run 52877495700 按用户指示未等待结果。
+  - **① 单元测试不再真实调用大模型**：用户裁定的是两条；排查同类调用点后共处理 5 条既有用例（都没给网关打桩，
+    本机每跑一次就真实调用——用本机缺省档案、走系统代理或直连，调用失败被降级逻辑吞掉所以照样通过）：
+    `test_kg_pipeline::TestKgFusion::test_alias_and_conflict_and_fuzzy`（融合仲裁改为不可用 → 进人工队列）、
+    `test_wave2_fixes_20261128::TestAuditReportEndpoints::test_detail_and_export_md`、
+    `test_audit_qa::TestCitations::test_build_report_renders_evidence_list`、
+    `test_audit_qa::TestAskMetrics::test_off_registry_question_is_denied`、
+    `test_audit_fixes_20261127::…::test_audit_report_falls_back_without_gateway`（此前全靠真实调用失败才
+    通过）。后三条是排查中发现并一并处理的——其中两条调用 `build_report`，本批的重试会让真实失败的等待
+    时间翻倍。**验证**：unittest 口径下四个模块连到外网/代理的 `socket.connect` = 0；`test_audit_qa` 耗时
+    66s → 3.5s。定位工具 `temp_test/repro-annotation/diag_socket_unittest.py`（`sys.addaudithook`）。
+    **教训**：pytest 会捕获并丢弃通过用例的打印，钩子事件必须写文件，否则得出「零连接」的假阴性（本轮先踩
+    后更正）。
+  - **② 审计叙述：失败重试一次 + 留痕**：`AUDIT_NARRATIVE_ATTEMPTS=2`，只重试暂态失败（复用
+    `agent.llm_client._is_retryable_error`），空回复重试时正文预算翻倍（400 → 800）；每次失败与最终回退都记
+    warning。**重试前必须提交调用方会话**——网关把出口审计行写进调用方事务且不提交，审计链行锁会被带进
+    下一次网络调用（60s+），全平台写审计的请求排队（e99a06e2 / 9e0264c9 修过的 P0 根因）；用
+    `_settle_caller_transaction(db)` 释放，端点在调用叙述前没有业务写入，提交的只有审计行。前端
+    `createAuditReport` 单独放宽超时到 180s（全局 30s 等不到重试结果，而服务端仍会生成并入库）；真等到
+    超时给中文提示并保留弹窗。
+  - **③ 手选技能计入使用次数（按任务计一次）**：审计报告在叙述由模型成功生成时计（`build_report(stats=)`
+    回填 `narrative_from_model`；在审计动作提交**之后**调用 `mark_skills_used`——它自带提交，不能放进审计
+    事务）；深度抽取在任务 succeeded、带技能引述块且至少一个分片由模型返回时计（`skill_model_returns`）；
+    回退、任务失败或取消、全走缓存回放、执行期被停用而跳过的不计。单位选「任务」：按分片计会放大几十上百倍。
+  - **④ 深度抽取业务提示改中文**：`No documents to extract from` →「该知识库还没有文档，请先上传文档再抽取」
+    （带 `doc_ids` 时为「所选文档不存在」）；同一个按钮能触发的另一条英文 `No chunks available for LLM
+    extraction` 一并改为「文档尚未完成切分，请稍后再试」。
+  - **测试**：后端 9 模块按 CI 同款隔离全过（`test_audit_qa` 25、`test_audit_fixes_20261127` 20、
+    `test_wave2_fixes_20261128` 24、`test_kg_pipeline` 45，牵连 5 模块）；**变异验证** 7 项全红（去掉重试 3、
+    去掉重试前提交 1、去掉 warning 3、不翻倍预算 1、去掉审计计数 1、去掉图谱计数 1、还原英文 1）。前端
+    `AuditQaPage.test.tsx` 6（+1）、全量 117 文件 817 过/19 跳过、tsc 零错。
+  - **共享工作树处置**：验证期间并行会话在同一工作树持续改动并提交（`6796de8b`，另有一批未提交：
+    experiments / TrainingJobsPage / help index 等），其半成品会让共享树里的 tsc 与全量测试失败。本批改为在
+    **干净临时工作树**（`git worktree`，基线 `6796de8b` + 本批文件）完成文档修改、全部验证与提交，再同步回
+    共享树——只带自己的文件，对方的未提交改动原样保留。**发现**：`docs/03-架构与参考/api_reference.md` 在
+    技能拓展之前就已与原件不同步（399 对 420 行，最后更新于 bbdaed7b），本批只把涉及的 §17 补进副本，其余
+    历史漂移未处理。
+  - **部署与真实栈活体**（本机 Docker 栈，真实大模型）：4 个后端文件 cp 到 backend / worker / scheduler，API
+    容器已重启；worker / scheduler 进程未重启（栈内有并行会话的智能体任务 a297e663 在跑，不能打断）——
+    worker 的抽取模块是任务内延迟导入，且 worker 自重建以来尚未加载过旧版，新任务直接加载新代码（下面的
+    真实任务即经此路径）。前端从干净临时工作树构建部署，容器内 4 项标记自检齐全。活体：中文提示 3/3；叙述
+    重试（容器内直调，第一次人为卡住）事件顺序 call → warning → 提交会话 → call → recovered，第二次真实
+    调用 4.4s 成功；审计使用计数 0 → 0（不选技能）/ 0 → 1（带技能，叙述由模型生成 2.9s）；深度抽取使用
+    计数 1 → 2（任务 succeeded 1/1，worker 日志 `kg skill references: selected=['agent-skill-authoring']`）。
+    临时项目与临时库已删除。期间后端容器曾被并行会话暂停约 30 秒（10:49:01–10:49:30），等恢复后才重启。
+  - **文档**：手册（智能体中心 §6.4/§6.5/§7.10、质量管理 §5.2）+ docx 重导；帮助中心 audit-qa /
+    knowledge-graph / agent-skills 三章；api_reference §17 补充耗时与超时说明（原件与 docs/03 副本，副本
+    同时补入 §17）；技能技术方案 §13 批注 + 新 §14；知识图谱技术方案 §8.2；验收 §10.8；补齐路线第二批
+    方案批注。
+  - **not_run / 遗留**：真实栈自然发生的「卡住 → 重试成功」未复现（重试路径为人为制造卡住验证）；前端 180s
+    超时未在真实浏览器里等到；worker / scheduler 进程重启未执行（待栈安静）；CI 全量模式未派发；本批提交
+    未推送（待用户确认）。

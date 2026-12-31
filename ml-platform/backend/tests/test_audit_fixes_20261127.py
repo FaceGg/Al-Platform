@@ -679,10 +679,16 @@ class TestWave1Fixes(unittest.TestCase):
     # --- 审计报告：LLM 回退 + 跨项目泄漏修复 ---
 
     def test_audit_report_falls_back_without_gateway(self):
+        from unittest.mock import patch
+
         from app.services.audit_qa import build_report
 
-        report = build_report(self.db, project_id=self.project.id,
-                              template_key="quality", created_by_id=self.user.id)
+        # 「网关不可用」要显式模拟：不打桩时本机若配了缺省档案，这里会真实调用
+        # 一次大模型——此前全靠外呼失败才回退，模型真答了用例反而会挂
+        with patch("app.services.llm_gateway.resolve_profile",
+                   side_effect=LookupError("LLM_PROFILE_NOT_FOUND")):
+            report = build_report(self.db, project_id=self.project.id,
+                                  template_key="quality", created_by_id=self.user.id)
         self.assertIn("结构化要点", report.content_markdown)
 
     def test_agent_actions_evidence_filtered_by_project(self):

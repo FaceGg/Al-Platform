@@ -400,6 +400,8 @@ API 市场前端入口为 `/api-marketplace`，应通过前端开发/部署端�
 | POST | `/api/projects/{project_id}/audit-reports` | 生成审计报告。请求体：`template_key`（十类模板）、`params`、`skill_ids`（可选，2026-12-30 用户裁定不自动匹配）——叙述参考的**手选**技能，须为已启用的已安装技能、最多 2 个；不合法返回 422（`{"code": "SKILL_INVALID" 或 "SKILL_TOO_MANY", "message": …}`）且不建报告，不传=不带技能。所用技能名记入该次 `audit_report.create` 动作审计的 `changes.skills`。返回报告视图：`id` / `template_key` / `status` / `content_markdown` / `evidence` / `citation_errors` / `created_at` |
 | GET | `/api/projects/{project_id}/audit-reports` | 历史报告列表（`{items: [...]}`） |
 
+叙述生成失败会自动重试一次（只重试暂态失败；空回复重试时加大正文预算），两次都失败才回退为结构化要点——请求最坏约 130 秒，调用方应为该请求设置 ≥180 秒的超时（平台前端为 180 秒）。叙述由模型成功生成时，`skill_ids` 里技能的使用次数各加 1（按报告计一次）。
+
 ---
 
 ## 通用响应格式

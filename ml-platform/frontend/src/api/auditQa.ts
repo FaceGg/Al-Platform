@@ -63,6 +63,11 @@ export const listMetricRegistry = (projectId: string) =>
   apiClient.get(`/projects/${projectId}/metric-registry`)
     .then((res) => res.data as { items: MetricRegistryItem[]; custom_names: string[] });
 
+/** 生成报告请求单独的超时（毫秒）。全局默认 30s 对这个请求不够：叙述生成首次失败
+ *  会再试一次（上游流卡住要 60s 才判定），两次都卡住最坏约 130s——不等到底，浏览器
+ *  会先报超时，而服务端其实还在生成、报告随后照常入库。反向代理读超时是 300s，留有余量。 */
+export const AUDIT_REPORT_TIMEOUT_MS = 180_000;
+
 /** 生成审计报告。skillIds：用户手选的技能（最多 2 个），只作叙述的口径参考——
  *  2026-12-30 用户裁定不自动匹配，没选时请求不带 skill_ids 键（缺省不注入）。 */
 export const createAuditReport = (
@@ -71,7 +76,7 @@ export const createAuditReport = (
   apiClient.post(`/projects/${projectId}/audit-reports`, {
     template_key: templateKey, params,
     ...(skillIds.length ? { skill_ids: [...skillIds] } : {}),
-  })
+  }, { timeout: AUDIT_REPORT_TIMEOUT_MS })
     .then((res) => res.data as AuditReport);
 
 /** 审计叙述单次最多参考的技能数（与后端 AUDIT_SKILL_BUDGET.max_skills 一致） */

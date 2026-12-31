@@ -22,6 +22,12 @@ import { useI18n } from "../i18n";
 
 type ReportFormValues = { template_key: AuditTemplateKey; skill_ids?: string[] };
 
+/** axios 的超时错误码（默认 ECONNABORTED；开启 clarifyTimeoutError 时为 ETIMEDOUT）。 */
+const isTimeoutError = (e: unknown) => {
+  const code = (e as { code?: string } | null)?.code;
+  return code === "ECONNABORTED" || code === "ETIMEDOUT";
+};
+
 export default function AuditQaPage() {
   const { message } = AntApp.useApp();
   const { lang } = useI18n();
@@ -218,9 +224,20 @@ export default function AuditQaPage() {
           </Typography.Paragraph>
           <Form form={reportForm} layout="vertical" data-testid="report-form"
             onFinish={(values) => void run(async () => {
-              const report = await createAuditReport(projectId!, values.template_key, {}, values.skill_ids ?? []);
-              setDetail(report);
-              setReportModalOpen(false);
+              try {
+                const report = await createAuditReport(projectId!, values.template_key, {}, values.skill_ids ?? []);
+                setDetail(report);
+                setReportModalOpen(false);
+              } catch (e) {
+                // 这个请求已单独放宽超时（见 createAuditReport），真等到超时说明模型长时间
+                // 没响应——服务端可能仍在生成并随后入库，如实告诉用户去哪看结果
+                if (!isTimeoutError(e)) throw e;
+                throw {
+                  response: { data: { detail: { message: zh
+                    ? "生成超时：模型响应过慢。报告可能稍后出现在列表里，请刷新查看"
+                    : "Timed out: the model is responding slowly. The report may still appear in the list later — refresh to check" } } },
+                };
+              }
             }, zh ? "报告已生成" : "Report created")}>
             <Form.Item name="template_key" label={zh ? "模板" : "Template"} rules={[{ required: true }]}>
               <Select options={AUDIT_TEMPLATES.map((item) => ({ value: item.key, label: zh ? item.zh : item.en }))}

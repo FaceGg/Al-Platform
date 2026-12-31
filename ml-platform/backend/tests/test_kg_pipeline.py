@@ -1011,8 +1011,14 @@ class TestKgFusion(unittest.TestCase):
             from app.services import kg_fusion as fusion_module
             from app.services.kg_fusion import auto_fuse_after_extraction
 
-            # 测试聚焦流程而非阈值：放宽相似度门槛（LLM 仲裁不可用→默认进队列）
-            with _patch.object(fusion_module, "_fuzzy_threshold", lambda: 0.6):
+            # 测试聚焦流程而非阈值：放宽相似度门槛（LLM 仲裁不可用→默认进队列）。
+            # 仲裁必须打桩：不打桩这条用例会真实调用一次大模型（本机配了缺省档案，
+            # 经系统代理就发出去了），结果还随模型裁决而变——单元测试不该联网。
+            from app.services.agent import llm_client as llm_client_module
+
+            with _patch.object(fusion_module, "_fuzzy_threshold", lambda: 0.6), \
+                    _patch.object(llm_client_module, "chat_completion_with_retry",
+                                  lambda *args, **kwargs: (None, {}, "llm unavailable in unit test")):
                 report = auto_fuse_after_extraction(db, kb, method="llm")
             self.assertGreaterEqual(report["auto_merged"], 1)
             self.assertGreaterEqual(report["conflicts"], 1)
@@ -1585,6 +1591,75 @@ class TestKgSkillReference(unittest.TestCase):
             self.assertEqual(r.status_code, 422, f"{payload} -> {r.status_code} {r.text}")
             self.assertIn(fragment, r.json()["detail"])
             self.assertEqual(jobs, [], "被拒请求不建任务")
+
+    def test_job_counts_selected_skill_usage_once_per_job(self):
+        """使用统计（2026-12-31，按任务计一次）：任务带手选技能、执行成功、且有分片
+        真由模型返回 → 所选技能 use_count 恰好 +1（两个分片也只计一次，不按分片
+        累加）；之后再跑一个全走缓存回放的任务（没有模型调用）不再计。"""
+        from app.models.agent_skill import AgentSkill
+
+        marker, skill_id = self._seed_skill("点焊工艺术语")
+        kb_id = _seed_kb(f"kg-usage-{marker}")
+        _seed_doc(kb_id, "a.txt", ["点焊电流8kA会引起飞溅。", "点焊属于电阻焊工艺。"])
+        job_id = self._seed_job(kb_id, params={"skill_ids": [skill_id]})
+
+        def use_count():
+            with SessionLocal() as db:
+                return db.get(AgentSkill, uuid.UUID(skill_id)).use_count
+
+        captured = self._run_job_capturing_prompts(job_id)
+        self.assertEqual(len(captured), 2, "两个分片各调一次模型")
+        self.assertEqual(use_count(), 1, "按任务计一次，不按分片累加")
+
+        # 分片结果已缓存：新任务不调模型（全部回放），技能没有再被模型用上，不计
+        replayed = self._seed_job(kb_id, params={"skill_ids": [skill_id]})
+        self.assertEqual(self._run_job_capturing_prompts(replayed), [], "缓存命中，不调模型")
+        with SessionLocal() as db:
+            self.assertEqual(db.get(KgExtractionJob, uuid.UUID(replayed)).status, "succeeded")
+        self.assertEqual(use_count(), 1, "没有模型调用的任务不计")
+
+    def test_job_does_not_count_skill_usage_when_job_fails(self):
+        """任务失败（所有分片都没抽出来）→ 所选技能不计使用：注入了但模型调用
+        失败不算「用过」（与建模任务/对话同一口径）。"""
+        from app.models.agent_skill import AgentSkill
+        from app.services import knowledge_graph_llm_extraction as module
+
+        marker, skill_id = self._seed_skill("点焊工艺术语")
+        kb_id = _seed_kb(f"kg-usage-fail-{marker}")
+        _seed_doc(kb_id, "a.txt", ["点焊电流8kA会引起飞溅。", "点焊属于电阻焊工艺。"])
+        job_id = self._seed_job(kb_id, params={"skill_ids": [skill_id]})
+
+        def failing_llm(db, *, config, messages, **kwargs):
+            return None, {}, "upstream unavailable"
+
+        with patch.object(module, "chat_completion_with_retry", side_effect=failing_llm):
+            module.run_kg_extraction_job(job_id)
+        with SessionLocal() as db:
+            self.assertEqual(db.get(KgExtractionJob, uuid.UUID(job_id)).status, "failed")
+            self.assertFalse(db.get(AgentSkill, uuid.UUID(skill_id)).use_count, "失败任务不计使用")
+
+    def test_extract_api_business_errors_are_in_chinese(self):
+        """用户点「抽取」能看到的业务提示是中文（此前是服务端英文原文，2026-12-31
+        用户要求改中文）：空库 / 所选文档不存在 / 文档尚未切分完成。"""
+        h = login_headers()
+        empty = _seed_kb(f"kg-empty-{uuid.uuid4().hex[:6]}")
+        for payload, expected in (
+            ({"mode": "llm"}, "该知识库还没有文档，请先上传文档再抽取"),
+            ({"mode": "rules"}, "该知识库还没有文档，请先上传文档再抽取"),
+            ({"mode": "llm", "doc_ids": [str(uuid.uuid4())]}, "所选文档不存在"),
+        ):
+            r = client.post(f"/api/knowledge/bases/{empty}/graph/extract", json=payload, headers=h)
+            self.assertEqual(r.status_code, 422, r.text)
+            self.assertEqual(r.json()["detail"], expected)
+        # 有文档但还没切分出分片：深度抽取提示稍后再试
+        unchunked = _seed_kb(f"kg-unchunked-{uuid.uuid4().hex[:6]}")
+        with SessionLocal() as db:
+            db.add(Document(kb_id=uuid.UUID(unchunked), filename="a.txt", content="点焊电流8kA会引起飞溅。"))
+            db.commit()
+        r = client.post(f"/api/knowledge/bases/{unchunked}/graph/extract",
+                        json={"mode": "llm"}, headers=h)
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(r.json()["detail"], "文档尚未完成切分，请稍后再试")
 
     def test_extract_api_does_not_auto_match_a_skill_named_after_the_kb(self):
         """回归钉：库名与启用技能完全同名，不选技能的请求也不落 skill_ids。"""

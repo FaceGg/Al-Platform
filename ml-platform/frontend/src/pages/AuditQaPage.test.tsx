@@ -141,6 +141,7 @@ describe("审计问答页（S4 B2-01）", () => {
     await submitReport(dialog);
     await waitFor(() => expect(mocks.apiClient.post).toHaveBeenCalledWith(
       "/projects/p1/audit-reports", { template_key: "quality", params: {} },
+      { timeout: 180_000 },
     ));
   });
 
@@ -162,6 +163,23 @@ describe("审计问答页（S4 B2-01）", () => {
     await submitReport(dialog);
     await waitFor(() => expect(mocks.apiClient.post).toHaveBeenCalledWith(
       "/projects/p1/audit-reports", { template_key: "quality", params: {}, skill_ids: ["sk-1"] },
+      { timeout: 180_000 },
     ));
+  });
+
+  it("生成报告单独放宽超时；真等到超时给中文提示并保留弹窗", async () => {
+    // 服务端叙述生成失败会重试一次，两次都卡住最长约 130s——全局 30s 超时等不到结果
+    reportGets();
+    mocks.apiClient.post.mockRejectedValue(
+      { code: "ECONNABORTED", message: "timeout of 180000ms exceeded" });
+    renderPage(<AuditQaPage />);
+    fireEvent.click(await screen.findByTestId("new-report"));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByText(/不会自动匹配/)).toBeInTheDocument());
+    await submitReport(dialog);
+    expect(await screen.findByText(/生成超时：模型响应过慢/)).toBeInTheDocument();
+    // 不弹成功提示、不关弹窗：报告可能稍后出现在列表里
+    expect(screen.queryByText("报告已生成")).toBeNull();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });

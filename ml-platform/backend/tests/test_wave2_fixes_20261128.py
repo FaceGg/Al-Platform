@@ -389,10 +389,22 @@ class TestEffectiveSample(Wave2FixCase):
 class TestAuditReportEndpoints(Wave2FixCase):
     def test_detail_and_export_md(self):
         """详情/导出端点补齐（此前只有 POST+list，历史报告无法单取/导出）。"""
+        from unittest.mock import patch
+
+        import app.services.llm_gateway as gateway_module
+
+        # 网关必须打桩：不打桩生成报告会真实调用一次大模型（本机配了缺省档案，经
+        # 系统代理就发出去了），叙述内容还随模型输出而变——单元测试不该联网
+        def _fake_chat(db, *, config, messages, **kwargs):
+            return ("审计叙述。[E1]", {"tokens": 1}, None)
+
         self.act_as(self.owner)
-        created = self.client.post(
-            f"/api/projects/{self.project.id}/audit-reports",
-            json={"template_key": "quality", "params": {}})
+        with patch.object(gateway_module, "chat_completion", _fake_chat), \
+                patch.object(gateway_module, "resolve_profile",
+                             lambda db, purpose=None: object()):
+            created = self.client.post(
+                f"/api/projects/{self.project.id}/audit-reports",
+                json={"template_key": "quality", "params": {}})
         self.assertEqual(created.status_code, 200, created.text)
         report_id = created.json()["id"]
         detail = self.client.get(
@@ -465,6 +477,52 @@ class TestAuditReportEndpoints(Wave2FixCase):
         self.assertIn({"template": "quality", "skills": [skill.name]}, changes,
                       "用了哪些技能记进动作审计")
         self.assertIn({"template": "quality"}, changes, "不选技能时 changes 只有 template")
+
+    def test_report_counts_selected_skill_usage_per_report(self):
+        """手选技能的使用统计（2026-12-31，按任务计一次）：叙述真由模型生成 → 所选
+        技能 use_count +1（一份报告一次，重试不累加）；不选技能、或叙述回退成结构
+        化要点（模型没用上）→ 不计。"""
+        from unittest.mock import patch
+
+        from app.models.agent_skill import AgentSkill
+
+        import app.services.llm_gateway as gateway_module
+
+        skill = self._seed_skill()
+        outcomes, calls = [], []
+
+        def _fake_chat(db, *, config, messages, **kwargs):
+            calls.append(messages[0]["content"])
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        def use_count():
+            self.db.expire_all()
+            return self.db.get(AgentSkill, skill.id).use_count
+
+        self.act_as(self.owner)
+        with patch.object(gateway_module, "chat_completion", _fake_chat), \
+                patch.object(gateway_module, "resolve_profile",
+                             lambda db, purpose=None: object()):
+            outcomes[:] = [("叙述。[E1]", {}, None)]
+            counted = self.client.post(
+                f"/api/projects/{self.project.id}/audit-reports",
+                json={"template_key": "quality", "params": {}, "skill_ids": [str(skill.id)]})
+            outcomes.append(("叙述。[E1]", {}, None))
+            plain = self.client.post(
+                f"/api/projects/{self.project.id}/audit-reports",
+                json={"template_key": "quality", "params": {}})
+            outcomes.extend([RuntimeError("503 upstream overloaded")] * 2)
+            fell_back = self.client.post(
+                f"/api/projects/{self.project.id}/audit-reports",
+                json={"template_key": "quality", "params": {}, "skill_ids": [str(skill.id)]})
+        self.assertEqual([item.status_code for item in (counted, plain, fell_back)],
+                         [200, 200, 200])
+        self.assertEqual(len(calls), 4, "两份成功的各 1 次；回退那份重试后共 2 次")
+        self.assertIn("LLM 叙述不可用", fell_back.json()["content_markdown"], "两次都失败才回退")
+        self.assertEqual(use_count(), 1, "只有「带技能且叙述由模型生成」的那份计一次")
 
     def test_report_rejects_invalid_selected_skills(self):
         """不合法的 skill_ids（不存在 / 已停用 / 超过 2 个）→ 422 且不建报告。"""

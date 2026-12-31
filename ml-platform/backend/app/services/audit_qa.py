@@ -7,12 +7,16 @@
 """
 from __future__ import annotations
 
+import logging
 import re
+import time
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.audit_qa import AuditReport, REPORT_TEMPLATES
+
+logger = logging.getLogger(__name__)
 
 # 指标注册表内置条目（qa.metric_registry PlatformOption 可扩展）：
 # 指标名 → SQL 模板（命名占位符 :project_id）+ 口径脚注
@@ -117,11 +121,14 @@ def build_report(
     params: dict | None = None,
     created_by_id=None,
     skill_ids=None,
+    stats: dict | None = None,
 ) -> AuditReport:
     """十类模板：结构化取数 → 证据清单（全局唯一编号）→ 叙述（LLM 经网关，
     失败回退纯数据版）→ 生成后校验。
 
     skill_ids：用户手选的技能（接口已严格校验），只作叙述的口径参考；不传不注入。
+    stats（可选）：回填 ``narrative_from_model`` / ``narrative_attempts``，调用方据此
+    决定是否给所选技能计一次使用（见 :func:`_narrative`）。
     """
     if template_key not in REPORT_TEMPLATES:
         raise AuditQAError("AUDIT_TEMPLATE_INVALID")
@@ -131,7 +138,7 @@ def build_report(
     ))
     narrative = _narrative(
         db, project_id=project_id, template_key=template_key, evidence=evidence,
-        actor_id=created_by_id, skill_ids=skill_ids,
+        actor_id=created_by_id, skill_ids=skill_ids, stats=stats,
     )
     content = _render_markdown(template_key, evidence, narrative)
     citation_errors = validate_citations(content, evidence)
@@ -317,6 +324,13 @@ AUDIT_SKILL_FORBIDDEN = (
     "用于审计口径参考，结论与数字仍只依据证据清单，资料与证据冲突时以证据为准"
 )
 
+# 叙述生成的调用口径（2026-12-31）：首次失败后再试一次。上游流偶发卡住（出字后
+# 60s 无数据才判定）或返回空文本，换一次调用多半能成；此前单次调用直接回退。
+# 两次尝试最坏约 130s（各卡满 60s）——前端对本请求单独放宽超时、反向代理读超时
+# 300s，都留有余量。正文预算 400 是「3–5 句中文概述」的量（网关再按推理余量放大）。
+AUDIT_NARRATIVE_ATTEMPTS = 2
+AUDIT_NARRATIVE_MAX_TOKENS = 400
+
 
 def _selected_skill_reference(db: Session, skill_ids) -> str | None:
     """审计叙述的技能参考（2026-12-30 用户裁定：不自动匹配，只注入手选的技能）。
@@ -341,13 +355,21 @@ def _selected_skill_reference(db: Session, skill_ids) -> str | None:
 
 
 def _narrative(db: Session, *, project_id, template_key: str, evidence: list[dict],
-               actor_id=None, skill_ids=None) -> str:
+               actor_id=None, skill_ids=None, stats: dict | None = None) -> str:
     """叙述生成（三批复审补实现——曾恒返回回退文案，「LLM 叙述 not_run」实为
     未实现）：LLM 经网关（自动入 B2-08 动作审计，purpose=audit_report）；
     不可用回退纯数据版。actor_id 随调用传入——〔第三轮复审 2026-11-28〕
     曾不传 actor 致审计行 actor_id/project_id 空（口径 5 同族）。
 
     skill_ids（2026-12-30）：用户手选的技能，作为审计口径参考注入；不自动匹配。
+
+    重试（2026-12-31）：此前单次调用，上游流偶发卡住或返回空文本就直接回退，
+    且兜底 except 不留痕。现在首次失败后再试一次——只重试暂态失败（判定与智能体
+    管线同源 ``_is_retryable_error``，认证/契约类确定性失败不重试）；空回复重试时
+    把正文预算翻倍（推理型模型的思考与正文共享上游预算，空回复多半是思考挤占了
+    正文）。每次失败与最终回退都记 warning。``stats``（可选）回填
+    ``narrative_from_model``（叙述是否真由模型生成，技能使用统计据此计数）与
+    ``narrative_attempts``。
     """
     summary_lines = [
         f"- [{item.get('table')}] {item.get('summary')}"
@@ -357,29 +379,84 @@ def _narrative(db: Session, *, project_id, template_key: str, evidence: list[dic
         f"（LLM 叙述不可用，以下为结构化要点）模板 {template_key} 共 "
         f"{len(evidence)} 条证据：\n" + "\n".join(summary_lines)
     )
+    if stats is not None:
+        stats["narrative_from_model"] = False
+        stats["narrative_attempts"] = 0
     try:
         from app.services.llm_gateway import chat_completion, resolve_profile
 
         config = resolve_profile(db, purpose="audit_report")
-        # 技能注入：只注入请求里手选的技能，没选不注入
-        skill_reference = _selected_skill_reference(db, skill_ids)
-        prompt = (
-            f"你是质量审计助手。基于以下结构化证据，为「{template_key}」审计报告"
-            f"写 3–5 句中文概述（先结论后依据；引用证据时使用 [E编号] 格式；"
-            f"不要编造证据清单之外的数字）：\n" + "\n".join(summary_lines)
+    except Exception as error:  # noqa: BLE001 - 档案解析失败：回退结构化要点
+        logger.warning(
+            "audit narrative fell back: profile unresolved template=%s error=%s: %s",
+            template_key, type(error).__name__, str(error)[:300],
         )
-        if skill_reference:
-            prompt = f"{skill_reference}\n\n{prompt}"
-        reply, _usage, _reasoning = chat_completion(
-            db, config=config,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.2, max_tokens=400, purpose="audit_report",
-            actor=actor_id,
-        )
-        if reply and reply.strip():
-            return reply.strip()
-    except Exception:  # noqa: BLE001 - 网关不可用回退结构化要点
-        pass
+        return fallback
+    # 技能注入：只注入请求里手选的技能，没选不注入
+    skill_reference = _selected_skill_reference(db, skill_ids)
+    prompt = (
+        f"你是质量审计助手。基于以下结构化证据，为「{template_key}」审计报告"
+        f"写 3–5 句中文概述（先结论后依据；引用证据时使用 [E编号] 格式；"
+        f"不要编造证据清单之外的数字）：\n" + "\n".join(summary_lines)
+    )
+    if skill_reference:
+        prompt = f"{skill_reference}\n\n{prompt}"
+
+    from app.services.agent.llm_client import _is_retryable_error, _settle_caller_transaction
+
+    max_tokens = AUDIT_NARRATIVE_MAX_TOKENS
+    failure = "unknown reason"
+    attempt = 0
+    for attempt in range(1, AUDIT_NARRATIVE_ATTEMPTS + 1):
+        if stats is not None:
+            stats["narrative_attempts"] = attempt
+        started = time.monotonic()
+        try:
+            reply, _usage, _reasoning = chat_completion(
+                db, config=config,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.2, max_tokens=max_tokens, purpose="audit_report",
+                actor=actor_id,
+            )
+        except Exception as error:  # noqa: BLE001 - 单次调用失败：暂态的再试一次
+            failure = f"{type(error).__name__}: {str(error)[:300]}"
+            retryable = _is_retryable_error(error)
+            logger.warning(
+                "audit narrative attempt %d/%d failed template=%s elapsed=%.1fs skills=%d "
+                "retryable=%s error=%s",
+                attempt, AUDIT_NARRATIVE_ATTEMPTS, template_key,
+                time.monotonic() - started, len(skill_ids or []), retryable, failure,
+            )
+            if not retryable:
+                break
+        else:
+            if reply and reply.strip():
+                if attempt > 1:
+                    logger.info(
+                        "audit narrative recovered on attempt %d template=%s",
+                        attempt, template_key,
+                    )
+                if stats is not None:
+                    stats["narrative_from_model"] = True
+                return reply.strip()
+            failure = "empty completion"
+            max_tokens *= 2
+            logger.warning(
+                "audit narrative attempt %d/%d returned empty text template=%s "
+                "elapsed=%.1fs skills=%d; retry budget max_tokens=%d",
+                attempt, AUDIT_NARRATIVE_ATTEMPTS, template_key,
+                time.monotonic() - started, len(skill_ids or []), max_tokens,
+            )
+        if attempt < AUDIT_NARRATIVE_ATTEMPTS:
+            # 重试前先提交调用方会话：失败的那次调用已把出口审计行写进本会话，审计链
+            # 行锁随之持有——不提交就把锁带进下一次网络调用（流卡住要 60s 才判定），
+            # 期间全平台写审计的请求都在锁后排队。审计报告端点在调用叙述之前没有
+            # 任何业务写入，这里提交的只有审计行（同 agent.llm_client 重试回路的处理）。
+            _settle_caller_transaction(db)
+    logger.warning(
+        "audit narrative fell back to structured summary template=%s attempts=%d reason=%s",
+        template_key, attempt, failure,
+    )
     return fallback
 
 

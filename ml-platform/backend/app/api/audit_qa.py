@@ -106,6 +106,8 @@ def create_audit_report(
             raise HTTPException(422, {"code": error.code, "message": error.message}) from None
     changes: dict = {"template": payload_in.template_key}
     allowed_changes = {"template"}
+    # 叙述是否真由模型生成（技能使用统计据此计数），由 build_report 回填
+    narrative_stats: dict = {}
     if chosen_skills:
         # 哪些技能参与了叙述——记进动作审计
         changes["skills"] = [skill.name for skill in chosen_skills]
@@ -125,10 +127,18 @@ def create_audit_report(
                 db, project_id=project_id, template_key=payload_in.template_key,
                 params=payload_in.params, created_by_id=current_user.id,
                 skill_ids=[str(skill.id) for skill in chosen_skills],
+                stats=narrative_stats,
             )
         except AuditQAError as error:
             raise HTTPException(400, {"code": error.code, "message": error.message}) from None
     db.commit()
+    # 技能使用统计（2026-12-31）：手选的技能按「一次报告生成」计一次——叙述真由
+    # 模型生成才计（回退结构化要点=模型没用上，不计）。mark_skills_used 自带提交，
+    # 放在审计动作提交之后：不把报告写入提前提交进审计事务。
+    if chosen_skills and narrative_stats.get("narrative_from_model"):
+        from app.services.agent.skill_runtime import mark_skills_used
+
+        mark_skills_used(db, [str(skill.id) for skill in chosen_skills])
     return _report_view(report)
 
 
