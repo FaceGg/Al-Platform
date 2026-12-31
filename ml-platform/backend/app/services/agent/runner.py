@@ -253,6 +253,10 @@ class AgentRunner:
         不能混入）。写失败静默——状态展示失败不影响重试。"""
         try:
             from app.database import SessionLocal
+            # 本模块没有模块级 utcnow（84ce8527 起改为 _stage_digest 内局部导入）：
+            # 此前这里裸调 utcnow() → NameError 被下方兜底吞掉，重连状态自
+            # 181c2a14 引入起从未落档（2026-12-31 任务 a297e663 重跑实证）。
+            from app.tasks.time_utils import utcnow as _note_utcnow
 
             with SessionLocal() as session:
                 run = session.get(AgentRun, self.run.id)
@@ -263,12 +267,15 @@ class AgentRunner:
                     "attempt": attempt,
                     "total": total,
                     "error": f"{type(error).__name__}: {str(error)[:160]}" if error else None,
-                    "at": utcnow().isoformat(),
+                    "at": _note_utcnow().isoformat(),
                 }
                 run.memory_json = memory
                 session.commit()
         except Exception:  # noqa: BLE001 - 展示态上报失败不影响主流程
-            pass
+            # 不阻断主流程，但不能静默：留一条告警，否则这类失效无从发现。
+            logger.warning(
+                "agent run reconnect status note failed", extra={"run_id": str(self.run.id)}
+            )
 
     def _escalate(self, error_code: str, detail: str | None = None) -> AgentRun:
         # 用户已终止的 run 不再覆盖为升级态（cancelled 终态优先）

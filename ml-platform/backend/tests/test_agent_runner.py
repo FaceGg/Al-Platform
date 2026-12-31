@@ -368,6 +368,19 @@ class TestAgentRunner(RunnerHarness, unittest.TestCase):
             [{"action": "impute+flag", "columns": ["ACTUAL_TORQUE_TWO"]}],
         )
 
+    def test_note_reconnect_persists_reconnect_status(self):
+        """回归（2026-12-31 任务 a297e663 重跑实证）：重连上报用了本模块未定义的 utcnow，
+        NameError 被兜底 except 吞掉——「正在重连（第 N 次）」自 181c2a14 引入起从未落档，
+        页面只能看到任务像卡住。"""
+        runner, db, run_id = self.build({})
+        runner._note_reconnect(3, 30, RuntimeError("ReadTimeout: timed out"))
+        db.expire_all()
+        note = db.get(AgentRun, run_id).memory_json.get("reconnect")
+        self.assertIsNotNone(note, "重连状态必须落档（前端「正在重连」的数据源）")
+        self.assertEqual((note["attempt"], note["total"]), (3, 30))
+        self.assertIn("ReadTimeout", note["error"])
+        self.assertTrue(note["at"])
+
     def test_s3_trains_on_full_data_replay_not_sandbox_sample(self):
         """回归（85bd8c96）：S3 必须全量重放特征脚本，特征行数=标签行数。
 
