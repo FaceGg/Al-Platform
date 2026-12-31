@@ -348,6 +348,26 @@ class TestAgentRunner(RunnerHarness, unittest.TestCase):
         self.assertEqual(entry["review"]["verdict"], "pass")
         self.assertIn("readiness", entry["review"])
 
+    def test_s1_digest_records_reasons_and_columns(self):
+        """a297e663 回归：S1 档案的 reason/columns 必须取自契约字段 why/column——
+        此前 getattr 取 reason/columns 取不到，档案恒为空值，优化报告据此误判
+        「S1 产物字段大面积空缺」。"""
+        report = AnalysisReport(
+            **{
+                **_REPORT.model_dump(),
+                "data_quality_actions": [
+                    {"column": "ACTUAL_TORQUE_TWO", "issue": "单轴行整列缺失", "action": "impute+flag"}
+                ],
+            }
+        )
+        digest = runner_module.AgentRunner._s1_digest(report)
+        self.assertEqual(digest["focus_channels"], [{"channel": "dev", "reason": "偏差"}])
+        self.assertEqual(digest["leakage"], [{"column": "DECIDE_ONE", "reason": "同源判定"}])
+        self.assertEqual(
+            digest["quality_actions"],
+            [{"action": "impute+flag", "columns": ["ACTUAL_TORQUE_TWO"]}],
+        )
+
     def test_s3_trains_on_full_data_replay_not_sandbox_sample(self):
         """回归（85bd8c96）：S3 必须全量重放特征脚本，特征行数=标签行数。
 

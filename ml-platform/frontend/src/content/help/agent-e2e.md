@@ -53,7 +53,7 @@
 1. `dataset_artifact_id` 必须用**数据集列表项的 id**（artifacts 表 id），不是 dataset_versions id——用错报 `ArtifactAccessError`。
 2. `auto_servitize` 必须放在 **guidance 内部**，放顶层无效。
 3. `guidance.suggest_drop` 要列出组标识泄漏列（组织编码/区域名/wldindex 等），否则指标虚高、S4 评审否决。
-4. S1 契约校验偶发严格（如 `leakage_suspects[].why` 缺失）——失败重提一次即可，属偶发。
+4. S1 分析报告偶有字段形态不符（如 `leakage_suspects[].why` 缺失、JSON 多一个括号、字段换了别名）——平台会**就地容错**（补占位理由 / 摘掉多余括号 / 按别名收单），仍不符再自动把坏输出喂回模型**修复 2 次**；只有三次都不符才升级 `AGENT_S1_CONTRACT_FAILED`（「分析结果不合格」），重提一次即可。升级原因里会附各次原始输出截断，可直接看出是哪种形态。
 
 **启动后轮询**：`GET /api/agent/runs/{run_id}`，观察 stage 流转
 `S1 数据分析 → S2 特征工程（沙箱）→ S3 全量训练 → S4 硬门禁+LLM 评审 → accepted`。

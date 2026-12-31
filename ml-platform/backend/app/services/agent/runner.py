@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models.agent_run import AgentRun
-from app.services.agent.contracts import AnalysisReport
+from app.services.agent.contracts import ESCALATION_DETAIL_LIMIT, AnalysisReport
 from app.services.agent.hard_gates import PRIMARY_METRIC, TOPK_MAX_VARIANCE, evaluate_hard_gates
 from app.services.agent.llm_client import run_s1, run_s2, run_s4
 from app.services.agent.sandbox import (
@@ -197,14 +197,14 @@ class AgentRunner:
                 return None
             return text[:limit] + ("…" if len(text) > limit else "")
 
+        # 档案键沿用 channel/reason/columns（前端 archive 类型契约），取值必须对准
+        # 契约字段：此前 getattr 取 reason/columns，契约里是 why/column，取不到
+        # 恒落空值——a297e663 的优化报告据此误判「S1 产物字段大面积空缺」。
         return {
             "domain": report.domain_hypothesis,
             "reasoning": _short(report.domain_reasoning, 600),
             "focus_channels": [
-                {
-                    "channel": getattr(item, "channel", getattr(item, "name", "")),
-                    "reason": _short(getattr(item, "reason", ""), 160),
-                }
+                {"channel": item.name, "reason": _short(item.why, 160)}
                 for item in report.focus_channels[:6]
             ],
             "expected_features": [
@@ -214,17 +214,11 @@ class AgentRunner:
                 for item in report.expected_important_features[:8]
             ],
             "leakage": [
-                {
-                    "column": item.column,
-                    "reason": _short(getattr(item, "reason", ""), 160),
-                }
+                {"column": item.column, "reason": _short(item.why, 160)}
                 for item in report.leakage_suspects[:8]
             ],
             "quality_actions": [
-                {
-                    "action": getattr(item, "action", ""),
-                    "columns": getattr(item, "columns", [])[:6],
-                }
+                {"action": item.action, "columns": [item.column]}
                 for item in report.data_quality_actions[:6]
             ],
             "class_balance": _short(report.class_balance_concern, 300),
@@ -287,7 +281,7 @@ class AgentRunner:
         # 这类关键诊断信息（486ea7f9 事故根因），前端档案面板据此展示。
         self.memory["escalation"] = {
             "code": error_code,
-            "detail": (detail or "")[:2000] or None,
+            "detail": (detail or "")[:ESCALATION_DETAIL_LIMIT] or None,
             "round": self.run.round_count,
         }
         self.run.memory_json = self.memory

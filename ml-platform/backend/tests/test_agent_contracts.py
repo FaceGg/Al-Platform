@@ -11,6 +11,7 @@ os.environ.setdefault("LLM_MASTER_KEY", __import__(
 
 from app.database import SessionLocal  # noqa: E402
 from app.services.agent.contracts import (  # noqa: E402
+    ESCALATION_DETAIL_LIMIT,
     AgentContractError,
     AnalysisReport,
     FeatureScript,
@@ -182,6 +183,35 @@ class TestContracts(unittest.TestCase):
         with self.assertRaises(AgentContractError):
             parse_llm_json("")
 
+    def test_parse_llm_json_drops_premature_closing_brace(self):
+        """a297e663 回归：顶层对象在第二个字段后多打了一个 "}"，其后仍以
+        逗号接后续键（解析器报 Extra data）——摘掉该括号后原样可解析。"""
+        raw = (
+            '{"domain_hypothesis":"welding","domain_reasoning":"电阻点焊工位过程数据。"},'
+            '"focus_channels":[{"name":"焊接电流波形","columns":["cvei"],"why":"互信息最高"}],'
+            '"leakage_suspects":[{"column":"spattercode","why":"判定后记录"}]}'
+        )
+        with self.assertRaises(__import__("json").JSONDecodeError) as caught:
+            __import__("json").loads(raw)
+        self.assertTrue(caught.exception.msg.startswith("Extra data"))
+        parsed = parse_llm_json(raw)
+        self.assertEqual(parsed["domain_hypothesis"], "welding")
+        self.assertEqual(parsed["focus_channels"][0]["columns"], ["cvei"])
+        self.assertEqual(parsed["leakage_suspects"][0]["column"], "spattercode")
+
+    def test_parse_llm_json_premature_close_repair_is_narrow(self):
+        """只认「逗号接后续键」这一种签名：并列的两个对象、逗号后接标点/散文
+        一律不碰，且仍抛原始错误（诊断信息不失真）。"""
+        with self.assertRaises(AgentContractError) as caught:
+            parse_llm_json('{"a": 1},{"b": 2}')
+        self.assertTrue(any("Extra data" in detail for detail in caught.exception.details))
+        with self.assertRaises(AgentContractError):
+            # 分隔符是分号而非逗号 → 不属于「提前闭合」签名
+            parse_llm_json('{"a": 1}; {"b": 2}')
+        # 数组被提前闭合 → 修得了语法但顶层不是对象，仍按原口径拒绝
+        with self.assertRaises(AgentContractError):
+            parse_llm_json('[{"a": 1}], {"b": 2}]')
+
 
 class TestRunS1(unittest.TestCase):
     def _config(self):
@@ -302,6 +332,106 @@ class TestRunS1(unittest.TestCase):
         self.assertEqual(report.expected_important_features[1].reason, "WLD_INDEX")
         self.assertEqual(report.expected_important_features[2].reason, "飞溅尖峰特征")
 
+    def test_run_s1_premature_closing_brace_needs_no_repair_call(self):
+        """a297e663 全链回归：首次输出多一个 "}" → 本地摘掉后契约通过，
+        不发起修复调用（此前直接升级 AGENT_S1_CONTRACT_FAILED）。"""
+        reply = (
+            '{"domain_hypothesis":"welding","domain_reasoning":"电阻点焊工位过程数据。"},'
+            '"focus_channels":[{"name":"焊接电流波形","columns":["cvei"],"why":"互信息最高"}],'
+            '"expected_important_features":[{"name_hint":"i_mean","reason":"电流均值"}],'
+            '"data_quality_actions":[{"column":"organization_code","issue":"常量列","action":"drop"}],'
+            '"leakage_suspects":[{"column":"spattercode","why":"判定后记录"}],'
+            '"class_balance_concern":"15% 不平衡","feature_engineering_brief":"波形统计特征"}'
+        )
+        fake = mock.Mock(return_value=(reply, {"total_tokens": 100}, None))
+        with SessionLocal() as db, mock.patch(
+            "app.services.agent.llm_client.chat_completion_with_retry", fake
+        ):
+            report, error, usage = run_s1(
+                db, config=self._config(), profile_report={"row_count": 10}
+            )
+        self.assertIsNone(error)
+        self.assertEqual(report.domain_hypothesis, "welding")
+        self.assertEqual(report.leakage_suspects[0].column, "spattercode")
+        self.assertEqual(fake.call_count, 1, "语法级漂移不得耗掉修复调用")
+
+    def test_run_s1_fills_missing_explanations_instead_of_rejecting(self):
+        """a297e663 回归：修复重试输出的 6 条 leakage_suspects 全部缺 why →
+        整份报告被拒收。解释性字段缺省补占位、身份字段只认别名；泄漏嫌疑
+        列宁可带占位理由保留（漏一列 = 该列进特征）。"""
+        payload = {
+            **_VALID_ANALYSIS,
+            "leakage_suspects": [
+                {"column": "weld_time"},                              # 缺 why
+                {"column": "creat_time", "reason": "采集时间在判定之后"},  # 别名 reason
+                "vin",                                               # 紧凑形态：纯列名
+                {"why": "没有列名"},                                 # 身份救不回 → 丢弃
+            ],
+            "focus_channels": [
+                {"channel": "焊接电流", "columns": ["cvei"]},         # 别名 channel + 缺 why
+            ],
+            "data_quality_actions": [
+                {"name": "organization_code", "action": "drop"},      # 别名 name + 缺 issue
+                {"issue": "常量列", "action": "drop"},                # 缺列名 → 丢弃
+            ],
+        }
+        fake = mock.Mock(
+            return_value=(__import__("json").dumps(payload, ensure_ascii=False), {}, None)
+        )
+        with SessionLocal() as db, mock.patch(
+            "app.services.agent.llm_client.chat_completion", fake
+        ):
+            report, error, _usage = run_s1(
+                db, config=self._config(), profile_report={"row_count": 10}
+            )
+        self.assertIsNone(error)
+        self.assertEqual(fake.call_count, 1)
+        leakage = [(item.column, item.why) for item in report.leakage_suspects]
+        self.assertEqual([column for column, _ in leakage], ["weld_time", "creat_time", "vin"])
+        self.assertEqual(leakage[0][1], "（大模型未给出理由）")
+        self.assertEqual(leakage[1][1], "采集时间在判定之后")
+        self.assertEqual(report.focus_channels[0].name, "焊接电流")
+        self.assertEqual(report.focus_channels[0].why, "（大模型未给出理由）")
+        self.assertEqual(len(report.data_quality_actions), 1)
+        self.assertEqual(report.data_quality_actions[0].column, "organization_code")
+        self.assertEqual(report.data_quality_actions[0].issue, "（大模型未给出理由）")
+
+    def test_run_s1_second_repair_attempt_self_heals(self):
+        """修复回路 2 次：首次与第一次修复各犯一种漂移 → 第二次修复修正 →
+        成功；第二次修复接着多轮对话，指出的是上一次的错误而非最初的错误。"""
+        bad1 = {**_VALID_ANALYSIS, "focus_channels": []}
+        bad2 = {**_VALID_ANALYSIS, "feature_engineering_brief": ""}
+        replies = [
+            __import__("json").dumps(bad1),
+            __import__("json").dumps(bad2),
+            __import__("json").dumps(_VALID_ANALYSIS),
+        ]
+        calls = []
+
+        def fake_completion(db, *, config, messages, **kwargs):
+            calls.append(messages)
+            return (replies[len(calls) - 1], {"total_tokens": 100}, None)
+
+        with SessionLocal() as db, mock.patch(
+            "app.services.agent.llm_client.chat_completion_with_retry", side_effect=fake_completion
+        ):
+            report, error, usage = run_s1(
+                db, config=self._config(), profile_report={"row_count": 10}
+            )
+        self.assertIsNone(error)
+        self.assertEqual(report.feature_engineering_brief, "派生偏差/裕度")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(usage.get("total_tokens"), 300, "三次调用 token 应合并进预算")
+        second_repair = calls[2]
+        self.assertEqual(
+            [message["role"] for message in second_repair],
+            ["system", "user", "assistant", "user", "assistant", "user"],
+        )
+        self.assertEqual(second_repair[2]["content"], replies[0])
+        self.assertEqual(second_repair[4]["content"], replies[1])
+        self.assertIn("feature_engineering_brief", second_repair[5]["content"])
+        self.assertNotIn("focus_channels", second_repair[5]["content"])
+
     def test_run_s1_contract_repair_retry_self_heals(self):
         """契约失败修复回路（系统性方案）：第一次输出缺 name_hint → 把坏输出
         +具体校验错误喂回模型 → 第二次修正 → run_s1 成功；第二次调用必须
@@ -334,7 +464,9 @@ class TestRunS1(unittest.TestCase):
         self.assertEqual(usage.get("total_tokens"), 150, "两次调用 token 应合并进预算")
 
     def test_run_s4_contract_repair_failure_keeps_raw_evidence(self):
-        """修复重试仍失败：错误信息必须携带两次原始输出（线上可复盘，无需复现）。"""
+        """修复重试仍失败：错误信息必须携带各次原始输出（线上可复盘，无需复现），
+        且总长落在升级留档上限内——超了会被 runner._escalate 截掉尾部，
+        raw_retry 恒不可见（a297e663 实测）。"""
         # bad1 用归一化救不回的形态：alignment 非列表（无 before-validator）
         bad1 = {"verdict": "pass", "alignment": "oops", "surprises": [], "business_readiness": "ok",
                 "next_iteration_hints": []}
@@ -358,7 +490,11 @@ class TestRunS1(unittest.TestCase):
         self.assertIn("raw_first", error)
         self.assertIn("raw_retry", error)
         self.assertIn("banana", error)
-        self.assertEqual(len(calls), 2)
+        # 两次修复机会都用尽（共 1 + 2 次调用）
+        self.assertEqual(len(calls), 3)
+        self.assertLessEqual(len(error), ESCALATION_DETAIL_LIMIT)
+        for tag in ("raw_retry1(截断): {", "raw_retry2(截断): {"):
+            self.assertIn(tag, error, "每次修复的原始输出都要留证且不被截掉")
 
     def test_run_s1_non_json_output_returns_parse_error(self):
         with SessionLocal() as db, mock.patch(

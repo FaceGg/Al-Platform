@@ -6,9 +6,17 @@ failures feed back into the self-correction loop (P2 runner).
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+logger = logging.getLogger(__name__)
+
+# 升级原因（escalation.detail）的留档上限：runner._escalate 落档时按此截断，
+# llm_client 的修复失败留证按同一预算排版——两边各写各的数字时，留证固定
+# 1500×2 超出截断，重试那次的原始输出恒被截掉（a297e663 无法复盘）。
+ESCALATION_DETAIL_LIMIT = 2000
 
 
 class AgentContractError(ValueError):
@@ -296,6 +304,47 @@ class OptimizationReport(BaseModel):
 
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
+# 单次解析最多摘掉几个提前闭合的括号（实测形态只有一个；上限防病态输出空转）
+_PREMATURE_CLOSE_REPAIR_LIMIT = 3
+
+
+def _drop_premature_close(text: str, error: json.JSONDecodeError) -> str | None:
+    """「Extra data」且多余部分以逗号接后续键 = 顶层容器被提前闭合了一个括号。
+
+    实测（任务 a297e663，deepseek-flash）：{"domain_hypothesis":"welding",
+    "domain_reasoning":"…"},"focus_channels":[…], …}——reasoning 之后多打了
+    一个 "}"，解析器在 char 308 报 Extra data。摘掉该括号后其余内容原样可解析，
+    不必耗掉一次修复调用去修语法。只认这一种签名，其余形态返回 None 原样上抛。"""
+    pos = error.pos
+    if not error.msg.startswith("Extra data") or pos < 1 or pos >= len(text):
+        return None
+    if text[pos] != "," or text[pos - 1] not in "}]":
+        return None
+    try:
+        head = json.loads(text[:pos])
+    except json.JSONDecodeError:
+        return None
+    closer = "}" if isinstance(head, dict) else "]" if isinstance(head, list) else ""
+    if not closer or text[pos - 1] != closer:
+        return None
+    logger.info("parse_llm_json: dropped a premature %s at char %d", closer, pos - 1)
+    return text[: pos - 1] + text[pos :]
+
+
+def _loads_candidate(text: str):
+    """json.loads + 提前闭合括号容错；修不了就抛原始错误（诊断信息不失真）。"""
+    original_error: json.JSONDecodeError | None = None
+    for _ in range(_PREMATURE_CLOSE_REPAIR_LIMIT + 1):
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as error:
+            if original_error is None:
+                original_error = error
+            repaired = _drop_premature_close(text, error)
+            if repaired is None:
+                raise original_error from None
+            text = repaired
+    raise original_error from None
 
 
 def parse_llm_json(text: str) -> dict:
@@ -314,7 +363,7 @@ def parse_llm_json(text: str) -> dict:
     errors: list[str] = []
     for candidate in candidates:
         try:
-            parsed = json.loads(candidate)
+            parsed = _loads_candidate(candidate)
         except json.JSONDecodeError as error:
             errors.append(str(error))
             continue

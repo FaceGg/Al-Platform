@@ -563,3 +563,32 @@
   - **遗留 / not_run / 待裁定**：带技能的真实 S4 评审未执行；空库点「深度抽取」的英文提示未改；上述审计
     叙述偶发回退（是否至少重试一次并记 warning）与使用次数口径待用户裁定。CI 全量模式未派发。
   - **推送**：第四批 `6e6d7e78` 与本批提交按用户 2026-12-31 指示一并推送；结果以远端为准，回执在后续条目登记。
+- **2026-12-31 S1 契约容错四缺口根修（用户报任务 a297e663「报错」+ 追问「之前是不是已经修复过了」）**：
+  现象：任务第 1 轮 S1→S3 跑完（recall_minority 0.8601 < 0.9 门禁未过）后进入第 2 轮，S1 首次输出在
+  `domain_reasoning` 后多打一个 `}`（解析器 `Extra data: char 308`）→ 唯一一次修复重试的输出 6 条
+  `leakage_suspects` 全缺 `why` → `AGENT_S1_CONTRACT_FAILED` 升级 `waiting_escalate`。
+  - **定性**：修过但没修全。dd314f92（修复回路 1 次 + 骨架提示词）与 598a91fe（仅
+    `expected_important_features` 别名归一化）当时已生效（档案里有「修复重试仍失败」「raw_first」字样），
+    但四个缺口未覆盖：① `parse_llm_json` 对语法级漂移零容错，修复机会被耗在语法上；② 条目级容错只
+    覆盖一个列表，其余三个缺字段即拒收——帮助中心 agent-e2e 曾把 `leakage_suspects[].why` 缺失记成
+    「偶发，重提一次即可」，是绕过不是修复；③ 修复回路仅 1 次；④ 失败留证固定 1500×2，必超
+    `_escalate` 的 2000 截断，重试原文恒不可见（本次排障只能靠错误清单推断）。
+  - **连带发现**：`_s1_digest` 用 `getattr(item, "reason"/"columns")` 取值，契约字段是 `why`/`column`
+    → 档案里关注通道理由/泄漏理由恒空、质量动作列名恒空，本任务优化报告据此误判「S1 产物字段大面积
+    空缺直接导致 CONTRACT_FAILED」。审计流水（platform_audit_events）只存元数据不存原始回复。
+  - **修复**（契约模型与提示词不动，红线不放宽）：`parse_llm_json` 仅对「Extra data + 逗号接后续键」
+    签名摘掉提前闭合的括号，其余原样上抛并保留原始错误；`_normalize_report_items` 三个列表统一
+    （身份字段只认别名、救不回才丢弃；解释性字段缺省补占位「（大模型未给出理由）」；泄漏嫌疑列不因缺
+    理由丢弃）；`CONTRACT_REPAIR_ATTEMPTS` 1→2（多轮对话、每次带上轮错误；首次修复即成功调用数不变）；
+    留证按 `ESCALATION_DETAIL_LIMIT`（contracts 常量，runner._escalate 同用）排版；`_s1_digest` 改取
+    `why`/`column`。
+  - **验证**：test_agent_contracts 36（新增 5 + 改 1）、test_agent_runner 29（新增 1）全过；变异验证——
+    四个修复点同时改坏时 6 个新/改用例全红、还原后全绿；**事故原文回放**（档案留存的前 1500 字符逐字
+    + 补全尾部，叠加重试失败形态）原生解析复现 `Extra data / char 308`，修复后全链通过、6 个泄漏嫌疑列
+    全保留；17 个受影响模块按 `run_suite.run_modules`（CI 口径）隔离回归 340 用例全过
+    （test_kg_pipeline 反选 `TestKgFusion::test_alias_and_conflict_and_fuzzy`——会真实调用大模型的既有
+    问题，见上一条登记）。脚本 `temp_test/replay_a297e663.py` / `regress_a297e663.py`。
+  - **文档**：技术方案「大模型驱动自动建模流水线」AnalysisReport 节新增「契约校验的容错层次」；手册 §3.8
+    错误码表下补说明（表仍「原文照录」）+ docx 重导（锚点 3 HIT、旧括注零残留）；帮助中心 agent-e2e
+    第 4 坑改写（源码已改；5173 前端镜像是否已为此重建见部署回执）；本台账。
+  - **部署 / 重跑**：见下一条回执。

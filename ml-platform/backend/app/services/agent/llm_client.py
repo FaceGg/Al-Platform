@@ -11,6 +11,7 @@ import json
 from sqlalchemy.orm import Session
 
 from app.services.agent.contracts import (
+    ESCALATION_DETAIL_LIMIT,
     AgentContractError,
     AnalysisReport,
     FeatureScript,
@@ -377,6 +378,16 @@ def chat_completion_with_retry(
     return None, usage or {}, "llm_empty_completion"
 
 
+# 契约修复调用次数。原为 1 次：a297e663 实测首次输出是语法级漂移（多一个括号），
+# 唯一一次修复机会耗在语法上，修复输出再犯字段级漂移（leakage_suspects 缺 why）
+# 即整单升级——已跑完一整轮的任务就此搁浅。2 次让「语法 → 字段」两级漂移各
+# 有一次机会；首次修复即成功的路径调用数不变，只在仍失败时多花一次调用。
+CONTRACT_REPAIR_ATTEMPTS = 2
+# 失败留证里每条错误文本 / 每次原始输出的字符上限（下限）。
+_REPAIR_ERROR_TEXT_LIMIT = 500
+_REPAIR_RAW_MIN_CHARS = 120
+
+
 def _validate_with_repair(
     db: Session,
     *,
@@ -396,57 +407,94 @@ def _validate_with_repair(
     背景：LLM 输出形态漂移（换字段名/包对象/类型错）已多次造成整单拒收
     （ReviewVerdict surprises/business_readiness、AnalysisReport name_hint），
     逐字段加归一化不可穷举。本回路把「原对话 + 模型自己的坏输出 + 具体
-    校验错误」喂回模型修正一次——模型看到 field required 的确切字段名，
-    绝大多数漂移可自愈。修复重试仍失败 → 错误信息附两次原始输出截断：
-    线上用户遇到契约失败无需复现，档案 escalation.detail 直接可复盘
-    （此前只存 field required 列表，离线无法知道模型到底给了什么形态）。
-    已有的宽容归一化（ReviewVerdict before-validator / S1 净化器）保留
-    ——能在本地修掉的不耗一次网关调用。"""
+    校验错误」喂回模型修正——模型看到 field required 的确切字段名，绝大多
+    数漂移可自愈。至多 ``CONTRACT_REPAIR_ATTEMPTS`` 次，每次只带上一次的
+    错误（多轮对话累积上下文）。修复仍失败 → 错误信息附各次原始输出截断，
+    总长控制在升级留档上限内：线上用户遇到契约失败无需复现，档案
+    escalation.detail 直接可复盘。已有的宽容归一化（ReviewVerdict
+    before-validator / S1 净化器）保留——能在本地修掉的不耗一次网关调用。"""
     try:
         result = parse_validate(reply)
         return result, None, dict(usage or {})
     except AgentContractError as first_error:
-        first_text = f"contract_violation: {first_error}; fields: {first_error.details}"
+        error_texts = [
+            f"contract_violation: {first_error}; fields: {first_error.details}"
+        ]
 
-    repair_messages = messages + [
-        {"role": "assistant", "content": reply},
-        {
-            "role": "user",
-            "content": (
-                f"你上一条输出违反了 {contract_name} 契约：{first_text[:900]}。"
-                "请严格按系统提示给出的字段名与结构，修正上述问题后重新输出"
-                "完整 JSON；不要输出 JSON 以外的任何文字。"
-            ),
-        },
-    ]
-    # 第一次调用已成功返回，其出口审计还在调用方事务里：发起修复调用前先提交，
-    # 不带审计链行锁进入第二次网络调用（口径同 chat_completion_with_retry）。
-    _settle_caller_transaction(db)
-    reply2, usage2, error2 = chat_completion_with_retry(
-        db,
-        config=config,
-        messages=repair_messages,
-        temperature=0.2,
-        max_tokens=max_tokens,
-        purpose=purpose,
-        actor=actor,
-        timeout_floor=timeout_floor,
-    )
+    conversation = list(messages)
+    current_reply = reply or ""
+    raw_outputs = [current_reply]
     merged_usage = dict(usage or {})
-    for key, value in (usage2 or {}).items():
-        if isinstance(value, (int, float)):
-            merged_usage[key] = merged_usage.get(key, 0) + value
-    raw_evidence = f"raw_first(截断): {reply[:1500]}; raw_retry(截断): {(reply2 or '')[:1500]}"
-    if error2:
-        return None, f"{first_text}；修复重试网络失败: {error2}; {raw_evidence}", merged_usage
-    if not (reply2 or "").strip():
-        return None, f"{first_text}；修复重试空回复; {raw_evidence}", merged_usage
-    try:
-        result = parse_validate(reply2)
-        return result, None, merged_usage
-    except AgentContractError as second_error:
-        second_text = f"contract_violation: {second_error}; fields: {second_error.details}"
-        return None, f"{first_text}；修复重试仍失败: {second_text}; {raw_evidence}", merged_usage
+    for _ in range(CONTRACT_REPAIR_ATTEMPTS):
+        conversation = conversation + [
+            {"role": "assistant", "content": current_reply},
+            {
+                "role": "user",
+                "content": (
+                    f"你上一条输出违反了 {contract_name} 契约：{error_texts[-1][:900]}。"
+                    "请严格按系统提示给出的字段名与结构，修正上述问题后重新输出"
+                    "完整 JSON；不要输出 JSON 以外的任何文字。"
+                ),
+            },
+        ]
+        # 上一次调用已成功返回，其出口审计还在调用方事务里：发起修复调用前先提交，
+        # 不带审计链行锁进入第二次网络调用（口径同 chat_completion_with_retry）。
+        _settle_caller_transaction(db)
+        retry_reply, retry_usage, retry_error = chat_completion_with_retry(
+            db,
+            config=config,
+            messages=conversation,
+            temperature=0.2,
+            max_tokens=max_tokens,
+            purpose=purpose,
+            actor=actor,
+            timeout_floor=timeout_floor,
+        )
+        for key, value in (retry_usage or {}).items():
+            if isinstance(value, (int, float)):
+                merged_usage[key] = merged_usage.get(key, 0) + value
+        current_reply = retry_reply or ""
+        raw_outputs.append(current_reply)
+        if retry_error:
+            error_texts.append(f"修复重试网络失败: {retry_error}")
+            break
+        if not current_reply.strip():
+            error_texts.append("修复重试空回复")
+            break
+        try:
+            result = parse_validate(current_reply)
+            return result, None, merged_usage
+        except AgentContractError as retry_error_contract:
+            error_texts.append(
+                "修复重试仍失败: contract_violation: "
+                f"{retry_error_contract}; fields: {retry_error_contract.details}"
+            )
+    return None, _format_repair_failure(error_texts, raw_outputs), merged_usage
+
+
+def _format_repair_failure(error_texts: list[str], raw_outputs: list[str]) -> str:
+    """失败留证：错误文本在前、各次原始输出截断在后，总长不超过升级留档上限。
+
+    此前固定取首次与重试原文各 1500 字符，必超 ``ESCALATION_DETAIL_LIMIT`` 被
+    runner._escalate 截断——重试原文恒被截掉（a297e663 实测：重试到底输出了
+    什么形态无从复盘，排障只能靠猜）。"""
+    head = "；".join(text[:_REPAIR_ERROR_TEXT_LIMIT] for text in error_texts)
+    tags = ["raw_first"] + [f"raw_retry{n}" for n in range(1, len(raw_outputs))]
+    # 预算 = 上限 − 错误文本 − 各段标签 − 分隔符（"; " 共 len(tags) 处）
+    per_output = max(
+        _REPAIR_RAW_MIN_CHARS,
+        (
+            ESCALATION_DETAIL_LIMIT
+            - len(head)
+            - 2 * len(tags)
+            - sum(len(tag) + len("(截断): ") for tag in tags)
+        )
+        // len(tags),
+    )
+    evidence = "; ".join(
+        f"{tag}(截断): {raw[:per_output]}" for tag, raw in zip(tags, raw_outputs)
+    )
+    return f"{head}; {evidence}"
 
 
 def run_s1(
@@ -572,7 +620,80 @@ def _normalize_expected_features(data: dict) -> None:
             item["reason"] = str(item["name_hint"])
         if item.get("name_hint") and item.get("reason"):
             normalized.append(item)
-    data["expected_important_features"] = normalized
+        data["expected_important_features"] = normalized
+
+
+# 其余三个列表的条目级宽容归一化（与 expected_important_features 同思路）：
+# 字段名 -> 别名（规范字段缺失时按序取第一个非空字符串）。
+_S1_ITEM_ALIASES = {
+    "focus_channels": {"name": ("channel",), "why": ("reason", "rationale")},
+    "data_quality_actions": {
+        "column": ("name", "column_name"),
+        "issue": ("reason", "problem", "description"),
+        "action": ("fix", "treatment", "operation"),
+    },
+    "leakage_suspects": {
+        "column": ("name", "column_name"),
+        "why": ("reason", "rationale"),
+    },
+}
+# 身份字段（指认对象 / 给出动作）：救不回的条目整体丢弃，不编造。其余必填
+# 字段均为解释性文字，缺省补占位。
+_S1_IDENTITY_FIELDS = {
+    "focus_channels": ("name",),
+    "data_quality_actions": ("column", "action"),
+    "leakage_suspects": ("column",),
+}
+_S1_EXPLANATION_PLACEHOLDER = "（大模型未给出理由）"
+
+
+def _pick_text(item: dict, field: str, aliases: tuple[str, ...]) -> bool:
+    """规范字段已有值即保留；缺失/空串时按序取别名；都没有返回 False。"""
+    value = item.get(field)
+    if isinstance(value, str) and value.strip():
+        item[field] = value.strip()
+        return True
+    if value not in (None, ""):
+        return True  # 非字符串形态留给长度净化统一序列化
+    for alias in aliases:
+        text = item.get(alias)
+        if isinstance(text, str) and text.strip():
+            item[field] = text.strip()
+            return True
+    return False
+
+
+def _normalize_report_items(data: dict) -> None:
+    """focus_channels / data_quality_actions / leakage_suspects 条目宽容归一化。
+
+    a297e663 实测：修复重试输出的 6 条 leakage_suspects 全部缺 why，整份分析
+    报告被拒收，已跑完一整轮的任务在第 2 轮升级人工（帮助中心曾把它记成
+    「偶发，重提一次即可」）。身份字段只认别名、救不回才丢弃；解释性字段缺省
+    补占位——泄漏嫌疑列宁可带占位理由保留（漏掉一列 = 该列进特征 = 指标
+    虚高），不能因缺理由丢弃。"""
+    for list_field, aliases in _S1_ITEM_ALIASES.items():
+        items = data.get(list_field)
+        if not isinstance(items, list):
+            continue
+        if list_field == "leakage_suspects":
+            # 紧凑形态：直接给列名字符串（多剔除一列是安全方向）
+            items = [
+                ({"column": text} if isinstance(text, str) else text) for text in items
+            ]
+        identity = _S1_IDENTITY_FIELDS[list_field]
+        kept: list[dict] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if not all(
+                _pick_text(item, field, aliases.get(field, ())) for field in identity
+            ):
+                continue
+            for field, field_aliases in aliases.items():
+                if field not in identity and not _pick_text(item, field, field_aliases):
+                    item[field] = _S1_EXPLANATION_PLACEHOLDER
+            kept.append(item)
+        data[list_field] = kept
 
 
 def _sanitize_analysis_payload(data: dict) -> None:
@@ -580,6 +701,7 @@ def _sanitize_analysis_payload(data: dict) -> None:
     import logging
 
     _normalize_expected_features(data)
+    _normalize_report_items(data)
     dropped: list[str] = []
     for field, limit in _S1_TEXT_LIMITS.items():
         value = data.get(field)
