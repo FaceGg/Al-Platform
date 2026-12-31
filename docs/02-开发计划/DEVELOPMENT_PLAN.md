@@ -782,3 +782,17 @@
     §3.8 补 `AGENT_S2_LLM_FAILED` 行 + docx 重导（4 锚点 HIT）；帮助中心 oneclick-deploy FAQ 两行（S2 预算
     护栏 + 服务化绑定归属）；本台账。
   - **部署 / 推送**：见下一条回执。
+- **2026-12-31 前条部署 / 推送回执**：
+  - **构建**：从 `17ed9f29`（git archive → WSL 原生 fs + wheelhouse 补齐）逐服务串行重建 backend/worker/
+    scheduler/migrate 四镜像，BUILD_OK；完整性核对——四镜像 runner/servitize/contracts/llm_client 关键文件
+    哈希 == 提交内容（无 DIFF），`/app/app` 374 个 .py 清单摘要 == git 基线、逐文件字节和一致（BAD=0；首版
+    核对因源目录已提前清理而基线为空误报 INCOMPLETE，换 git 导出基线后重验通过）。
+  - **上线**：栈空闲预检通过（进行中 agent_runs=0、近 3 分钟 llm egress=0、celery 队列=0）→ `up -d backend
+    worker scheduler`，backend healthy；三容器 12 项哈希 SAME（VERIFY_BAD=0）；worker 容器内冒烟 SMOKE_OK +
+    `deployment_owned_by_run` 可导入；5173 /api/health 200；backend/worker 日志零 traceback。
+  - **推送**：`git push origin main` = e6c6e134..17ed9f29（含本批 `17ed9f29`；此前的 6796de8b/87794ff4/
+    4fc8cef6/fd99f9d1 由并行会话随其 e6c6e134 推送一并带上远端），origin/main=17ed9f29。推送触发的 CI 未
+    查看（gh 的 7897 代理不可用），按「推送后不等 CI」惯例不等待，结果以远端为准。
+  - **磁盘**：两轮构建后 WSL 盘 93%（剩 5.7G）——增长为 Docker 层（Images 27→31GB，含并行会话构建产物）；
+    构建临时目录已清。下次构建前建议先 `docker image prune` 清真悬挂（reclaimable 8.1GB 多为现存镜像底层
+    快照，实际可回收量以实测为准）。
