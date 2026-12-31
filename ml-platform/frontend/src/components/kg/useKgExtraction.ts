@@ -259,10 +259,10 @@ export function useKgExtraction({
    * 上次失败）；当前图谱是快速抽取结果时整体重建——抽过的分片按缓存恢复，
    * 没抽过的调用大模型。
    * force=true 全部重新抽取：作废缓存，重做全部分片。
-   * useSkills（2026-12-30）：本次运行是否参考自动匹配的已安装技能，缺省参考；
-   * 只有关闭时才带 use_skills=false（缺省不带该键，与旧后端兼容）。
+   * skillIds（2026-12-30 用户裁定不自动匹配）：本次运行参考的技能——只注入用户
+   * 在确认框里手选的，缺省不带；没选时请求不带 skill_ids 键（缺省不注入）。
    */
-  const startDeep = useCallback(async (force: boolean, useSkills = true) => {
+  const startDeep = useCallback(async (force: boolean, skillIds: readonly string[] = []) => {
     const kb = kbRef.current;
     if (!kb) return;
     setDeepStarting(true);
@@ -271,7 +271,7 @@ export function useKgExtraction({
         `/knowledge/bases/${kb}/graph/extract`,
         {
           ...(force ? { mode: "llm" as const, force: true } : { mode: "llm" as const }),
-          ...(useSkills ? {} : { use_skills: false }),
+          ...(skillIds.length ? { skill_ids: [...skillIds] } : {}),
         },
       );
       const jobId = res.data?.job_id as string | undefined;

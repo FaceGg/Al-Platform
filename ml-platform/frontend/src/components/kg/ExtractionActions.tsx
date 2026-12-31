@@ -1,7 +1,14 @@
-import { Button, Checkbox, Modal, Space, Tooltip, Typography, message } from "antd";
+import { useRef } from "react";
+import { Button, Modal, Select, Space, Tooltip, Typography, message } from "antd";
 import { RobotOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { listSkills } from "../../api/agentSkills";
 import { useI18n } from "../../i18n";
 import type { KgExtractionApi, KgExtractSummary } from "./useKgExtraction";
+
+/** 深度抽取单次运行最多参考的技能数（与后端 KG_SKILL_BUDGET.max_skills 一致） */
+export const KG_MAX_SKILLS = 2;
+
+type SkillOption = { id: string; name: string };
 
 /**
  * 抽取动作按钮：快速抽取 / 深度抽取。
@@ -14,11 +21,12 @@ import type { KgExtractionApi, KgExtractSummary } from "./useKgExtraction";
  * 深度抽取另有续建语义：有未完成分片（新增文档/上次失败）时默认只补这些
  * 分片，全部重做作为对话框里的次要动作——重做要重花全部大模型调用。
  *
- * 技能参考（2026-12-30）：深度抽取默认参考自动匹配的已安装技能（每个分片约多
- * 1.5K 字符），确认框里可按次关掉。首次抽取也先确认（同日用户拍板：深度抽取要
- * 花大模型调用，且技能参考只能在这里按次关掉）；库里没有可抽的分片时不弹框，
- * 直接交给服务端报错。确认框正文是静态节点——勾选状态经回调写回本次调用的
- * 局部变量，确认/次要动作触发时读取。
+ * 技能参考（2026-12-30 用户裁定「不要自动匹配」）：深度抽取不自动匹配技能，
+ * 只使用用户在确认框里**手选**的技能（最多 KG_MAX_SKILLS 个），缺省不选、不带
+ * 技能。首次抽取也先确认（同日裁定：深度抽取要花大模型调用）。库里没有可抽的
+ * 分片时不弹框，直接交给服务端报错。确认框正文是静态节点——所选技能经回调写回
+ * 本次调用的局部变量，确认/次要动作触发时读取；所以技能清单必须在弹框**之前**
+ * 加载好（静态节点不会随状态更新而重渲染）。
  */
 export default function ExtractionActions({ extraction }: { extraction: KgExtractionApi }) {
   const { lang } = useI18n();
@@ -53,19 +61,58 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
     return s;
   };
 
-  // 技能参考勾选（缺省勾选）：只影响本次运行里调用大模型的分片
-  const skillOption = (onChange: (checked: boolean) => void) => (
-    <div style={{ marginTop: 12 }} data-testid="kg-deep-skill-option">
-      <Checkbox defaultChecked onChange={(e) => onChange(e.target.checked)}>
-        {zh ? "参考已安装技能" : "Use installed skills"}
-      </Checkbox>
+  // 可选手选的技能：已启用的已安装技能，加载一次后复用（拉不到按「没有可用技能」处理，
+  // 不阻断抽取）。必须在弹框之前拿到——确认框正文是静态节点，不会随后续加载重渲染
+  const skillOptionsRef = useRef<SkillOption[] | null>(null);
+  const ensureSkillOptions = async (): Promise<SkillOption[]> => {
+    if (skillOptionsRef.current) return skillOptionsRef.current;
+    let options: SkillOption[] = [];
+    try {
+      const items = await listSkills();
+      options = items
+        .filter((skill) => skill.enabled !== false)
+        .map((skill) => ({ id: String(skill.id), name: String(skill.name ?? skill.id) }));
+    } catch {
+      options = [];
+    }
+    skillOptionsRef.current = options;
+    return options;
+  };
+
+  // 技能手选（缺省不选，不带技能）：只影响本次运行里调用大模型的分片
+  const skillPicker = (options: SkillOption[], onChange: (ids: string[]) => void, note?: string) => (
+    <div style={{ marginTop: 12 }} data-testid="kg-deep-skill-picker">
+      <div style={{ fontSize: 12, color: "var(--v2-sub)", marginBottom: 4 }}>
+        {zh ? `技能（可选；最多 ${KG_MAX_SKILLS} 个）` : `Skills (optional; up to ${KG_MAX_SKILLS})`}
+      </div>
+      <Select
+        mode="multiple"
+        style={{ width: "100%" }}
+        allowClear
+        defaultValue={[]}
+        maxCount={KG_MAX_SKILLS}
+        optionFilterProp="label"
+        showSearch
+        disabled={!options.length}
+        placeholder={options.length
+          ? (zh ? "不使用技能" : "No skills")
+          : (zh ? "没有可用的已安装技能" : "No installed skills available")}
+        options={options.map((skill) => ({ value: skill.id, label: skill.name }))}
+        onChange={(value: string[]) => onChange(value)}
+        data-testid="kg-deep-skill-select"
+      />
       <div>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           {zh
-            ? "自动匹配与知识库名、自定义本体相关的已启用技能，作为术语与工艺背景参考；每个分片约多 1.5K 字符。"
-            : "Auto-matches enabled skills related to the KB name and custom ontology as terminology background; about 1.5K more characters per chunk."}
+            ? "只使用这里选中的技能，作为术语与工艺背景参考（不会自动匹配）；每个约多 1.5K 字符/分片。默认不使用。"
+            : "Only the skills picked here are used, as terminology background (no automatic matching); about 1.5K more characters per chunk each. Off by default."}
         </Typography.Text>
       </div>
+      {note && (
+        <div>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{note}</Typography.Text>
+        </div>
+      )}
     </div>
   );
 
@@ -107,6 +154,8 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
     if (!kbId || busy || rulesLoading) return;
     const s = await ready();
     if (!s) return;
+    // 技能清单先于确认框加载好（见文件头说明）
+    const skillOptions = await ensureSkillOptions();
     const { scale, source } = describe(s);
     const chunks = s.chunks ?? 0;
     const pending = s.llm?.pending_chunks ?? 0;
@@ -142,7 +191,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
         return;
       }
       let dialog: { destroy: () => void } | undefined;
-      let useSkills = true;
+      let skillIds: string[] = [];
       dialog = Modal.confirm({
         title: zh ? "开始深度抽取？" : "Start deep extraction?",
         width: 520,
@@ -151,7 +200,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
             <div>
               {zh ? `该知识库还没有抽取结果。${plan}` : `This knowledge base has no extraction yet. ${plan}`}
             </div>
-            {skillOption((checked) => { useSkills = checked; })}
+            {skillPicker(skillOptions, (ids) => { skillIds = ids; })}
             {cached > 0 && (
               <div style={{ marginTop: 8 }}>
                 <Button
@@ -160,7 +209,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                   style={{ padding: 0 }}
                   onClick={() => {
                     dialog?.destroy();
-                    extraction.startDeep(true, useSkills);
+                    extraction.startDeep(true, skillIds);
                   }}
                 >
                   {rerunAllText}
@@ -171,7 +220,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
         ),
         okText: zh ? "开始抽取" : "Start extraction",
         cancelText,
-        onOk: () => extraction.startDeep(false, useSkills),
+        onOk: () => extraction.startDeep(false, skillIds),
       });
       return;
     }
@@ -182,7 +231,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
       const lastStatus = s.llm?.latest_job?.status;
       if (pending === 0 && (lastStatus === "failed" || lastStatus === "cancelled")) {
         let dialog: { destroy: () => void } | undefined;
-        let useSkills = true;
+        let skillIds: string[] = [];
         dialog = Modal.confirm({
           title: zh ? "上次深度抽取没有完成" : "The last deep extraction did not finish",
           width: 520,
@@ -193,7 +242,8 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                   ? `当前图谱由深度抽取生成${scale}，全部 ${chunks} 个分片都已抽取。重试只重新归并并同步图谱，不调用大模型。`
                   : `The current graph comes from deep extraction${scale}; all ${chunks} chunks are extracted. Retrying only re-runs the merge and sync steps without calling the LLM.`}
               </div>
-              {skillOption((checked) => { useSkills = checked; })}
+              {skillPicker(skillOptions, (ids) => { skillIds = ids; },
+                zh ? "所选技能只影响「全部重新抽取」。" : "Skills picked here only affect \"Re-extract everything\".")}
               <div style={{ marginTop: 8 }}>
                 <Button
                   type="link"
@@ -201,7 +251,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                   style={{ padding: 0 }}
                   onClick={() => {
                     dialog?.destroy();
-                    extraction.startDeep(true, useSkills);
+                    extraction.startDeep(true, skillIds);
                   }}
                 >
                   {rerunAllText}
@@ -217,7 +267,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
       }
       if (pending > 0) {
         let dialog: { destroy: () => void } | undefined;
-        let useSkills = true;
+        let skillIds: string[] = [];
         dialog = Modal.confirm({
           title: zh ? "继续深度抽取？" : "Continue deep extraction?",
           width: 520,
@@ -232,7 +282,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                     ? `The current graph comes from deep extraction${scale}. ${pending} chunk(s) are not finished yet (new documents or previous failures). Deep extraction handles at most ${maxChunks} chunks per run: this run does ${batch}, the remaining ${pending - batch} continue next time.`
                     : `The current graph comes from deep extraction${scale}. ${pending} chunk(s) are not finished yet (new documents or previous failures); this run extracts only those.`)}
               </div>
-              {skillOption((checked) => { useSkills = checked; })}
+              {skillPicker(skillOptions, (ids) => { skillIds = ids; })}
               <div style={{ marginTop: 8 }}>
                 <Button
                   type="link"
@@ -240,7 +290,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                   style={{ padding: 0 }}
                   onClick={() => {
                     dialog?.destroy();
-                    extraction.startDeep(true, useSkills);
+                    extraction.startDeep(true, skillIds);
                   }}
                 >
                   {rerunAllText}
@@ -250,11 +300,11 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
           ),
           okText: zh ? `抽取未完成的 ${batch} 片` : `Extract ${batch} pending chunk(s)`,
           cancelText,
-          onOk: () => extraction.startDeep(false, useSkills),
+          onOk: () => extraction.startDeep(false, skillIds),
         });
         return;
       }
-      let rerunSkills = true;
+      let rerunSkillIds: string[] = [];
       Modal.confirm({
         title: zh ? "该知识库已深度抽取过" : "Deep extraction already done",
         width: 520,
@@ -265,19 +315,19 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                 ? `当前图谱由深度抽取生成${scale}，全部 ${chunks} 个分片都已抽取。重新抽取会用当前模型与词表重做全部分片并重建图谱，是否继续？`
                 : `The current graph comes from deep extraction${scale}; all ${chunks} chunks are extracted. Re-extraction redoes every chunk with the current model and ontology and rebuilds the graph. Continue?`}
             </div>
-            {skillOption((checked) => { rerunSkills = checked; })}
+            {skillPicker(skillOptions, (ids) => { rerunSkillIds = ids; })}
           </div>
         ),
         okText: zh ? "重新抽取" : "Re-extract",
         cancelText,
-        onOk: () => extraction.startDeep(true, rerunSkills),
+        onOk: () => extraction.startDeep(true, rerunSkillIds),
       });
       return;
     }
 
     // 当前图谱是快速抽取结果（或两层并存时期留下的混杂数据）：改用深度抽取
     let dialog: { destroy: () => void } | undefined;
-    let useSkills = true;
+    let skillIds: string[] = [];
     dialog = Modal.confirm({
       title: zh ? "改用深度抽取？" : "Switch to deep extraction?",
       width: 520,
@@ -289,7 +339,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
               : `The current graph comes from ${source}${scale}. Quick and deep extraction do not coexist — the latest one wins: this run replaces the current graph.`}
           </div>
           <div>{plan}</div>
-          {skillOption((checked) => { useSkills = checked; })}
+          {skillPicker(skillOptions, (ids) => { skillIds = ids; })}
           {cached > 0 && (
             <div style={{ marginTop: 8 }}>
               <Button
@@ -298,7 +348,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
                 style={{ padding: 0 }}
                 onClick={() => {
                   dialog?.destroy();
-                  extraction.startDeep(true, useSkills);
+                  extraction.startDeep(true, skillIds);
                 }}
               >
                 {rerunAllText}
@@ -309,7 +359,7 @@ export default function ExtractionActions({ extraction }: { extraction: KgExtrac
       ),
       okText: zh ? "改用深度抽取" : "Switch to deep",
       cancelText,
-      onOk: () => extraction.startDeep(false, useSkills),
+      onOk: () => extraction.startDeep(false, skillIds),
     });
   };
 

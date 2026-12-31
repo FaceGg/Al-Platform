@@ -495,3 +495,71 @@
     §10.6；技能技术方案 §12.5 批注 + 新 §12.6。
   - **遗留 / not_run / 待裁定**：空库点「深度抽取」的提示是服务端英文原文（既有行为，未改）；带技能的真实
     S4 评审、真实审计报告生成仍未执行；CI 全量门禁未派发；本批提交未推送（待用户确认）。
+- **2026-12-30 技能拓展第五批（用户裁定「不要自动匹配，需要用户手动选择，默认不启用」+「今天新增的这四部分，
+  都不要自动匹配」；2026-12-31 收尾，用户指示「本次完成后直接推送」）**：
+  - **裁定范围**：今天新增的四部分=对话 API 技能绑定、审计报告叙述、建模智能体 S4 评审、知识图谱深度抽取。
+    其中对话 API 绑定与 S4 评审上线时就是手选（不改）；**审计报告叙述与知识图谱深度抽取由自动匹配改为
+    用户手选、默认不带**。AI 对话的「自动匹配相关技能」是既有可选开关（不属今天新增），未改。
+  - **后端（自动匹配入口退役）**：删除 `skill_runtime.match_skill_reference` 与自动注入门槛
+    `AUTO_INJECT_MIN_SCORE`、知识图谱的 `kb_skill_reference`、审计的 `_matched_skill_reference`。新增
+    `skill_runtime.load_selected_skills(db, skill_ids, max_skills=)`——严格解析：去重保序、超限
+    `SKILL_TOO_MANY`、id 不合法/不存在/已停用 `SKILL_INVALID`，不补依赖、不静默跳过；
+    `skills_by_ids_lenient` 供异步任务执行期按 id 宽松重取（不可用的跳过并记 warning）；
+    `build_selected_skill_context` 拼引述块（source=selected）。
+  - **知识图谱深度抽取**：`POST /knowledge/bases/{id}/graph/extract` 请求体由按次开关 `use_skills` 改为
+    `skill_ids`（≤2；旧开关不再识别、也不落任务参数）；llm 分支严格校验，不合法 → 422；合法时把技能 id 落
+    任务参数。任务内 `selected_skill_reference(db, params.skill_ids)` 取代「库名 + 本体词表」打分，日志改为
+    `kg skill references: selected=[…]`。引述块落位与预算不变（用户消息、待抽取文本之前；1500/3000/≤2）。
+  - **审计报告叙述**：`ReportRequest.skill_ids`（缺省空列表；模型 `extra="forbid"`）；端点在写审计动作之前
+    校验，不合法 → 422 `{"code","message"}`；`changes["skills"]` 记所选技能名并加入 `allowed_changes`；
+    `build_report(..., skill_ids=)` → `_narrative` 把引述块拼在叙述 prompt 最前面。预算 2000/4000/≤2；引述块头
+    声明「用于审计口径参考，结论与数字仍只依据证据清单，资料与证据冲突时以证据为准」。
+  - **前端**：①知识图谱五类深度抽取确认框各加「技能（可选；最多 2 个）」多选（`KG_MAX_SKILLS=2`，缺省不选
+    =占位「不使用技能」；选项只列已启用技能，加载失败不阻断抽取；说明里写明只使用所选、不会自动匹配、
+    默认不使用）；`startDeep(force, skillIds)`，请求体仅在有选中时带 `skill_ids`；「上次深度抽取没有完成」框
+    注明所选技能只影响「全部重新抽取」（已抽分片走缓存）。②审计「生成报告」弹窗加同款多选
+    （`AUDIT_MAX_SKILLS=2`），`createAuditReport(projectId, templateKey, params, skillIds)`。
+  - **测试**：后端 test_kg_pipeline 42（技能相关 9：手选出块 / 不选为 None / 执行期跳过不可用 / 任务级接线 /
+    端到端 / 库名与技能同名不选不注入 / 接口记录手选、去重、不选不落键、旧 `use_skills` 不再识别、四类 422
+    不建任务）、test_audit_qa 19（+5）、test_wave2_fixes_20261128 23（+2 HTTP 级：带技能生成的 prompt 含
+    技能且 `AuditEvent.changes` 含 `{"template","skills"}`；三类 422 不建报告）、test_agent_skill_runtime
+    22（5 个新用例替代 4 个自动匹配用例）。**变异验证**：两处引述块构造入口临时改成不调构造函数、恒返回
+    None（模拟注入静默空转）→ 三模块 5 用例变红（2/2/1），还原后全绿。前端 kg.test 23、
+    AuditQaPage.test 5，全量 117 文件 816 过/19 跳过、tsc 零错。
+  - **部署与活体**：部署前确认栈内无进行中任务；五文件 cp 四容器 + 容器内编译校验 + 重启；前端重建 + cp +
+    commit。**知识图谱真实栈对照**（临时库各强制深度抽取一次，均 succeeded）：不带 `skill_ids` → worker
+    日志无技能参考行；带手选 → `kg skill references: selected=['industrial-ontology-modeling']`；
+    超限/停用 → 422「最多选用 2 个技能」「技能不存在或已停用」。**审计真实栈**（临时项目）：两份报告 200，
+    `audit_events.changes` 分别为 `{"template":"quality"}` 与
+    `{"template":"quality","skills":["agent-skill-authoring"]}`；两类 422 且报告数不变；临时项目已删（204）。
+    **浏览器目视**：两处弹窗的技能下拉缺省均为「不使用技能」。临时库已删（知识库恢复 9 个）。
+  - **验证中发现的既有问题（未改，待裁定）**：①审计叙述是单次模型调用，上游流偶发卡住
+    （`LLMStreamStalled: no data for 60s after output began`）或返回空即回退结构化要点，且 `_narrative`
+    的兜底 `except` 不记日志——6 次真实调用里 3 次回退，回退与否和是否带技能无关（容器内直调网关探测
+    佐证，脚本 `audit_narrative_probe.py`）；②审计与深度抽取里手选的技能暂不计入 `mark_skills_used`
+    使用次数（按任务还是按分片计数待定）。
+  - **文档**：手册 §6.4/§6.5/§7.10（消费面总表合并为五处手选单表）/Q9/§10 + docx 重导（22 锚点 HIT、
+    25 旧文零残留）；帮助中心 knowledge-graph / audit-qa / agent-skills 三章；api_reference（extract 行
+    `skill_ids` + 新 §17 审计问答）；技能技术方案 §12 批注、§12.2 标「已退役」、新 §13；知识图谱技术方案
+    §8 批注 + §8.1；验收文档 §10 批注 + 新 §10.7；补齐路线第二批技术方案 §9.3 批注（报告接口新增
+    `skill_ids`，原表保留）；质量管理手册 §5.2 补第 5 条指向智能体中心手册 + docx 重导（3 锚点 HIT）。
+    历史条目一律保留原文、以批注指向新口径。
+  - **自查更正**：①复读手册 Q9 发现开头「都是…不会自动匹配」与同句里 AI 对话的「自动匹配相关技能」矛盾
+    → 改为「默认不自动匹配（AI 对话的自动匹配相关技能要自己勾）」；②docx 校验脚本首版把「自动匹配」
+    四个字整体判旧，会误伤新文案「不会自动匹配」与对话的「自动匹配相关技能」→ 改为只列完整旧短语。
+  - **提交前最终回归（2026-12-31，对最终代码重跑）**：后端 8 模块按 CI 同款隔离全过（test_kg_pipeline 42 /
+    test_audit_qa 19 / test_agent_skill_runtime 22 / test_wave2_fixes_20261128 23 / test_knowledge 18 /
+    test_module_imports 2 / test_api_project_access 16 / test_chat_api_skills 5，FAILED: none）；tsc 零错；
+    前端全量 117 文件 816 过/19 跳过。
+  - **验证途中定位到的既有问题（非本批引入，未改，待裁定）**：本机跑这两个模块会**真实调用大模型**——
+    `test_kg_pipeline::TestKgFusion::test_alias_and_conflict_and_fuzzy`（图谱融合 `_llm_arbitrate`）与
+    `test_wave2_fixes_20261128::TestAuditReportEndpoints::test_detail_and_export_md`（报告叙述 `_narrative`）
+    没有给网关打桩，pytest 与 unittest 两种运行器下都经系统代理真实发出请求（用本机配置的缺省档案），失败后
+    被降级逻辑吞掉所以照样通过；CI 无凭据时走的是另一条失败路径。线索是隔离回归日志里的
+    `ResourceWarning: unclosed SSLSocket … 127.0.0.1:7897`（第二批回归日志即有）。定位工具
+    `diag_socket_unittest.py` / `diag_socket_connect.py`（`sys.addaudithook` 监听 `socket.connect`；
+    pytest 口径必须把事件写文件——用例期间的打印会被捕获丢弃，首版因此误得「零连接」）。建议给这两条
+    用例打桩。
+  - **遗留 / not_run / 待裁定**：带技能的真实 S4 评审未执行；空库点「深度抽取」的英文提示未改；上述审计
+    叙述偶发回退（是否至少重试一次并记 warning）与使用次数口径待用户裁定。CI 全量模式未派发。
+  - **推送**：第四批 `6e6d7e78` 与本批提交按用户 2026-12-31 指示一并推送；结果以远端为准，回执在后续条目登记。

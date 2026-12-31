@@ -9,15 +9,18 @@ import PageHeading from "../components/PageHeading";
 import { useQualityAlertLookups } from "../hooks/useQualityAlertLookups";
 import { apiErrorText } from "../api/qualityAlerts";
 import {
-  AUDIT_TEMPLATES, askMetrics, auditReportExportUrl, createAuditReport,
+  AUDIT_MAX_SKILLS, AUDIT_TEMPLATES, askMetrics, auditReportExportUrl, createAuditReport,
   getAuditReport, listAuditReports, listMetricRegistry,
 } from "../api/auditQa";
 import type { AskMetricsResult, AuditReport, AuditTemplateKey, MetricRegistryItem } from "../api/auditQa";
+import { listSkills } from "../api/agentSkills";
 import { useI18n } from "../i18n";
 
 /** 审计问答（补齐路线第二批 B2-01，导航归属计划 §10.2「智能体中心 ·
  * 知识与对话」新菜单）：问数只走指标注册表（LLM 不生成 SQL）；审计报告
  * 十类模板 = 结构化证据 + 全局唯一引用编号 + 生成后校验，可重开可导出。 */
+
+type ReportFormValues = { template_key: AuditTemplateKey; skill_ids?: string[] };
 
 export default function AuditQaPage() {
   const { message } = AntApp.useApp();
@@ -30,8 +33,10 @@ export default function AuditQaPage() {
   const [askResult, setAskResult] = useState<AskMetricsResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  // 生成报告时可手选的技能（已启用的已安装技能）：不自动匹配，缺省不选
+  const [skillOptions, setSkillOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [askForm] = Form.useForm<{ question: string }>();
-  const [reportForm] = Form.useForm<{ template_key: AuditTemplateKey }>();
+  const [reportForm] = Form.useForm<ReportFormValues>();
 
   const load = useCallback(() => {
     if (!projectId) { setReports([]); setMetrics([]); return; }
@@ -40,6 +45,18 @@ export default function AuditQaPage() {
   }, [projectId, message]);
 
   useEffect(() => { load(); }, [load]);
+
+  const openReportModal = () => {
+    reportForm.resetFields();
+    setReportModalOpen(true);
+    // 技能清单随弹窗拉取；拉不到按「没有可用技能」处理，不阻断生成报告
+    listSkills()
+      .then((items) => setSkillOptions(
+        items.filter((skill) => skill.enabled !== false)
+          .map((skill) => ({ id: String(skill.id), name: String(skill.name ?? skill.id) })),
+      ))
+      .catch(() => setSkillOptions([]));
+  };
 
   const run = async (operation: () => Promise<unknown>, successText?: string) => {
     setBusy(true);
@@ -183,8 +200,7 @@ export default function AuditQaPage() {
 
             <Card title={zh ? "审计报告" : "Audit reports"} size="small"
               extra={
-                <Button type="primary" size="small" data-testid="new-report"
-                  onClick={() => { reportForm.resetFields(); setReportModalOpen(true); }}>
+                <Button type="primary" size="small" data-testid="new-report" onClick={openReportModal}>
                   {zh ? "生成报告" : "New report"}
                 </Button>
               }>
@@ -202,13 +218,35 @@ export default function AuditQaPage() {
           </Typography.Paragraph>
           <Form form={reportForm} layout="vertical" data-testid="report-form"
             onFinish={(values) => void run(async () => {
-              const report = await createAuditReport(projectId!, values.template_key);
+              const report = await createAuditReport(projectId!, values.template_key, {}, values.skill_ids ?? []);
               setDetail(report);
               setReportModalOpen(false);
             }, zh ? "报告已生成" : "Report created")}>
             <Form.Item name="template_key" label={zh ? "模板" : "Template"} rules={[{ required: true }]}>
               <Select options={AUDIT_TEMPLATES.map((item) => ({ value: item.key, label: zh ? item.zh : item.en }))}
                 data-testid="report-template" />
+            </Form.Item>
+            {/* 技能手选（2026-12-30 用户裁定不自动匹配）：缺省不选 = 叙述不带技能 */}
+            <Form.Item
+              name="skill_ids"
+              label={zh ? `技能（可选；最多 ${AUDIT_MAX_SKILLS} 个）` : `Skills (optional; up to ${AUDIT_MAX_SKILLS})`}
+              extra={zh
+                ? "只使用这里选中的技能，作为叙述的审计口径参考（不会自动匹配）；与证据冲突时以证据为准。默认不使用。"
+                : "Only the skills picked here are used as audit reference for the narrative (no automatic matching); evidence wins on conflict. Off by default."}
+            >
+              <Select
+                mode="multiple"
+                allowClear
+                maxCount={AUDIT_MAX_SKILLS}
+                optionFilterProp="label"
+                showSearch
+                disabled={!skillOptions.length}
+                placeholder={skillOptions.length
+                  ? (zh ? "不使用技能" : "No skills")
+                  : (zh ? "没有可用的已安装技能" : "No installed skills available")}
+                options={skillOptions.map((skill) => ({ value: skill.id, label: skill.name }))}
+                data-testid="report-skills"
+              />
             </Form.Item>
           </Form>
         </Modal>

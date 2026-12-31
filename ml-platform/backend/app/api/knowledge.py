@@ -1248,7 +1248,7 @@ def extract_kb_graph_endpoint(
     mode: str = Body(default="rules"),
     max_chunks: Optional[int] = Body(default=None),
     force: Optional[bool] = Body(default=False),
-    use_skills: Optional[bool] = Body(default=None),
+    skill_ids: Optional[list[str]] = Body(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1264,9 +1264,9 @@ def extract_kb_graph_endpoint(
     mode="llm"：大模型深度抽取（按库本体约束类型、实体别名+属性+关系证据），
     创建异步任务立即返回 {mode, job_id}；进度走
     GET /bases/{kb_id}/graph/extract/jobs/{job_id}，取消走 POST .../cancel。
-    use_skills（仅 llm，2026-12-30）：本次运行是否参考自动匹配的已安装技能；
-    缺省/True=参考，False=不注入（成本敏感的全量重抽可关）。只影响本次任务
-    调用大模型的分片，已缓存分片照常恢复。
+    skill_ids（仅 llm，2026-12-30 用户裁定「不自动匹配」）：本次运行参考的技能，
+    须是已启用的已安装技能、最多 2 个；不传=不带技能（缺省不注入）。只影响本次
+    任务调用大模型的分片，已缓存分片照常恢复。
     force=true（仅 llm）：全部重新抽取——作废分片缓存、清空图谱重做全部分片。
     """
     kb = db.query(KnowledgeBase).filter(
@@ -1323,9 +1323,19 @@ def extract_kb_graph_endpoint(
             params["max_chunks"] = int(max_chunks)
         if force:
             params["force"] = True
-        # 技能参考按次开关（2026-12-30）：缺省即参考，只把显式关闭写进任务参数
-        if use_skills is False:
-            params["use_skills"] = False
+        # 技能参考：只接受请求里手选的技能（2026-12-30 用户裁定不自动匹配）——
+        # 严格校验（已启用、≤2 个），没选不落键
+        if skill_ids:
+            from app.services.agent.skill_runtime import SkillSelectionError, load_selected_skills
+            from app.services.knowledge_graph_llm_extraction import KG_SKILL_BUDGET
+
+            try:
+                chosen = load_selected_skills(
+                    db, skill_ids, max_skills=KG_SKILL_BUDGET["max_skills"],
+                )
+            except SkillSelectionError as error:
+                raise HTTPException(422, error.message) from None
+            params["skill_ids"] = [str(skill.id) for skill in chosen]
         job = KgExtractionJob(kb_id=kb.id, mode="llm", status="pending", params=params)
         db.add(job)
         db.commit()

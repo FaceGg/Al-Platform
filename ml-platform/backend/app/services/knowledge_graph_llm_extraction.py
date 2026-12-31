@@ -246,8 +246,8 @@ def extract_unit(
     attempts=1 + max_wall=120 的硬超时：出口卡流时单次尝试最长被网关流护栏
     拖到数分钟——任务循环靠「failed 单元 + 断点续抽」兜底重做，比长时间挂死
     更可控（取消请求也能在 ~2 分钟内落地）。
-    skill_block：已包裹的技能引述块（按知识库名/本体自动匹配，2026-12-30
-    技能拓展）——进用户消息，修复重试沿用同一组消息；type 契约仍为准。
+    skill_block：已包裹的技能引述块（请求里手选的技能，2026-12-30 用户裁定
+    不自动匹配）——进用户消息，修复重试沿用同一组消息；type 契约仍为准。
     """
     messages = build_messages(chunk_text, ontology, skill_block)
     # stream 缺省时按 kg_llm_use_nonstream 配置（True=非流式通道）；
@@ -342,7 +342,7 @@ def job_heartbeat(params: dict) -> float | None:
 
 
 # 深度抽取技能参考预算（字符）：引述块随每个分片重复发送，预算从紧——
-# 单技能 1500 / 合计 3000 / 最多 2 个。
+# 单技能 1500 / 合计 3000 / 最多 2 个。max_skills 同时是接口对 skill_ids 的上限。
 KG_SKILL_BUDGET = {"per_skill": 1500, "total": 3000, "max_skills": 2}
 
 # 技能引述块的禁区措辞（format_skill_block 块头）：抽取只认本体清单，
@@ -353,48 +353,33 @@ KG_SKILL_FORBIDDEN = (
 )
 
 
-def kb_skill_reference(db, kb, ontology: dict[str, list[str]]) -> str | None:
-    """深度抽取的技能自动匹配（2026-12-30 技能拓展）。
+def selected_skill_reference(db, skill_ids) -> str | None:
+    """深度抽取的技能参考（2026-12-30 用户裁定：不自动匹配，只注入手选的技能）。
 
-    按「知识库名 + **用户自定义的**本体实体/关系类型」对启用技能词法打分，取
-    达到自动注入门槛的前 2 个（:func:`skill_runtime.match_skill_reference`），
-    包成引述块（:func:`skill_runtime.format_skill_block`，与对话/建模智能体
-    同形态）；任务级算一次、整批分片复用，不逐分片重算。
-    无启用技能/无匹配返回 None；匹配失败记 warning 后降级（不阻断抽取）。
+    ``skill_ids`` 来自建任务时请求里的 ``skill_ids``（接口已按
+    :func:`skill_runtime.load_selected_skills` 严格校验：已启用、≤2 个）。这里按 id
+    重新取一遍——建任务到 worker 执行之间技能可能被停用/卸载，跳过并记 warning，
+    不阻断抽取（:func:`skill_runtime.skills_by_ids_lenient`）。没选、或选的都已
+    不可用 → 返回 None，分片消息与未接入技能时一致（缺省不注入）。
 
-    默认本体词表不进匹配文本：它对每个库都一样、不携带该库信息——首版把它
-    算进去，本机 9 个库实测 9/9 全部命中同一个本体建模技能（连「开发计划」
-    也命中）；剔除后仅按库名（+自定义本体）与自动注入门槛匹配，泛词不再
-    触发注入。
-
-    注意：分片结果缓存（kg_unit_results）的幂等键不含技能——已抽过的分片
-    不会因新增技能而重抽，需要时走 force 全量重抽。
+    拼成的引述块任务级算一次、整批分片复用（:func:`skill_runtime.format_skill_block`，
+    与对话/建模智能体同形态）。注意：分片结果缓存（kg_unit_results）的幂等键
+    不含技能——已抽过的分片不会因换了技能而重抽，需要时走 force 全量重抽。
     """
-    kb_id = str(getattr(kb, "id", "") or "")
-    try:
-        from app.services.agent.skill_runtime import (
-            format_skill_block,
-            match_skill_reference,
-        )
+    from app.services.agent.skill_runtime import (
+        build_selected_skill_context,
+        format_skill_block,
+        skills_by_ids_lenient,
+    )
 
-        types: list[str] = []
-        if isinstance(getattr(kb, "kg_ontology", None), dict):
-            types = list(ontology.get("entity_types") or []) + list(
-                ontology.get("relation_types") or []
-            )
-        match_text = " ".join([kb.name or ""] + types)
-        context, records = match_skill_reference(
-            db, match_text,
-            limit=KG_SKILL_BUDGET["max_skills"], budget=KG_SKILL_BUDGET,
-        )
-    except Exception:  # noqa: BLE001 - 技能匹配失败不阻断抽取
-        logger.warning("kg skill reference failed kb=%s", kb_id, exc_info=True)
+    skills = skills_by_ids_lenient(db, skill_ids)
+    if not skills:
         return None
+    context, records = build_selected_skill_context(skills, KG_SKILL_BUDGET)
     if not context:
         return None
     logger.info(
-        "kg skill references: kb=%s matched=%s",
-        kb_id, [record["name"] for record in records],
+        "kg skill references: selected=%s", [record["name"] for record in records],
     )
     return format_skill_block(context, KG_SKILL_FORBIDDEN)
 
@@ -450,14 +435,9 @@ def run_kg_extraction_job(job_id: str) -> None:
         db.commit()
 
         ontology = resolve_ontology(kb)
-        # 技能参考（2026-12-30 技能拓展）：ontology 解析之后算一次（匹配文本用到本体词表）。
-        # 按次开关：请求显式 use_skills=false 时本次任务不注入（缺省参考）。
-        use_skills = (job.params or {}).get("use_skills") is not False
-        if use_skills:
-            kb_skill_ref = kb_skill_reference(db, kb, ontology)
-        else:
-            kb_skill_ref = None
-            logger.info("kg skill references skipped by request kb=%s", str(getattr(kb, "id", "")))
+        # 技能参考：只注入建任务请求里手选的技能（2026-12-30 用户裁定不自动匹配）；
+        # 没选即不注入，分片消息与未接入技能时一致
+        kb_skill_ref = selected_skill_reference(db, (job.params or {}).get("skill_ids"))
         from app.services.llm_gateway import resolve_profile
 
         # 按库指定的抽取档案优先；未配置跟随平台默认档案

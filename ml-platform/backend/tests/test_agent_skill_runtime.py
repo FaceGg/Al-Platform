@@ -33,12 +33,15 @@ from app.services.agent.skill_runtime import (
     BUDGETS,
     MAX_SKILL_IDS,
     RECOMMEND_MIN_SCORE,
+    SkillSelectionError,
+    build_selected_skill_context,
     build_skill_context,
     format_skill_block,
+    load_selected_skills,
     mark_skills_used,
-    match_skill_reference,
     rank_skills,
     resolve_selected_skills,
+    skills_by_ids_lenient,
 )
 
 
@@ -280,75 +283,66 @@ class SkillRuntimeCase(unittest.TestCase):
         self.assertLess(records[0].get("chars"), 3200)
         self.assertEqual(records[1].get("skipped"), "total_budget")
 
-    # ------------------------------------------------------------- 自动匹配
-    def test_match_skill_reference_builds_block_from_ranked_skills(self):
-        """自动消费面共享入口：打分→截断→拼块一次完成，产物非空、来源记 auto。
-
-        回归：rank_skills 返回三元组、build_skill_context 按二元组解包——各消费
-        面自行拼装时曾漏转换，ValueError 被调用方 except 吞成静默空转。
-        """
-        target = self._flush(
-            self._make("tightening", category="工艺", tags=["拧紧", "扭矩"],
-                       description="拧紧质量分析方法"),
-        )[0]
-        block, records = match_skill_reference(
-            self.db, "拧紧 扭矩 工艺", budget=BUDGETS["chat_auto"],
+    # ------------------------------------------------------------- 手选严格解析
+    # 2026-12-30 用户裁定「不要自动匹配」：审计叙述与知识图谱深度抽取只注入用户
+    # 显式选用的技能，按 id 严格解析（此前的 match_skill_reference 自动打分入口退役）。
+    def test_load_selected_skills_returns_enabled_in_request_order(self):
+        """按请求顺序返回、重复 id 去重；空请求返回空列表（缺省不注入）。"""
+        a, b, c = self._flush(*(self._make(name) for name in ("pick-a", "pick-b", "pick-c")))
+        self.assertEqual(load_selected_skills(self.db, None, max_skills=2), [])
+        self.assertEqual(load_selected_skills(self.db, [], max_skills=2), [])
+        picked = load_selected_skills(
+            self.db, [str(c.id), str(a.id), str(a.id), " "], max_skills=2,
         )
-        self.assertIn("tightening", block)
-        self.assertEqual([record["name"] for record in records], [target.name])
-        self.assertEqual(records[0]["source"], "auto")
-        # 只出正文：块头（优先级/禁区）由各消费面按场景声明
-        self.assertNotIn("【已安装技能开始】", block)
+        self.assertEqual([skill.name for skill in picked], [c.name, a.name], "按请求顺序、去重")
 
-    def test_match_skill_reference_skips_disabled_and_non_matching(self):
-        self._flush(self._make("auto-off", enabled=False))[0]
-        self._flush(self._make("auto-idle"))[0]
-        # 停用技能不参与；纯常见词/无词元命中不产出
-        self.assertEqual(match_skill_reference(self.db, "auto-off"), ("", []))
-        self.assertEqual(match_skill_reference(self.db, "的 和 与"), ("", []))
-        self.assertEqual(match_skill_reference(self.db, "完全不相关的文本"), ("", []))
-        self.assertEqual(match_skill_reference(self.db, "auto-idle", limit=0), ("", []))
+    def test_load_selected_skills_does_not_fill_dependencies(self):
+        """与 resolve_selected_skills 的区别：不做依赖补齐——预算紧的消费面用户
+        选什么就注入什么。"""
+        base = self._flush(self._make("pick-base"))[0]
+        child = self._flush(self._make("pick-child", deps=[base.name]))[0]
+        resolved = resolve_selected_skills(self.db, [str(child.id)])["skills"]
+        self.assertEqual([skill.name for skill, _source in resolved], [base.name, child.name])
+        picked = load_selected_skills(self.db, [str(child.id)], max_skills=2)
+        self.assertEqual([skill.name for skill in picked], [child.name], "严格解析不补依赖")
 
-    def test_match_skill_reference_respects_limit_and_budget(self):
-        self._flush(*(self._make(name) for name in ("rank-a", "rank-b", "rank-c")))
-        text = "rank-a rank-b rank-c"
-        _block, records = match_skill_reference(self.db, text, limit=2)
-        self.assertEqual(len(records), 2)
-        self.assertTrue(all(record["source"] == "auto" for record in records))
-        # 预算透传：正文加长到单技能 200 字符截断（单块 ≈200 出头）、合计 300
-        # → 第一块装得下，第二块超合计预算整体不注入，记 skipped
-        self._flush(*(
-            self._make(name, skill_md=_skill_md(name, body=f"{name} " + "甲" * 600))
-            for name in ("budget-a", "budget-b")
-        ))
-        _block, records = match_skill_reference(
-            self.db, "budget-a budget-b", limit=2,
-            budget={"per_skill": 200, "total": 300, "max_skills": 2},
+    def test_load_selected_skills_rejects_invalid_requests(self):
+        """不存在 / 已停用 / id 不合法 / 超过上限 → 抛 SkillSelectionError（接口映射 422）。"""
+        off = self._flush(self._make("pick-off", enabled=False))[0]
+        a, b, c = self._flush(*(self._make(name) for name in ("pick-x", "pick-y", "pick-z")))
+        cases = (
+            ([str(uuid.uuid4())], "SKILL_INVALID"),
+            ([str(off.id)], "SKILL_INVALID"),
+            (["not-a-uuid"], "SKILL_INVALID"),
+            ([str(a.id), str(b.id), str(c.id)], "SKILL_TOO_MANY"),
         )
-        self.assertEqual([r.get("skipped") for r in records], [None, "total_budget"])
-        self.assertTrue(records[0]["truncated"])
-        self.assertLessEqual(len(_block), 300)
-        self.assertNotIn("budget-b 技能", _block)
+        for ids, code in cases:
+            with self.subTest(ids=ids):
+                with self.assertRaises(SkillSelectionError) as ctx:
+                    load_selected_skills(self.db, ids, max_skills=2)
+                self.assertEqual(ctx.exception.code, code)
+                self.assertTrue(ctx.exception.message, "报错带可读文案")
+        with self.assertRaises(SkillSelectionError) as ctx:
+            load_selected_skills(self.db, [str(off.id)], max_skills=2)
+        self.assertIn("已停用", ctx.exception.message)
 
-    def test_match_skill_reference_requires_more_than_one_description_hit(self):
-        """自动注入门槛高于推荐阈值（宁少勿多）：描述里只命中一个词（1.0）不注入；
-        分类命中（2.0）或描述命中两个词（2×1.0）才注入；有确认环节的调用方可
-        显式放低到推荐阈值。"""
-        weak = self._flush(self._make("weak-desc", description="只有质量一个词沾边"))[0]
-        self.assertEqual(match_skill_reference(self.db, "质量"), ("", []))
-        _block, records = match_skill_reference(self.db, "质量", min_score=RECOMMEND_MIN_SCORE)
-        self.assertEqual([record["name"] for record in records], [weak.name])
+    def test_skills_by_ids_lenient_skips_unavailable_with_warning(self):
+        """异步任务执行期重新取：请求后被打停用/卸载、id 不合法的跳过并留 warning。"""
+        a = self._flush(self._make("lenient-a"))[0]
+        off = self._flush(self._make("lenient-off", enabled=False))[0]
+        with self.assertLogs("app.services.agent.skill_runtime", level="WARNING") as logs:
+            kept = skills_by_ids_lenient(
+                self.db, [str(a.id), str(off.id), str(uuid.uuid4()), "bad", str(a.id)],
+            )
+        self.assertEqual([skill.name for skill in kept], [a.name], "只留可用的、去重")
+        self.assertEqual(len(logs.output), 3, "停用 / 卸载 / id 不合法各一条")
+        self.assertTrue(all("selected skill skipped" in line for line in logs.output))
 
-        strong = self._flush(
-            self._make("strong-cat", category="质量", description="完全不相关的描述")
-        )[0]
-        _block, records = match_skill_reference(self.db, "质量")
-        self.assertEqual([record["name"] for record in records], [strong.name])
-        self.assertIn("strong-cat", _block)
-
-        two_hits = self._flush(self._make("two-hits", description="拧紧与扭矩都提到"))[0]
-        _block, records = match_skill_reference(self.db, "拧紧 扭矩")
-        self.assertEqual([record["name"] for record in records], [two_hits.name])
+    def test_build_selected_skill_context_marks_source_selected(self):
+        a = self._flush(self._make("ctx-a"))[0]
+        context, records = build_selected_skill_context([a], BUDGETS["chat_selected"])
+        self.assertIn("ctx-a", context)
+        self.assertEqual([record["source"] for record in records], ["selected"])
 
     def test_format_skill_block_declares_priority_and_forbidden(self):
         block = format_skill_block("技能正文", "禁止读写文件、联网与执行脚本")

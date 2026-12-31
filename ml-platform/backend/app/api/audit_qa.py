@@ -14,6 +14,7 @@ from app.models.model_registry import InferenceDeployment, ModelVersion
 from app.models.user import User
 from app.services.audit import AuditIntent
 from app.services.audit_qa import (
+    AUDIT_SKILL_BUDGET,
     AuditQAError,
     ask_metrics,
     build_report,
@@ -43,6 +44,8 @@ class ReportRequest(BaseModel):
 
     template_key: str
     params: dict = Field(default_factory=dict)
+    # 手选技能（2026-12-30 用户裁定不自动匹配）：叙述的口径参考，最多 2 个；不传=不带
+    skill_ids: list[str] = Field(default_factory=list)
 
 
 class AskRequest(BaseModel):
@@ -89,20 +92,39 @@ def create_audit_report(
 ):
     """审计报告（B2-01 十类模板）：结构化证据+全局唯一引用编号+生成后校验。"""
     access = require_project_access(db, project_id, current_user.id, "audit.read")
+    # 手选技能严格校验（2026-12-30 用户裁定不自动匹配）：不合法直接 422，
+    # 属于请求体校验、不进审计动作（与 pydantic 拒收同口径）
+    chosen_skills: list = []
+    if payload_in.skill_ids:
+        from app.services.agent.skill_runtime import SkillSelectionError, load_selected_skills
+
+        try:
+            chosen_skills = load_selected_skills(
+                db, payload_in.skill_ids, max_skills=AUDIT_SKILL_BUDGET["max_skills"],
+            )
+        except SkillSelectionError as error:
+            raise HTTPException(422, {"code": error.code, "message": error.message}) from None
+    changes: dict = {"template": payload_in.template_key}
+    allowed_changes = {"template"}
+    if chosen_skills:
+        # 哪些技能参与了叙述——记进动作审计
+        changes["skills"] = [skill.name for skill in chosen_skills]
+        allowed_changes.add("skills")
     with audit_service(db).project_action(
         db, request=request, actor=current_user, access=access,
         permission="audit.read",
         intent=AuditIntent(
             project_id=project_id, action="audit_report.create",
             resource_type="audit_report",
-            changes={"template": payload_in.template_key},
+            changes=changes,
         ),
-        allowed_changes={"template"},
+        allowed_changes=allowed_changes,
     ):
         try:
             report = build_report(
                 db, project_id=project_id, template_key=payload_in.template_key,
                 params=payload_in.params, created_by_id=current_user.id,
+                skill_ids=[str(skill.id) for skill in chosen_skills],
             )
         except AuditQAError as error:
             raise HTTPException(400, {"code": error.code, "message": error.message}) from None

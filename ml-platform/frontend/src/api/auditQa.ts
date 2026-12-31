@@ -63,9 +63,19 @@ export const listMetricRegistry = (projectId: string) =>
   apiClient.get(`/projects/${projectId}/metric-registry`)
     .then((res) => res.data as { items: MetricRegistryItem[]; custom_names: string[] });
 
-export const createAuditReport = (projectId: string, templateKey: string, params: Record<string, unknown> = {}) =>
-  apiClient.post(`/projects/${projectId}/audit-reports`, { template_key: templateKey, params })
+/** 生成审计报告。skillIds：用户手选的技能（最多 2 个），只作叙述的口径参考——
+ *  2026-12-30 用户裁定不自动匹配，没选时请求不带 skill_ids 键（缺省不注入）。 */
+export const createAuditReport = (
+  projectId: string, templateKey: string, params: Record<string, unknown> = {}, skillIds: readonly string[] = [],
+) =>
+  apiClient.post(`/projects/${projectId}/audit-reports`, {
+    template_key: templateKey, params,
+    ...(skillIds.length ? { skill_ids: [...skillIds] } : {}),
+  })
     .then((res) => res.data as AuditReport);
+
+/** 审计叙述单次最多参考的技能数（与后端 AUDIT_SKILL_BUDGET.max_skills 一致） */
+export const AUDIT_MAX_SKILLS = 2;
 
 export const listAuditReports = (projectId: string) =>
   apiClient.get(`/projects/${projectId}/audit-reports`)

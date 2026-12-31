@@ -183,7 +183,7 @@ Authorization: Bearer <access_token>
 
 | 方法 | 端点 | 说明 |
 |------|------|------|
-| POST | `/api/knowledge/bases/{kb_id}/graph/extract` | 抽取。**快速抽取与深度抽取不并存，以最后一次抽取为主**（2026-11-24）：`mode=rules` 同步返回 report，替换库内上一轮抽取结果（大模型分片缓存保留）；`mode=llm` 创建异步任务返回 job_id。可带 doc_ids/max_chunks（max_chunks 只能把单次上限调低）；`force=true`（仅 llm）=全部重新抽取（作废缓存、重做全部分片）；`use_skills=false`（仅 llm，2026-12-30）=本次运行不参考自动匹配的已安装技能（缺省参考；只影响本次调用大模型的分片，已缓存分片照常恢复）。同库已有进行中的深度抽取任务时两种模式都返回 409 |
+| POST | `/api/knowledge/bases/{kb_id}/graph/extract` | 抽取。**快速抽取与深度抽取不并存，以最后一次抽取为主**（2026-11-24）：`mode=rules` 同步返回 report，替换库内上一轮抽取结果（大模型分片缓存保留）；`mode=llm` 创建异步任务返回 job_id。可带 doc_ids/max_chunks（max_chunks 只能把单次上限调低）；`force=true`（仅 llm）=全部重新抽取（作废缓存、重做全部分片）；`skill_ids`（仅 llm，2026-12-30 用户裁定不自动匹配）=本次运行参考的**手选**技能，须为已启用的已安装技能、最多 2 个，不合法返回 422（`最多选用 2 个技能` / `技能不存在或已停用: …`），不传=不带技能（缺省不注入）；只影响本次调用大模型的分片，已缓存分片照常恢复。同库已有进行中的深度抽取任务时两种模式都返回 409 |
 | GET | `/api/knowledge/bases/{kb_id}/graph/extract/summary` | 抽取状态摘要：`current`（当前图谱由 rules/llm 生成，mixed=存量混杂，null=未抽取）、`graph`（图谱规模）、`llm.pending_chunks`/`cached_chunks`（待抽/已缓存分片数）、`llm.max_chunks_per_job`（单个任务最多处理的分片数，待抽更多时分多次完成）、最近与进行中的任务（进行中=15 分钟内有过心跳） |
 | GET | `/api/knowledge/bases/{kb_id}/graph/extract/jobs?limit=` | 深度抽取任务列表（页面刷新后恢复进度跟踪） |
 | GET | `/api/knowledge/bases/{kb_id}/graph/extract/jobs/{job_id}` | 深度抽取任务进度（done/total/实体/关系/错误；实体/关系数=库内图谱规模） |
@@ -388,6 +388,17 @@ API 市场前端入口为 `/api-marketplace`，应通过前端开发/部署端�
 | GET | `/api/model-exports/{export_id}/download` | 导出完成后一次性下载 |
 
 导出状态流转为 `queued` → `running` → `completed`/`failed`。导出包必须包含模型、预处理、输入输出合同、映射、推理代码、依赖锁定、SBOM、签名和全量 SHA-256。只有 `completed` 且验证通过的导出可下载；无效输入只产生脱敏报告，不发布部分结果。
+
+---
+
+## 17. 审计问答 (Audit QA)
+
+需项目 `audit.read` 权限。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/projects/{project_id}/audit-reports` | 生成审计报告。请求体：`template_key`（十类模板）、`params`、`skill_ids`（可选，2026-12-30 用户裁定不自动匹配）——叙述参考的**手选**技能，须为已启用的已安装技能、最多 2 个；不合法返回 422（`{"code": "SKILL_INVALID" 或 "SKILL_TOO_MANY", "message": …}`）且不建报告，不传=不带技能。所用技能名记入该次 `audit_report.create` 动作审计的 `changes.skills`。返回报告视图：`id` / `template_key` / `status` / `content_markdown` / `evidence` / `citation_errors` / `created_at` |
+| GET | `/api/projects/{project_id}/audit-reports` | 历史报告列表（`{items: [...]}`） |
 
 ---
 

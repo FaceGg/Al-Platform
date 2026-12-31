@@ -7,15 +7,12 @@
 """
 from __future__ import annotations
 
-import logging
 import re
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.audit_qa import AuditReport, REPORT_TEMPLATES
-
-logger = logging.getLogger(__name__)
 
 # 指标注册表内置条目（qa.metric_registry PlatformOption 可扩展）：
 # 指标名 → SQL 模板（命名占位符 :project_id）+ 口径脚注
@@ -119,9 +116,13 @@ def build_report(
     template_key: str,
     params: dict | None = None,
     created_by_id=None,
+    skill_ids=None,
 ) -> AuditReport:
     """十类模板：结构化取数 → 证据清单（全局唯一编号）→ 叙述（LLM 经网关，
-    失败回退纯数据版）→ 生成后校验。"""
+    失败回退纯数据版）→ 生成后校验。
+
+    skill_ids：用户手选的技能（接口已严格校验），只作叙述的口径参考；不传不注入。
+    """
     if template_key not in REPORT_TEMPLATES:
         raise AuditQAError("AUDIT_TEMPLATE_INVALID")
     params = dict(params or {})
@@ -130,7 +131,7 @@ def build_report(
     ))
     narrative = _narrative(
         db, project_id=project_id, template_key=template_key, evidence=evidence,
-        actor_id=created_by_id,
+        actor_id=created_by_id, skill_ids=skill_ids,
     )
     content = _render_markdown(template_key, evidence, narrative)
     citation_errors = validate_citations(content, evidence)
@@ -308,33 +309,46 @@ def _collect_evidence(db: Session, *, project_id, template_key: str, params: dic
 
 
 # 审计叙述技能参考预算（字符）：参考性注入、非主驱动，预算从紧。
+# max_skills 同时是接口对 skill_ids 的上限。
 AUDIT_SKILL_BUDGET = {"per_skill": 2000, "total": 4000, "max_skills": 2}
 
+# 技能引述块的禁区措辞（format_skill_block 块头）：审计结论与数字只依据证据。
+AUDIT_SKILL_FORBIDDEN = (
+    "用于审计口径参考，结论与数字仍只依据证据清单，资料与证据冲突时以证据为准"
+)
 
-def _matched_skill_reference(db: Session, text: str) -> str | None:
-    """审计叙述的技能自动匹配（2026-12-30 技能拓展）：按证据摘要文本对启用
-    技能词法打分，取达到自动注入门槛的前 2 个
-    （:func:`skill_runtime.match_skill_reference`——打分与推荐接口同源，门槛
-    高于推荐阈值），返回技能文档拼装块；无启用技能/无匹配返回 None，匹配
-    失败记 warning 后降级（不阻断叙述）。预算从紧（:data:`AUDIT_SKILL_BUDGET`）。"""
-    try:
-        from app.services.agent.skill_runtime import match_skill_reference
 
-        block, _records = match_skill_reference(
-            db, text, limit=AUDIT_SKILL_BUDGET["max_skills"], budget=AUDIT_SKILL_BUDGET,
-        )
-    except Exception:  # noqa: BLE001 - 技能匹配失败不阻断叙述
-        logger.warning("audit skill reference failed", exc_info=True)
+def _selected_skill_reference(db: Session, skill_ids) -> str | None:
+    """审计叙述的技能参考（2026-12-30 用户裁定：不自动匹配，只注入手选的技能）。
+
+    ``skill_ids`` 来自生成报告请求（接口已按
+    :func:`skill_runtime.load_selected_skills` 严格校验：已启用、≤2 个）。同步调用、
+    与校验同一事务，这里按 id 重新取一遍只为统一口径（停用/卸载的跳过，不阻断
+    叙述）。没选 → None，提示词与未接入技能时逐字节一致（缺省不注入）。"""
+    from app.services.agent.skill_runtime import (
+        build_selected_skill_context,
+        format_skill_block,
+        skills_by_ids_lenient,
+    )
+
+    skills = skills_by_ids_lenient(db, skill_ids)
+    if not skills:
         return None
-    return block or None
+    context, _records = build_selected_skill_context(skills, AUDIT_SKILL_BUDGET)
+    if not context:
+        return None
+    return format_skill_block(context, AUDIT_SKILL_FORBIDDEN)
 
 
 def _narrative(db: Session, *, project_id, template_key: str, evidence: list[dict],
-               actor_id=None) -> str:
+               actor_id=None, skill_ids=None) -> str:
     """叙述生成（三批复审补实现——曾恒返回回退文案，「LLM 叙述 not_run」实为
     未实现）：LLM 经网关（自动入 B2-08 动作审计，purpose=audit_report）；
     不可用回退纯数据版。actor_id 随调用传入——〔第三轮复审 2026-11-28〕
-    曾不传 actor 致审计行 actor_id/project_id 空（口径 5 同族）。"""
+    曾不传 actor 致审计行 actor_id/project_id 空（口径 5 同族）。
+
+    skill_ids（2026-12-30）：用户手选的技能，作为审计口径参考注入；不自动匹配。
+    """
     summary_lines = [
         f"- [{item.get('table')}] {item.get('summary')}"
         for item in evidence[:10]
@@ -347,22 +361,15 @@ def _narrative(db: Session, *, project_id, template_key: str, evidence: list[dic
         from app.services.llm_gateway import chat_completion, resolve_profile
 
         config = resolve_profile(db, purpose="audit_report")
-        # 技能注入（2026-12-30 技能拓展）：按证据摘要关键词自动匹配启用技能
-        # （门槛见 skill_runtime.AUTO_INJECT_MIN_SCORE），作为审计口径参考注入；
-        # 无匹配/失败降级跳过（不阻断叙述）。匹配文本只带证据摘要——模板键是
-        # 程序标识符，不是报告内容：`model` 曾子串命中 `industrial-ontology-modeling`
-        # 造成假命中。
-        skill_reference = _matched_skill_reference(db, "\n".join(summary_lines))
+        # 技能注入：只注入请求里手选的技能，没选不注入
+        skill_reference = _selected_skill_reference(db, skill_ids)
         prompt = (
             f"你是质量审计助手。基于以下结构化证据，为「{template_key}」审计报告"
             f"写 3–5 句中文概述（先结论后依据；引用证据时使用 [E编号] 格式；"
             f"不要编造证据清单之外的数字）：\n" + "\n".join(summary_lines)
         )
         if skill_reference:
-            prompt = (
-                f"以下平台技能资料供审计口径参考（与当前证据冲突时以证据为准）：\n"
-                f"{skill_reference}\n\n" + prompt
-            )
+            prompt = f"{skill_reference}\n\n{prompt}"
         reply, _usage, _reasoning = chat_completion(
             db, config=config,
             messages=[{"role": "user", "content": prompt}],

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { LangProvider } from "../i18n";
 import { ThemeProvider } from "../stores/themeContext";
@@ -85,5 +85,83 @@ describe("审计问答页（S4 B2-01）", () => {
     fireEvent.click(screen.getByTestId("ask-submit"));
     expect(await screen.findByText("denied")).toBeInTheDocument();
     expect(screen.getByText(/未命中指标注册表/)).toBeInTheDocument();
+  });
+
+  // 「生成报告」弹窗里的两个下拉：模板在前、技能在后（页头的项目选择在弹窗外）
+  const reportCombobox = (dialog: HTMLElement, index: number) =>
+    within(dialog).getAllByRole("combobox")[index];
+
+  // antd Select 的选项渲染在 document.body 的下拉里：按文字点选项
+  const pickOption = async (label: string) => {
+    await waitFor(() => {
+      const option = Array.from(document.querySelectorAll(".ant-select-item-option"))
+        .find((node) => node.textContent === label);
+      if (!option) throw new Error("option not rendered: " + label);
+      fireEvent.click(option);
+    });
+  };
+
+  const reportGets = () => {
+    mocks.apiClient.get.mockImplementation((url: string) => {
+      if (url === "/projects") {
+        return Promise.resolve({ data: { items: [{ id: "p1", name: "项目一" }] } });
+      }
+      if (url === "/agent-skills") {
+        return Promise.resolve({ data: [
+          { id: "sk-1", name: "点焊验收口径", enabled: true },
+          { id: "sk-off", name: "已停用技能", enabled: false },
+        ] });
+      }
+      return Promise.resolve({ data: { items: [], custom_names: [] } });
+    });
+    mocks.apiClient.post.mockResolvedValue({
+      data: { id: "r1", template_key: "quality", status: "final",
+        content_markdown: "# 审计报告", evidence: [], citation_errors: [] },
+    });
+  };
+
+  const submitReport = async (dialog: HTMLElement) => {
+    fireEvent.mouseDown(reportCombobox(dialog, 0));
+    await pickOption("质量总览");
+    // antd 两字中文按钮自动插空格：「生成」渲染为「生 成」
+    fireEvent.click(within(dialog).getByRole("button", { name: /生\s*成/ }));
+  };
+
+  it("生成报告默认不带技能，也不自动匹配", async () => {
+    reportGets();
+    renderPage(<AuditQaPage />);
+    fireEvent.click(await screen.findByTestId("new-report"));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByText(/不会自动匹配/)).toBeInTheDocument());
+    // 缺省不选：技能下拉自身没有任何已选标签，显示的是占位「不使用技能」
+    const skillsSelect = within(dialog).getByTestId("report-skills");
+    expect(skillsSelect.querySelector(".ant-select-selection-item")).toBeNull();
+    expect(within(skillsSelect).getByText("不使用技能")).toBeInTheDocument();
+
+    await submitReport(dialog);
+    await waitFor(() => expect(mocks.apiClient.post).toHaveBeenCalledWith(
+      "/projects/p1/audit-reports", { template_key: "quality", params: {} },
+    ));
+  });
+
+  it("生成报告带上手选的技能；停用的技能不在选项里", async () => {
+    reportGets();
+    renderPage(<AuditQaPage />);
+    fireEvent.click(await screen.findByTestId("new-report"));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByText(/不会自动匹配/)).toBeInTheDocument());
+
+    fireEvent.mouseDown(reportCombobox(dialog, 1));
+    await waitFor(() => {
+      expect(document.querySelectorAll(".ant-select-item-option").length).toBeGreaterThan(0);
+    });
+    expect(Array.from(document.querySelectorAll(".ant-select-item-option"))
+      .map((node) => node.textContent)).toEqual(["点焊验收口径"]);
+    await pickOption("点焊验收口径");
+
+    await submitReport(dialog);
+    await waitFor(() => expect(mocks.apiClient.post).toHaveBeenCalledWith(
+      "/projects/p1/audit-reports", { template_key: "quality", params: {}, skill_ids: ["sk-1"] },
+    ));
   });
 });

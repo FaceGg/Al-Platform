@@ -408,6 +408,84 @@ class TestAuditReportEndpoints(Wave2FixCase):
             f"/api/projects/{self.project.id}/audit-reports/{uuid.uuid4()}")
         self.assertEqual(missing.status_code, 404)
 
+    def _seed_skill(self, *, enabled=True):
+        from app.models.agent_skill import AgentSkill
+
+        suffix = uuid.uuid4().hex[:6]
+        skill = AgentSkill(
+            name=f"点焊验收口径-{suffix}",
+            description="点焊验收口径：先结论后依据",
+            skill_md=(
+                "---\nname: 点焊验收口径\ndescription: 点焊验收口径\n---\n"
+                f"# 口径\n\n点焊验收口径技能正文-{suffix}。"
+            ),
+            enabled=enabled,
+        )
+        self.db.add(skill)
+        self.db.commit()
+        return skill
+
+    def test_report_with_selected_skills_is_injected_and_audited(self):
+        """手选技能（2026-12-30 用户裁定不自动匹配）：带 skill_ids → 叙述 prompt
+        里出现所选技能、动作审计 changes 记下技能名；不选 → prompt 无技能、
+        changes 只有 template。"""
+        from unittest.mock import patch
+
+        from app.models.access import AuditEvent
+
+        import app.services.llm_gateway as gateway_module
+
+        skill = self._seed_skill()
+        captured = []
+
+        def _fake_chat(db, *, config, messages, **kwargs):
+            captured.append(messages[0]["content"])
+            return ("审计叙述。[E1]", {"tokens": 1}, None)
+
+        self.act_as(self.owner)
+        with patch.object(gateway_module, "chat_completion", _fake_chat), \
+                patch.object(gateway_module, "resolve_profile",
+                             lambda db, purpose=None: object()):
+            plain = self.client.post(
+                f"/api/projects/{self.project.id}/audit-reports",
+                json={"template_key": "quality", "params": {}})
+            chosen = self.client.post(
+                f"/api/projects/{self.project.id}/audit-reports",
+                json={"template_key": "quality", "params": {}, "skill_ids": [str(skill.id)]})
+        self.assertEqual(plain.status_code, 200, plain.text)
+        self.assertEqual(chosen.status_code, 200, chosen.text)
+        self.assertEqual(len(captured), 2, "两份报告各调用一次模型")
+        self.assertNotIn("已安装技能", captured[0], "不选技能不注入")
+        self.assertIn(f"点焊验收口径技能正文-{skill.name.rsplit('-', 1)[1]}", captured[1])
+        changes = [
+            event.changes for event in self.db.query(AuditEvent).filter(
+                AuditEvent.action == "audit_report.create",
+            ).all()
+        ]
+        self.assertIn({"template": "quality", "skills": [skill.name]}, changes,
+                      "用了哪些技能记进动作审计")
+        self.assertIn({"template": "quality"}, changes, "不选技能时 changes 只有 template")
+
+    def test_report_rejects_invalid_selected_skills(self):
+        """不合法的 skill_ids（不存在 / 已停用 / 超过 2 个）→ 422 且不建报告。"""
+        from app.models.audit_qa import AuditReport
+
+        disabled = self._seed_skill(enabled=False)
+        enabled = [self._seed_skill() for _ in range(3)]
+        self.act_as(self.owner)
+        for payload, fragment in (
+            ({"template_key": "quality", "skill_ids": [str(uuid.uuid4())]}, "技能不存在"),
+            ({"template_key": "quality", "skill_ids": [str(disabled.id)]}, "技能不存在或已停用"),
+            ({"template_key": "quality",
+              "skill_ids": [str(item.id) for item in enabled]}, "最多选用 2 个技能"),
+        ):
+            before = self.db.query(AuditReport).count()
+            rejected = self.client.post(
+                f"/api/projects/{self.project.id}/audit-reports", json=payload)
+            self.assertEqual(rejected.status_code, 422, rejected.text)
+            self.assertIn(fragment, rejected.json()["detail"]["message"])
+            self.assertEqual(self.db.query(AuditReport).count(), before, "被拒请求不建报告")
+
     def test_narrative_uses_gateway_with_purpose_and_actor(self):
         """LLM 主路径（曾恒回退文案）：网关被 mock 时叙述取 LLM 内容，
         且 purpose=audit_report 与 actor 真被传入。"""

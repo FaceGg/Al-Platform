@@ -46,12 +46,6 @@ BUDGETS = {
 # 推荐词法阈值：低于该分不推荐（避免弱相关技能噪音）
 RECOMMEND_MIN_SCORE = 1.0
 
-# 自动注入的证据门槛（2026-12-30）：推荐接口/对话自动匹配只是「建议」，命中
-# 一个描述词（权重 1）就够；自动注入没有用户确认环节，引述块还会随每个分片/
-# 每次调用重复发送——描述里只命中一个词不算相关，须名称/标签/分类命中（权重
-# ≥2）或描述命中 ≥2 个词（宁少勿多）。
-AUTO_INJECT_MIN_SCORE = 2.0
-
 # 词法打分权重：名称/标签/分类命中权重高，描述次之
 _RANK_WEIGHTS = {"name": 3.0, "tags": 2.0, "category": 2.0, "description": 1.0}
 
@@ -364,41 +358,79 @@ def build_skill_context(skills_with_source: list, budget: dict) -> tuple[str, li
     return context_text, records
 
 
-def match_skill_reference(
-    db: Session,
-    text: str,
-    *,
-    limit: int = 2,
-    budget: dict | None = None,
-    min_score: float = AUTO_INJECT_MIN_SCORE,
-) -> tuple[str, list[dict]]:
-    """自动匹配注入块（2026-12-30 技能拓展）：启用技能按 ``text`` 词法打分，
-    取不低于 ``min_score`` 的前 ``limit`` 个 → 技能文档正文
-    （:func:`build_skill_context` 形态，来源记 ``auto``）。
+class SkillSelectionError(ValueError):
+    """显式选用技能的请求不合法（接口层映射为 422 让用户改正）。"""
 
-    与 :func:`resolve_selected_skills`（用户显式选用）并列的「自动」入口，供
-    没有选用交互的消费面（审计叙述、知识图谱抽取）调用；打分与 AI 对话
-    ``skill_auto``、推荐接口同源（:func:`rank_skills`），但门槛取
-    :data:`AUTO_INJECT_MIN_SCORE`（高于推荐阈值——这里没有用户确认环节，引述块
-    还会随每个分片/每次调用重复发送，宁少勿多）。``rank_skills`` 返回三元组而
-    ``build_skill_context`` 收二元组——转换只在本函数做一次（各消费面自行
-    拼装曾因漏转换被 ``except`` 吞成静默空转）。
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
-    调用方的 ``text`` 只应包含**本次任务特有**的信息：对所有任务都一样的通用
-    词表（如知识图谱的默认本体类型）不携带区分度，算进去会让每个任务都命中
-    描述里带这些词的技能（2026-12-30 实测 9/9 个库全部命中同一技能）。
 
-    返回 ``(context_text, records)``：无启用技能/无匹配时为 ``("", [])``；
-    加载异常不吞——调用方按自身口径降级并记日志。
+def load_selected_skills(db: Session, skill_ids, *, max_skills: int) -> list[AgentSkill]:
+    """按 id 严格解析**显式选用**的技能（2026-12-30 用户裁定「不要自动匹配」）。
+
+    审计叙述与知识图谱深度抽取原本按文本自动打分匹配技能；现改为只注入用户
+    手选的技能、缺省不注入。与 :func:`resolve_selected_skills`（建模任务 / AI
+    对话 / 对话 API 的宽松解析）的区别：不做依赖补齐、不静默跳过——这两个
+    消费面预算紧（引述块随每个分片 / 每次调用重复发送），用户选什么就注入
+    什么，不合法直接报错：
+
+    - ``SKILL_TOO_MANY``：去重后超过 ``max_skills``；
+    - ``SKILL_INVALID``：不是合法 id、技能不存在或已停用。
+
+    返回按请求顺序去重后的 :class:`AgentSkill` 列表；空请求返回空列表。
     """
-    enabled = db.query(AgentSkill).filter(AgentSkill.enabled.is_(True)).all()
-    if not enabled or limit <= 0:
-        return "", []
-    ranked = [item for item in rank_skills(enabled, text) if item[1] >= min_score][:limit]
-    if not ranked:
-        return "", []
-    pairs = [(skill, "auto") for skill, _score, _matched in ranked]
-    return build_skill_context(pairs, budget or BUDGETS["chat_auto"])
+    ids = list(dict.fromkeys(
+        str(raw).strip() for raw in (skill_ids or []) if str(raw).strip()
+    ))
+    if len(ids) > max_skills:
+        raise SkillSelectionError("SKILL_TOO_MANY", f"最多选用 {max_skills} 个技能")
+    skills: list[AgentSkill] = []
+    for raw in ids:
+        try:
+            skill_uuid = uuid.UUID(raw)
+        except (TypeError, ValueError) as error:
+            raise SkillSelectionError("SKILL_INVALID", f"技能不存在: {raw}") from error
+        skill = db.query(AgentSkill).filter(AgentSkill.id == skill_uuid).first()
+        if skill is None or not skill.enabled:
+            raise SkillSelectionError(
+                "SKILL_INVALID", f"技能不存在或已停用: {getattr(skill, 'name', raw)}"
+            )
+        skills.append(skill)
+    return skills
+
+
+def skills_by_ids_lenient(db: Session, skill_ids) -> list[AgentSkill]:
+    """异步任务执行期按 id 重新取**显式选用**的技能。
+
+    请求时已经 :func:`load_selected_skills` 严格校验过；从建任务到 worker 执行
+    之间技能可能被停用/卸载——这里只容忍这一种变化（跳过并记 warning，不阻断
+    任务），其余口径不变：不补依赖、保持请求顺序。
+    """
+    skills: list[AgentSkill] = []
+    for raw in dict.fromkeys(str(item) for item in (skill_ids or [])):
+        try:
+            skill_uuid = uuid.UUID(raw)
+        except (TypeError, ValueError):
+            logger.warning("selected skill skipped: invalid id %r", raw)
+            continue
+        skill = db.query(AgentSkill).filter(AgentSkill.id == skill_uuid).first()
+        if skill is None or not skill.enabled:
+            logger.warning(
+                "selected skill skipped: missing or disabled %s", getattr(skill, "name", raw),
+            )
+            continue
+        skills.append(skill)
+    return skills
+
+
+def build_selected_skill_context(skills, budget: dict) -> tuple[str, list[dict]]:
+    """把**显式选用**的技能拼成引述块正文（来源记 ``selected``）。
+
+    返回 ``(context_text, records)``；``context_text`` 为空时调用方不注入任何块。
+    """
+    return build_skill_context([(skill, "selected") for skill in skills], budget)
 
 
 def format_skill_block(body: str, forbidden: str) -> str:

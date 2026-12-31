@@ -19,6 +19,15 @@ const EXTRACT_URL = "/knowledge/bases/kb-1/graph/extract";
 const SUMMARY_URL = `${EXTRACT_URL}/summary`;
 const JOB_URL = `${EXTRACT_URL}/jobs/job-1`;
 
+// 已安装技能清单（确认框里技能多选的数据源）：三个启用 + 一个停用——停用的不应
+// 出现在选项里。技能一律手选、缺省不选（2026-12-30 用户裁定不自动匹配）
+const SKILLS = [
+  { id: "skill-weld", name: "点焊工艺术语", enabled: true },
+  { id: "skill-std", name: "焊接标准参考", enabled: true },
+  { id: "skill-torque", name: "拧紧扭矩参考", enabled: true },
+  { id: "skill-off", name: "已停用技能", enabled: false },
+];
+
 const DONE_JOB: KgJobInfo = {
   id: "job-1", status: "succeeded", total_units: 8, done_units: 8, progress: 100,
   entities_found: 24, relations_found: 22,
@@ -49,13 +58,21 @@ function summaryOf(overrides: {
   };
 }
 
-// 按路由应答：摘要 / 任务进度；其它路由报错，暴露意外的请求。
+// 按路由应答：摘要 / 任务进度 / 已安装技能清单；其它路由报错，暴露意外的请求。
 // 返回的 state.summary 可在用例中改写，模拟「抽取之后摘要变了」
-function mockApi(initial: { summary: KgExtractSummary; job?: KgJobInfo }) {
+function mockApi(initial: {
+  summary: KgExtractSummary;
+  job?: KgJobInfo;
+  skills?: unknown[] | Error;
+}) {
   const state = { summary: initial.summary };
   get.mockImplementation((url: string) => {
     if (url === SUMMARY_URL) return Promise.resolve({ data: state.summary });
     if (url === JOB_URL) return Promise.resolve({ data: initial.job });
+    if (url === "/agent-skills") {
+      if (initial.skills instanceof Error) return Promise.reject(initial.skills);
+      return Promise.resolve({ data: initial.skills ?? SKILLS });
+    }
     return Promise.reject(new Error(`Unexpected URL: ${url}`));
   });
   return state;
@@ -92,6 +109,22 @@ describe("extraction actions and status", () => {
   const openedConfirm = async () => {
     await waitFor(() => expect(confirmMock).toHaveBeenCalledTimes(1));
     return confirmMock.mock.calls[0][0];
+  };
+
+  // 确认框正文是静态节点：渲染出来再操作里面的技能多选
+  const renderContent = (config: { content: unknown }) => render(config.content as React.ReactElement);
+
+  // 确认框里的技能多选（页面上只有这一个 combobox：确认框正文不含别的下拉）
+  const openSkillSelect = () => fireEvent.mouseDown(screen.getByRole("combobox"));
+
+  // antd Select 的选项渲染在 document.body 的下拉里：按文字点选项
+  const pickOption = async (label: string) => {
+    await waitFor(() => {
+      const option = Array.from(document.querySelectorAll(".ant-select-item-option"))
+        .find((node) => node.textContent === label);
+      if (!option) throw new Error("option not rendered: " + label);
+      fireEvent.click(option);
+    });
   };
 
   it("quick extract runs directly when the KB was never extracted", async () => {
@@ -161,15 +194,16 @@ describe("extraction actions and status", () => {
     await screen.findAllByText("未抽取");
 
     // 首次抽取也先确认（2026-12-30 用户拍板）：确认前不发请求；正文说明要抽几片，
-    // 并带技能参考勾选
+    // 并带技能手选（缺省不选）
     fireEvent.click(screen.getByRole("button", { name: /深度抽取/ }));
     const config = await openedConfirm();
     expect(post).not.toHaveBeenCalled();
     expect(config.okText).toBe("开始抽取");
     render(config.content as React.ReactElement);
     expect(screen.getByText(/该知识库还没有抽取结果。需调用大模型抽取 8 个分片/)).toBeTruthy();
-    expect(screen.getByTestId("kg-deep-skill-option")).toBeTruthy();
+    expect(screen.getByTestId("kg-deep-skill-picker")).toBeTruthy();
 
+    // 缺省不选技能：请求体不带 skill_ids
     await config.onOk?.();
     await waitFor(() => expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm" }));
     // 轮询间隔 2s（真实定时器），首次轮询即终态：图谱重新拉取
@@ -181,7 +215,7 @@ describe("extraction actions and status", () => {
     }, { timeout: 5000 });
   }, 15000);
 
-  it("the first-run dialog honors the skill option and offers re-extracting everything when chunks are cached", async () => {
+  it("the first-run dialog honors picked skills and offers re-extracting everything when chunks are cached", async () => {
     // 图谱被清空但分片缓存还在：3 片直接恢复，其余 5 片调用大模型
     mockApi({ summary: summaryOf({ llm: { pending_chunks: 5, cached_chunks: 3 } }) });
     render(<Harness onExtracted={vi.fn()} />);
@@ -189,21 +223,22 @@ describe("extraction actions and status", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /深度抽取/ }));
     const config = await openedConfirm();
-    render(config.content as React.ReactElement);
+    renderContent(config);
     expect(screen.getByText(/此前抽取过的 3 个分片直接恢复，其余 5 个分片调用大模型抽取/)).toBeTruthy();
 
-    // 取消勾选后点「全部重新抽取」：作废缓存、本次不带技能
-    fireEvent.click(screen.getByRole("checkbox", { name: "参考已安装技能" }));
+    // 选一枚技能后点「全部重新抽取」：作废缓存，带上所选技能
+    openSkillSelect();
+    await pickOption("点焊工艺术语");
     fireEvent.click(screen.getByRole("button", { name: "全部重新抽取" }));
     await waitFor(() => {
-      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true, use_skills: false });
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true, skill_ids: ["skill-weld"] });
     });
 
-    // 主按钮（恢复缓存 + 抽其余分片）同样带上关闭标记
+    // 主按钮（恢复缓存 + 抽其余分片）同样带所选技能
     post.mockClear();
     await config.onOk?.();
     await waitFor(() => {
-      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", use_skills: false });
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", skill_ids: ["skill-weld"] });
     });
   });
 
@@ -228,10 +263,10 @@ describe("extraction actions and status", () => {
     const config = await openedConfirm();
     expect(post).not.toHaveBeenCalled();
     expect(config.okText).toBe("重新抽取");
-    // 正文带技能参考勾选（2026-12-30）：是 React 节点，渲染出来再断言文字
+    // 正文带技能手选（2026-12-30）：是 React 节点，渲染出来再断言文字
     render(config.content as React.ReactElement);
     expect(screen.getByText(/实体 24、关系 22/)).toBeTruthy();
-    expect(screen.getByTestId("kg-deep-skill-option")).toBeTruthy();
+    expect(screen.getByTestId("kg-deep-skill-picker")).toBeTruthy();
 
     await config.onOk?.();
     await waitFor(() => {
@@ -239,35 +274,43 @@ describe("extraction actions and status", () => {
     });
   });
 
-  it("the deep extraction dialog references installed skills by default and lets you opt out", async () => {
+  it("the deep extraction dialog defaults to no skills and only sends what you pick", async () => {
     mockApi({ summary: summaryOf({ current: "llm", graph: { entities: 24, relations: 22 } }) });
     render(<Harness onExtracted={vi.fn()} />);
     await screen.findByTestId("kg-deep-current");
 
     fireEvent.click(screen.getByRole("button", { name: /深度抽取/ }));
     const config = await openedConfirm();
-    render(config.content as React.ReactElement);
-    const box = screen.getByRole("checkbox", { name: "参考已安装技能" }) as HTMLInputElement;
-    expect(box.checked).toBe(true);
-    expect(screen.getByText(/每个分片约多 1.5K 字符/)).toBeTruthy();
+    renderContent(config);
+    expect(screen.getByText("技能（可选；最多 2 个）")).toBeTruthy();
+    expect(screen.getByText(/不会自动匹配/)).toBeTruthy();
+    // 缺省不选：下拉里没有任何已选标签
+    expect(document.querySelector(".ant-select-selection-item")).toBeNull();
 
-    // 勾选保持缺省：不带 use_skills（与旧后端兼容，既有精确断言也依赖这一点）
+    // 不选 = 请求体不带 skill_ids（与旧后端兼容，既有精确断言也依赖这一点）
     await config.onOk?.();
     await waitFor(() => {
       expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true });
     });
 
-    // 取消勾选：本次运行关闭技能参考
+    // 选项只列已启用的技能；选一枚后请求体原样带上它
+    openSkillSelect();
+    await waitFor(() => {
+      expect(document.querySelectorAll(".ant-select-item-option").length).toBeGreaterThan(0);
+    });
+    const offered = Array.from(document.querySelectorAll(".ant-select-item-option"))
+      .map((node) => node.textContent);
+    expect(offered).toEqual(["点焊工艺术语", "焊接标准参考", "拧紧扭矩参考"]);
+    await pickOption("点焊工艺术语");
+
     post.mockClear();
-    fireEvent.click(box);
-    expect(box.checked).toBe(false);
     await config.onOk?.();
     await waitFor(() => {
-      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true, use_skills: false });
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true, skill_ids: ["skill-weld"] });
     });
   });
 
-  it("the re-extract-everything link honors the skill option", async () => {
+  it("the re-extract-everything link honors picked skills", async () => {
     mockApi({
       summary: summaryOf({
         current: "llm", graph: { entities: 24, relations: 22 },
@@ -279,19 +322,37 @@ describe("extraction actions and status", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /深度抽取/ }));
     const config = await openedConfirm();
-    render(config.content as React.ReactElement);
-    fireEvent.click(screen.getByRole("checkbox", { name: "参考已安装技能" }));
+    renderContent(config);
+    openSkillSelect();
+    await pickOption("拧紧扭矩参考");
     fireEvent.click(screen.getByRole("button", { name: "全部重新抽取" }));
     await waitFor(() => {
-      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true, use_skills: false });
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", force: true, skill_ids: ["skill-torque"] });
     });
 
-    // 主按钮（只补未完成分片）同样带上关闭标记
+    // 主按钮（只补未完成分片）同样带上所选技能
     post.mockClear();
     await config.onOk?.();
     await waitFor(() => {
-      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", use_skills: false });
+      expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm", skill_ids: ["skill-torque"] });
     });
+  });
+
+  it("a failed skills load leaves the picker empty and does not block extraction", async () => {
+    mockApi({ summary: summaryOf(), job: DONE_JOB, skills: new Error("boom") });
+    post.mockResolvedValue({ data: { mode: "llm", job_id: "job-1", channel: "celery" } });
+    render(<Harness onExtracted={vi.fn()} />);
+    await screen.findAllByText("未抽取");
+
+    fireEvent.click(screen.getByRole("button", { name: /深度抽取/ }));
+    const config = await openedConfirm();
+    renderContent(config);
+    expect(screen.getByText("没有可用的已安装技能")).toBeTruthy();
+    expect((screen.getByRole("combobox") as HTMLInputElement).disabled).toBe(true);
+
+    // 技能清单拉不到不影响抽取：照常不带技能启动
+    await config.onOk?.();
+    await waitFor(() => expect(post).toHaveBeenCalledWith(EXTRACT_URL, { mode: "llm" }));
   });
 
   it("deep extract with unfinished chunks defaults to extracting only those", async () => {
