@@ -19,7 +19,8 @@ export interface Experiment {
   mlflow_experiment_id: string;
   created_at: string;
   updated_at: string;
-  run_count: number;
+  /** 追踪服务实测的运行记录数；追踪服务不可用时为 null（未知），不等于 0 */
+  run_count: number | null;
 }
 
 export interface MetricPoint {

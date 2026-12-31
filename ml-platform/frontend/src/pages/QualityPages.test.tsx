@@ -154,9 +154,17 @@ describe("HelpCenterPage（帮助中心）", () => {
     fireEvent.click(screen.getByRole("button", { name: /下一章/ }));
     expect(screen.getAllByText("预警中心").length).toBeGreaterThan(0);
     // 总节数随章节增长变化（2026-12-23 新增 API 市场/知识库两章 33→35；2026-12-30
-    // 新增知识图谱一章 35→36），预警中心在质量组内序不变，但全局序随前序组
-    // （算法/智能体）增章右移 3
-    expect(screen.getByText("19 / 36")).toBeInTheDocument();
+    // 新增知识图谱一章 35→36；2026-12-31 新增模型训练一章 36→37），预警中心在质量组内
+    // 序不变，但全局序随前序组（算法/智能体）增章右移 4
+    expect(screen.getByText("20 / 37")).toBeInTheDocument();
+  });
+
+  it("locates the model training chapter for its own page", async () => {
+    // /training 曾无帮助章（模型训练页合并为主从布局时同批补建）
+    renderPage(<HelpCenterPage />, ["/help?page=/training"]);
+    expect(await screen.findByText("本页帮助：模型训练")).toBeInTheDocument();
+    // 正文是模型训练章自己的内容（左栏实验导航的主从布局说明）
+    expect(screen.getAllByText(/运行记录暂不可用/).length).toBeGreaterThan(0);
   });
 
   it("locates the knowledge graph chapter for its own page, not the knowledge base chapter", async () => {

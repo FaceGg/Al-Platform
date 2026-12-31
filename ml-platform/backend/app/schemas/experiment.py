@@ -32,7 +32,8 @@ class ExperimentResponse(BaseModel):
     mlflow_experiment_id: str
     created_at: datetime
     updated_at: datetime
-    run_count: int = 0
+    # 追踪服务的运行记录数：列表与详情按实测返回，追踪服务不可用时为 null（未知）
+    run_count: int | None = 0
     automl_used: bool = False
     automl_job_id: UUID | None = None
 

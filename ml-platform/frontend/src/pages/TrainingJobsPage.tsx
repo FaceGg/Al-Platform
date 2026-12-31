@@ -12,7 +12,6 @@ import {
   Select,
   Space,
   Table,
-  Tabs,
   Tag,
   Typography,
   message,
@@ -25,6 +24,7 @@ import {
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
+  UnorderedListOutlined,
 } from "@ant-design/icons";
 import ReactECharts from "echarts-for-react";
 import { useAdaptivePolling } from "../hooks/useAdaptivePolling";
@@ -63,6 +63,8 @@ import { taskStatusColor, taskStatusLabel } from "../utils/taskStatus";
 const { Text } = Typography;
 
 const TERMINAL_TRAINING_STATUSES = new Set(["completed", "failed", "cancelled"]);
+// 左栏首个入口：不按实验过滤，等价于合并前「训练任务」页签的全局视图
+const ALL_JOBS_KEY = "all";
 
 interface ProjectOption {
   id: string;
@@ -81,24 +83,30 @@ function JsonValue({ value }: { value: unknown }) {
   return <pre style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(value, null, 2)}</pre>;
 }
 
+// 实验是容器、训练任务是挂在实验下的一次执行：单页主从呈现——左栏「全部任务 + 实验列表」，
+// 右栏任务表随选中项过滤；选中具体实验后新建任务直接归入该实验。
 export default function TrainingJobsPage() {
   const { t, lang } = useI18n();
   const labels = t.training;
   const [experimentForm] = Form.useForm();
   const [trainingForm] = Form.useForm();
   const [projects, setProjects] = useState<ProjectOption[]>([]);
-  const [projectId, setProjectId] = useState<string>();
-  const [jobProjectId, setJobProjectId] = useState<string>();
-  const [experimentProjectId, setExperimentProjectId] = useState<string>();
+  const [filterProjectId, setFilterProjectId] = useState<string>();
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [jobs, setJobs] = useState<TrainingJob[]>([]);
-  const [datasets, setDatasets] = useState<DatasetOption[]>([]);
-  const [columns, setColumns] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [experimentsLoading, setExperimentsLoading] = useState(false);
+  const [jobsLoading, setJobsLoading] = useState(false);
   const [refreshingJobs, setRefreshingJobs] = useState(false);
-  const [activeTab, setActiveTab] = useState("experiments");
+  const [selectedKey, setSelectedKey] = useState(ALL_JOBS_KEY);
+  // 新建实验成功后待选中的实验：等列表刷新包含它再选中（期间可能切换了项目筛选）
+  const [pendingSelectId, setPendingSelectId] = useState<string>();
   const [createExperimentOpen, setCreateExperimentOpen] = useState(false);
   const [createTrainingOpen, setCreateTrainingOpen] = useState(false);
+  // 新建任务弹窗自己的实验选项：按弹窗内所选项目单独拉取，不依赖左栏的项目筛选
+  const [formExperiments, setFormExperiments] = useState<Experiment[]>([]);
+  const [trainingProjectId, setTrainingProjectId] = useState<string>();
+  const [datasets, setDatasets] = useState<DatasetOption[]>([]);
+  const [columns, setColumns] = useState<string[]>([]);
   const [runsOpen, setRunsOpen] = useState(false);
   const [runsLoading, setRunsLoading] = useState(false);
   const [activeExperiment, setActiveExperiment] = useState<Experiment | null>(null);
@@ -109,19 +117,24 @@ export default function TrainingJobsPage() {
   const [detail, setDetail] = useState<TrainingJob | null>(null);
   const [resumeJob, setResumeJob] = useState<TrainingJob | null>(null);
   const [checkpoints, setCheckpoints] = useState<TrainingCheckpoint[]>([]);
+  // 两个新建弹窗的预填值：记录「打开那一刻」的选择，等表单挂载后再写入
+  const [experimentPresetProjectId, setExperimentPresetProjectId] = useState<string>();
+  const [trainingPreset, setTrainingPreset] = useState<{ projectId?: string; experimentId?: string }>({});
 
   const loadExperiments = useCallback(async (selectedProjectId?: string) => {
-    setLoading(true);
+    setExperimentsLoading(true);
     try {
       setExperiments(await listExperiments(selectedProjectId));
     } catch (error) {
       message.error(formatApiError(error, t.common.error));
     } finally {
-      setLoading(false);
+      setExperimentsLoading(false);
     }
   }, [t.common.error]);
 
-  const loadJobs = useCallback(async (selectedProjectId?: string) => {
+  // silent：轮询刷新不转圈，只有首次加载与手动刷新显示表格 loading
+  const loadJobs = useCallback(async (selectedProjectId?: string, silent = false) => {
+    if (!silent) setJobsLoading(true);
     setRefreshingJobs(true);
     try {
       setJobs(await listTrainingJobs(selectedProjectId));
@@ -129,6 +142,7 @@ export default function TrainingJobsPage() {
       message.error(formatApiError(error, t.common.error));
     } finally {
       setRefreshingJobs(false);
+      if (!silent) setJobsLoading(false);
     }
   }, [t.common.error]);
 
@@ -136,37 +150,83 @@ export default function TrainingJobsPage() {
     apiClient.get("/projects").then((response) => {
       const items = (response.data.items || response.data || []) as ProjectOption[];
       setProjects(items);
-      if (items[0]) setProjectId((current) => current || items[0].id);
     }).catch((error) => message.error(formatApiError(error, t.common.error)));
   }, [t.common.error]);
 
   useEffect(() => {
-    void loadExperiments(experimentProjectId);
-  }, [experimentProjectId, loadExperiments]);
+    void loadExperiments(filterProjectId);
+  }, [filterProjectId, loadExperiments]);
 
   useEffect(() => {
-    void loadJobs(jobProjectId);
-  }, [jobProjectId, loadJobs]);
+    void loadJobs(filterProjectId);
+  }, [filterProjectId, loadJobs]);
 
-  useAdaptivePolling(() => { void loadJobs(jobProjectId); }, {
+  useAdaptivePolling(() => { void loadJobs(filterProjectId, true); }, {
     enabled: jobs.some((job) => !TERMINAL_TRAINING_STATUSES.has(job.status || "")),
     intervalMs: 1500,
     signature: jobs.map((job) => `${job.id}:${job.status}`).join(","),
   });
 
+  const selectedExperiment = selectedKey === ALL_JOBS_KEY
+    ? null
+    : experiments.find((item) => item.id === selectedKey) ?? null;
+
+  useEffect(() => {
+    if (pendingSelectId && experiments.some((item) => item.id === pendingSelectId)) {
+      setSelectedKey(pendingSelectId);
+      setPendingSelectId(undefined);
+    }
+  }, [experiments, pendingSelectId]);
+
+  // 选中的实验被删除或被项目筛选排除后，回到「全部任务」，右栏不留悬空的实验信息
+  useEffect(() => {
+    if (selectedKey !== ALL_JOBS_KEY && !pendingSelectId && !experiments.some((item) => item.id === selectedKey)) {
+      setSelectedKey(ALL_JOBS_KEY);
+    }
+  }, [experiments, selectedKey, pendingSelectId]);
+
+  const visibleJobs = useMemo(() => (selectedExperiment
+    ? jobs.filter((job) => job.experiment_id === selectedExperiment.id)
+    : jobs), [jobs, selectedExperiment]);
+
+  const activeExperimentIds = useMemo(() => new Set(
+    jobs.filter((job) => !TERMINAL_TRAINING_STATUSES.has(job.status || ""))
+      .flatMap((job) => job.experiment_id ? [job.experiment_id] : []),
+  ), [jobs]);
+
   const refresh = () => {
-    if (activeTab === "experiments") void loadExperiments(experimentProjectId);
-    else void loadJobs(jobProjectId);
+    void loadExperiments(filterProjectId);
+    void loadJobs(filterProjectId);
   };
 
-  const submitExperiment = async (values: { name: string; description?: string }) => {
-    if (!projectId) return;
+  // 用户手动切换选中项时放弃「新建后自动选中」，以用户当下的选择为准
+  const select = (key: string) => {
+    setPendingSelectId(undefined);
+    setSelectedKey(key);
+  };
+
+  const openCreateExperiment = () => {
+    // 默认落在页头筛选的项目；「全部项目」时退到首个项目，弹窗内可改
+    setExperimentPresetProjectId(filterProjectId ?? projects[0]?.id);
+    setCreateExperimentOpen(true);
+  };
+
+  // 预填放在弹窗打开之后：此时表单已挂载，避免对未连接的表单实例赋值
+  useEffect(() => {
+    if (!createExperimentOpen) return;
+    experimentForm.resetFields();
+    experimentForm.setFieldsValue({ project_id: experimentPresetProjectId });
+  }, [createExperimentOpen]);
+
+  const submitExperiment = async (values: { project_id: string; name: string; description?: string }) => {
     try {
-      await createExperiment({ project_id: projectId, name: values.name, description: values.description || "" });
+      const created = await createExperiment({ project_id: values.project_id, name: values.name, description: values.description || "" });
       message.success(t.common.success);
       setCreateExperimentOpen(false);
-      experimentForm.resetFields();
-      await loadExperiments(projectId);
+      setPendingSelectId(created.id);
+      // 筛选与新建实验的项目不一致时新实验会被筛掉：切到该项目，让它出现在左栏并被选中
+      if (filterProjectId !== created.project_id) setFilterProjectId(created.project_id);
+      else void loadExperiments(filterProjectId);
     } catch (error) {
       message.error(formatApiError(error, t.common.error));
     }
@@ -176,7 +236,7 @@ export default function TrainingJobsPage() {
     try {
       await deleteExperiment(experiment.id);
       message.success(t.common.success);
-      await loadExperiments(projectId);
+      await loadExperiments(filterProjectId);
     } catch (error) {
       message.error(formatApiError(error, t.common.error));
     }
@@ -210,11 +270,25 @@ export default function TrainingJobsPage() {
     }
   };
 
-  const selectProjectForTraining = async (selectedProjectId: string) => {
+  const loadTrainingOptions = async (projectId: string) => {
+    const [datasetResponse, experimentItems] = await Promise.all([
+      apiClient.get(`/projects/${projectId}/datasets`),
+      listExperiments(projectId),
+    ]);
+    setDatasets((datasetResponse.data.items || datasetResponse.data || []) as DatasetOption[]);
+    setFormExperiments(experimentItems);
+  };
+
+  const selectProjectForTraining = async (projectId: string) => {
     trainingForm.setFieldsValue({ experiment_id: undefined, dataset_artifact_id: undefined, target_column: undefined });
     setColumns([]);
-    const response = await apiClient.get(`/projects/${selectedProjectId}/datasets`);
-    setDatasets(response.data.items || response.data || []);
+    setTrainingProjectId(projectId);
+    setFormExperiments([]);
+    try {
+      await loadTrainingOptions(projectId);
+    } catch (error) {
+      message.error(formatApiError(error, t.common.error));
+    }
   };
 
   const selectDataset = async (artifactId: string) => {
@@ -222,6 +296,26 @@ export default function TrainingJobsPage() {
     const response = await apiClient.get(`/datasets/${artifactId}/preview`);
     setColumns(response.data.columns || []);
   };
+
+  const openCreateTraining = () => {
+    // 选中具体实验时直接归入：项目与实验都预填，不必再挑
+    const experiment = selectedExperiment;
+    setTrainingPreset({ projectId: experiment?.project_id ?? filterProjectId, experimentId: experiment?.id });
+    setCreateTrainingOpen(true);
+  };
+
+  useEffect(() => {
+    if (!createTrainingOpen) return;
+    const { projectId, experimentId } = trainingPreset;
+    trainingForm.resetFields();
+    trainingForm.setFieldsValue({ project_id: projectId, experiment_id: experimentId });
+    setColumns([]);
+    setDatasets([]);
+    setFormExperiments([]);
+    setTrainingProjectId(projectId);
+    if (!projectId) return;
+    loadTrainingOptions(projectId).catch((error) => message.error(formatApiError(error, t.common.error)));
+  }, [createTrainingOpen]);
 
   const submitTraining = async (values: {
     project_id: string;
@@ -238,7 +332,13 @@ export default function TrainingJobsPage() {
       message.success(t.common.success);
       setCreateTrainingOpen(false);
       trainingForm.resetFields();
-      await loadJobs(jobProjectId);
+      // 与新建实验同理：任务落在别的项目时切到该项目，并定位到它所属的实验
+      setPendingSelectId(values.experiment_id);
+      if (filterProjectId !== values.project_id) setFilterProjectId(values.project_id);
+      else {
+        void loadJobs(filterProjectId);
+        void loadExperiments(filterProjectId);
+      }
     } catch (error) {
       message.error(formatApiError(error, t.common.error));
     }
@@ -256,7 +356,7 @@ export default function TrainingJobsPage() {
     try {
       await stopTrainingJob(job.id);
       notifyDashboardStatsChanged();
-      await loadJobs(jobProjectId);
+      await loadJobs(filterProjectId);
     } catch (error) {
       message.error(formatApiError(error, t.common.error));
     }
@@ -270,7 +370,7 @@ export default function TrainingJobsPage() {
         notifyDashboardStatsChanged();
         message.success(t.common.success);
       }
-      await loadJobs(jobProjectId);
+      await loadJobs(filterProjectId);
     } catch (error) {
       message.error(formatApiError(error, t.common.error));
     }
@@ -291,7 +391,7 @@ export default function TrainingJobsPage() {
       await resumeTrainingJob(resumeJob.id, checkpoint.path);
       notifyDashboardStatsChanged();
       setResumeJob(null);
-      await loadJobs(jobProjectId);
+      await loadJobs(filterProjectId);
     } catch (error) {
       message.error(formatApiError(error, t.common.error));
     }
@@ -322,53 +422,58 @@ export default function TrainingJobsPage() {
     };
   }, [comparison, labels.epoch]);
 
-  const activeExperimentIds = useMemo(() => new Set(
-    jobs.filter((job) => !TERMINAL_TRAINING_STATUSES.has(job.status || ""))
-      .flatMap((job) => job.experiment_id ? [job.experiment_id] : []),
-  ), [jobs]);
+  const jobSource = (job: TrainingJob) => (job.operator_id === "automl"
+    ? labels.source_automl || "AutoML"
+    : job.operator_id === "incremental_sgd" ? labels.source_manual || "Manual training" : job.operator_id || "-");
+  const experimentNameOf = (job: TrainingJob) => (job.experiment_id
+    ? experiments.find((item) => item.id === job.experiment_id)?.name || "-"
+    // 任务创建时必挂实验；外键被置空只发生在实验被删除之后
+    : labels.experiment_deleted || "Experiment deleted");
+  const runCountText = (count: number | null | undefined) => (count === null || count === undefined
+    ? labels.runs_unavailable || "Runs unavailable"
+    : `${count} ${labels.run_count_unit || "runs"}`);
+  const navItemClass = (key: string) => `training-experiment-nav__item-btn${selectedKey === key ? " training-experiment-nav__item-btn--active" : ""}`;
 
-  const experimentColumns = [
-    { title: labels.experiment_name, dataIndex: "name", key: "name" },
-    { title: labels.project, dataIndex: "project_name", key: "project", render: (value: string, experiment: Experiment) => value || experiment.project_id || "-" },
-    { title: labels.creator || "Creator", dataIndex: "created_by_name", key: "creator", render: (value: string, experiment: Experiment) => value || experiment.created_by || "-" },
-    { title: labels.description, dataIndex: "description", key: "description", render: (value: string) => value || "-" },
-    { title: labels.runs, dataIndex: "run_count", key: "run_count", width: 100 },
-    { title: labels.started, dataIndex: "created_at", key: "created_at", width: 180, render: (value: string) => formatLocalTime(value) },
-    {
-      title: t.model.actions,
-      key: "actions",
-      width: 160,
-      className: "training-operation-column",
-      align: "right" as const,
-      onHeaderCell: () => ({ style: { textAlign: "right" as const } }),
-      onCell: () => ({ style: { textAlign: "right" as const } }),
-      render: (_: unknown, experiment: Experiment) => <div className="table-row-actions">
-        <TableRowAction label={`${labels.runs} ${experiment.name}`} icon={<BarChartOutlined />} onClick={() => void openRuns(experiment)} />
-        {!activeExperimentIds.has(experiment.id) && <DeleteConfirmation
-          label={`${t.common.delete} ${experiment.name}`}
-          targetName={experiment.name}
-          onConfirm={() => void removeExperiment(experiment)}
-        />
-        }
-      </div>,
-    },
-  ];
-
+  // 长文本列单行省略（悬停显示全文）：右栏比合并前的全宽页签窄，不能让长实验名/项目名把行撑高；
+  // 表格横向宽度取各列宽度之和，容器窄时横向滚动而不是把列压扁
   const jobColumns = [
-    { title: labels.name, dataIndex: "name", key: "name", width: 180 },
-    { title: labels.project, dataIndex: "project_name", key: "project", width: 160, render: (value: string, job: TrainingJob) => value || job.project_id || "-" },
-    { title: labels.creator || "Creator", dataIndex: "created_by_name", key: "creator", width: 140, render: (value: string, job: TrainingJob) => value || job.created_by_id || job.user_id || "-" },
+    { title: labels.name, dataIndex: "name", key: "name", width: 160, ellipsis: true },
+    {
+      title: labels.source || "Source",
+      key: "source",
+      width: 90,
+      render: (_: unknown, job: TrainingJob) => <Tag color={job.operator_id === "automl" ? "blue" : "default"}>{jobSource(job)}</Tag>,
+    },
+    // 选中具体实验时归属恒定，由右栏信息条承载；只在「全部任务」下展示。实验与项目是两级归属，
+    // 合成一列（主行实验名可点下钻、副行项目名），与左栏的呈现一致
+    ...(selectedExperiment ? [] : [{
+      title: labels.experiments || "Experiments",
+      key: "experiment",
+      width: 240,
+      render: (_: unknown, job: TrainingJob) => {
+        const owner = job.experiment_id ? experiments.find((item) => item.id === job.experiment_id) : undefined;
+        return <div className="training-job-owner">
+          {owner
+            ? <button type="button" className="training-job-owner__name" title={owner.name} onClick={() => select(owner.id)}>{owner.name}</button>
+            : <span className="training-job-owner__name training-job-owner__name--muted">{job.experiment_id ? "-" : experimentNameOf(job)}</span>}
+          {!filterProjectId && (job.project_name || job.project_id)
+            ? <Text type="secondary" className="training-job-owner__meta">{job.project_name || job.project_id}</Text>
+            : null}
+        </div>;
+      },
+    }]),
+    { title: labels.creator || "Creator", dataIndex: "created_by_name", key: "creator", width: 80, render: (value: string, job: TrainingJob) => value || job.created_by_id || job.user_id || "-" },
     {
       title: labels.status,
       dataIndex: "status",
       key: "status",
-      width: 140,
+      width: 90,
       render: (value: string) => <Tag color={taskStatusColor(value)}>{taskStatusLabel(value, lang)}</Tag>,
     },
     {
       title: labels.progress,
       key: "progress",
-      width: 240,
+      width: 160,
       render: (_: unknown, job: TrainingJob) => {
         const progress = job.metrics?.progress;
         const progressRecord = progress && typeof progress === "object" ? progress as Record<string, unknown> : undefined;
@@ -383,11 +488,13 @@ export default function TrainingJobsPage() {
         </Space>;
       },
     },
-    { title: labels.started, dataIndex: "created_at", key: "created_at", width: 180, render: (value: string) => formatLocalTime(value) },
+    { title: labels.started, dataIndex: "created_at", key: "created_at", width: 150, render: (value: string) => formatLocalTime(value) },
     {
       title: t.model.actions,
       key: "actions",
-      width: 260,
+      width: 205,
+      // 右栏比合并前的全宽页签窄，列多时要横向滚动：操作列固定右侧，沿用数据管理等页面的既有做法
+      fixed: "right" as const,
       className: "training-operation-column",
       align: "right" as const,
       onHeaderCell: () => ({ style: { textAlign: "right" as const } }),
@@ -395,21 +502,22 @@ export default function TrainingJobsPage() {
       render: (_: unknown, job: TrainingJob) => {
         const isAutoMLJob = job.operator_id === "automl";
         return <div className="table-row-actions">
-        <TableRowAction label={labels.details} icon={<EyeOutlined />} onClick={() => void showDetail(job.id)} />
-        {job.status === "running" && <Popconfirm title={`${labels.stop} ${job.name}?`} onConfirm={() => void stopJob(job)} okText={labels.confirm_stop}>
-          <span><TableRowAction label={`${labels.stop} ${job.name}`} icon={<PauseCircleOutlined />} warning /></span>
-        </Popconfirm>}
-        {job.status !== "running" && <TableRowAction label={labels.resume} icon={<PlayCircleOutlined />} disabled={isAutoMLJob} onClick={() => void openResume(job)} />}
-        {job.mlflow_run_id && <TableRowAction label={labels.tensorboard} icon={<BarChartOutlined />} disabled={isAutoMLJob} onClick={() => void openTensorBoard(job)} />}
-        {TERMINAL_TRAINING_STATUSES.has(job.status || "") && <DeleteConfirmation
-          label={`${t.common.delete} ${job.name}`}
-          targetName={job.name}
-          onConfirm={() => void removeTrainingJob(job)}
-        />}
-      </div>;
+          <TableRowAction label={labels.details} icon={<EyeOutlined />} onClick={() => void showDetail(job.id)} />
+          {job.status === "running" && <Popconfirm title={`${labels.stop} ${job.name}?`} onConfirm={() => void stopJob(job)} okText={labels.confirm_stop}>
+            <span><TableRowAction label={`${labels.stop} ${job.name}`} icon={<PauseCircleOutlined />} warning /></span>
+          </Popconfirm>}
+          {job.status !== "running" && <TableRowAction label={labels.resume} icon={<PlayCircleOutlined />} disabled={isAutoMLJob} onClick={() => void openResume(job)} />}
+          {job.mlflow_run_id && <TableRowAction label={labels.tensorboard} icon={<BarChartOutlined />} disabled={isAutoMLJob} onClick={() => void openTensorBoard(job)} />}
+          {TERMINAL_TRAINING_STATUSES.has(job.status || "") && <DeleteConfirmation
+            label={`${t.common.delete} ${job.name}`}
+            targetName={job.name}
+            onConfirm={() => void removeTrainingJob(job)}
+          />}
+        </div>;
       },
     },
   ];
+  const jobTableWidth = jobColumns.reduce((sum, column) => sum + Number((column as { width?: number }).width || 0), 0);
 
   return <AppLayout>
     <PageHeading
@@ -419,38 +527,72 @@ export default function TrainingJobsPage() {
         <>
           <Select
             aria-label={labels.project}
-            value={activeTab === "jobs" ? jobProjectId || "" : experimentProjectId || ""}
+            value={filterProjectId ?? ""}
             style={{ minWidth: 220 }}
             options={[
               { value: "", label: labels.all_projects || "All projects" },
               ...projects.map((project) => ({ value: project.id, label: project.name })),
             ]}
-            onChange={(value) => activeTab === "jobs" ? setJobProjectId(value || undefined) : setExperimentProjectId(value || undefined)}
+            onChange={(value) => setFilterProjectId(value || undefined)}
           />
-          <Button icon={<ReloadOutlined />} loading={activeTab === "jobs" && refreshingJobs} onClick={refresh}>{t.common.refresh}</Button>
-          {activeTab === "experiments"
-            ? <Button aria-label={labels.new_experiment} type="primary" icon={<PlusOutlined />} disabled={!projectId} onClick={() => setCreateExperimentOpen(true)}>{labels.new_experiment}</Button>
-            : <Button aria-label={labels.new_job} type="primary" icon={<PlusOutlined />} onClick={() => setCreateTrainingOpen(true)}>{labels.new_job}</Button>}
+          <Button icon={<ReloadOutlined />} loading={experimentsLoading || refreshingJobs} onClick={refresh}>{t.common.refresh}</Button>
+          <Button aria-label={labels.new_experiment} icon={<PlusOutlined />} onClick={openCreateExperiment}>{labels.new_experiment}</Button>
+          <Button aria-label={labels.new_job} type="primary" icon={<PlusOutlined />} onClick={openCreateTraining}>{labels.new_job}</Button>
         </>
       )}
     />
 
-    <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
-      {
-        key: "experiments",
-        label: labels.experiments,
-        children: <div className="table-surface training-experiments__table"><Table rowKey="id" size="small" scroll={{ x: 760 }} dataSource={experiments} columns={experimentColumns} loading={loading} locale={{ emptyText: t.common.no_data }} /></div>,
-      },
-      {
-        key: "jobs",
-        label: labels.jobs,
-        children: <div className="table-surface training-jobs__table"><Table rowKey="id" size="small" scroll={{ x: 980 }} dataSource={jobs} columns={jobColumns} loading={loading} locale={{ emptyText: t.common.no_data }} /></div>,
-      },
-    ]} />
+    <div className="training-workspace">
+      <div className="table-surface training-experiment-nav" aria-busy={experimentsLoading}>
+        <button type="button" className={navItemClass(ALL_JOBS_KEY)} onClick={() => select(ALL_JOBS_KEY)}>
+          <span className="training-inline-row">
+            <UnorderedListOutlined />
+            <span className="training-experiment-nav__name">{labels.all_jobs || "All jobs"}</span>
+            <span className="training-experiment-nav__count">{jobs.length}</span>
+          </span>
+        </button>
+        {experiments.map((experiment) => <div key={experiment.id} className="training-experiment-nav__item">
+          <button type="button" className={navItemClass(experiment.id)} title={experiment.name} onClick={() => select(experiment.id)}>
+            <span className="training-experiment-nav__name">{experiment.name}</span>
+            <span className="training-experiment-nav__meta">
+              {runCountText(experiment.run_count)}
+              {!filterProjectId && experiment.project_name ? ` · ${experiment.project_name}` : ""}
+            </span>
+          </button>
+          {!activeExperimentIds.has(experiment.id) && <DeleteConfirmation
+            label={`${t.common.delete} ${experiment.name}`}
+            targetName={experiment.name}
+            onConfirm={() => void removeExperiment(experiment)}
+          />}
+        </div>)}
+        {!experimentsLoading && experiments.length === 0 && <div className="training-experiment-nav__empty">{t.common.no_data}</div>}
+      </div>
+
+      <div className="training-workspace__main">
+        {selectedExperiment && <div className="table-surface training-experiment-head">
+          <div className="training-experiment-head__body">
+            <div className="training-inline-row">
+              <Text strong ellipsis={{ tooltip: selectedExperiment.name }} style={{ maxWidth: 420 }}>{selectedExperiment.name}</Text>
+              <Tag color="blue">{selectedExperiment.project_name || selectedExperiment.project_id}</Tag>
+              <Text type="secondary">{runCountText(selectedExperiment.run_count)}</Text>
+            </div>
+            <Text type="secondary" className="training-experiment-head__meta">
+              {[
+                `${labels.creator || "Creator"}: ${selectedExperiment.created_by_name || selectedExperiment.created_by}`,
+                selectedExperiment.description,
+              ].filter(Boolean).join(" · ")}
+            </Text>
+          </div>
+          <Button icon={<BarChartOutlined />} onClick={() => void openRuns(selectedExperiment)}>{labels.runs}</Button>
+        </div>}
+        <div className="table-surface training-jobs__table"><Table rowKey="id" size="small" scroll={{ x: jobTableWidth }} dataSource={visibleJobs} columns={jobColumns} loading={jobsLoading} locale={{ emptyText: selectedExperiment ? labels.empty_experiment_jobs || t.common.no_data : t.common.no_data }} /></div>
+      </div>
+    </div>
 
     <Modal title={labels.new_experiment} open={createExperimentOpen} onCancel={() => setCreateExperimentOpen(false)} onOk={() => experimentForm.submit()} okText={t.common.create} destroyOnHidden>
         <Form form={experimentForm} layout="vertical" onFinish={submitExperiment} initialValues={{ description: "" }} autoComplete="off">
         <Form.Item name="name" label={labels.experiment_name} rules={[{ required: true }]}><Input /></Form.Item>
+        <Form.Item name="project_id" label={labels.project} rules={[{ required: true }]}><Select options={projects.map((item) => ({ value: item.id, label: item.name }))} /></Form.Item>
         <Form.Item name="description" label={labels.description}><Input.TextArea rows={3} /></Form.Item>
       </Form>
     </Modal>
@@ -499,10 +641,10 @@ export default function TrainingJobsPage() {
     </Modal>
 
     <Modal title={labels.new_job} open={createTrainingOpen} onCancel={() => setCreateTrainingOpen(false)} onOk={() => trainingForm.submit()} okText={t.common.create} destroyOnHidden>
-        <Form form={trainingForm} layout="vertical" onFinish={submitTraining} initialValues={{ task: "auto", total_epochs: 20 }} autoComplete="off">
+      <Form form={trainingForm} layout="vertical" onFinish={submitTraining} initialValues={{ task: "auto", total_epochs: 20 }} autoComplete="off">
         <Form.Item name="name" label={labels.name} rules={[{ required: true }]}><Input /></Form.Item>
         <Form.Item name="project_id" label={labels.project} rules={[{ required: true }]}><Select options={projects.map((item) => ({ value: item.id, label: item.name }))} onChange={(value) => void selectProjectForTraining(value)} /></Form.Item>
-        <Form.Item name="experiment_id" label={labels.experiment_name} rules={[{ required: true }]}><Select options={experiments.map((item) => ({ value: item.id, label: item.name }))} /></Form.Item>
+        <Form.Item name="experiment_id" label={labels.experiment_name} rules={[{ required: true }]}><Select options={formExperiments.map((item) => ({ value: item.id, label: item.name }))} /></Form.Item>
         <Form.Item name="dataset_artifact_id" label={labels.dataset_artifact} rules={[{ required: true }]}><Select options={datasets.map((item) => ({ value: item.artifact_id || item.id, label: item.name || item.filename }))} onChange={(value) => void selectDataset(value)} /></Form.Item>
         <Form.Item name="target_column" label={labels.target_column} rules={[{ required: true }]}><Select options={columns.map((name) => ({ value: name, label: name }))} /></Form.Item>
         <Form.Item name="task" label={labels.task} rules={[{ required: true }]}><Select options={["auto", "classification", "regression"].map((value) => ({ value, label: value }))} /></Form.Item>

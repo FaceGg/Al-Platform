@@ -1,7 +1,9 @@
 import unittest
 import uuid
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from mlflow.exceptions import MlflowException
 from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
@@ -18,6 +20,7 @@ from app.models.user import User
 from app.services.experiment_tracking import (
     TrackedMetric,
     TrackedRun,
+    TrackingNotFound,
     TrackingUnavailable,
 )
 
@@ -28,6 +31,9 @@ class FakeExperimentTracking:
         self.runs = {}
         self.histories = {}
         self.fail_ensure = False
+        self.fail_search = False
+        self.missing_experiment_ids = set()
+        self.truncate_in_request_order = False
 
     def ensure_experiment(self, name):
         if self.fail_ensure:
@@ -66,11 +72,24 @@ class FakeExperimentTracking:
         return run
 
     def search_runs(self, experiment_ids, *, filter_string="", max_results=1000):
+        if self.fail_search:
+            raise TrackingUnavailable("offline")
         selected = {str(item) for item in experiment_ids}
-        return tuple(
+        if selected & self.missing_experiment_ids:
+            raise TrackingNotFound("missing")
+        runs = tuple(
             run for run in self.runs.values()
             if run.experiment_id in selected
-        )[:max_results]
+        )
+        if self.truncate_in_request_order and len(runs) >= max_results:
+            # 模拟追踪服务截断：按请求顺序填充到单次上限，后面的实验整段丢失
+            runs = tuple(
+                run
+                for experiment_id in experiment_ids
+                for run in runs
+                if run.experiment_id == str(experiment_id)
+            )
+        return runs[:max_results]
 
     def compare_runs(self, run_ids):
         return tuple(self.runs[run_id] for run_id in run_ids)
@@ -149,6 +168,103 @@ class TestExperimentAPI(unittest.TestCase):
 
     def setUp(self):
         self.tracking.fail_ensure = False
+        self.tracking.fail_search = False
+        self.tracking.missing_experiment_ids.clear()
+        self.tracking.truncate_in_request_order = False
+
+    def _list_run_counts(self):
+        response = self.client.get(
+            "/api/experiments",
+            params={"project_id": str(self.project_id)},
+            headers=self.owner_headers,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return {item["id"]: item["run_count"] for item in response.json()["items"]}
+
+    def test_list_reports_measured_run_count_matching_detail(self):
+        first = self._create_experiment(f"Counted runs {uuid.uuid4().hex}")
+        second = self._create_experiment(f"Empty runs {uuid.uuid4().hex}")
+        for _ in range(2):
+            self.tracking.add_run(first["mlflow_experiment_id"])
+
+        counts = self._list_run_counts()
+
+        # 列表不再是恒 0：与详情、运行记录弹窗同口径（实测条数；无记录为 0）
+        self.assertEqual(counts[first["id"]], 2)
+        self.assertEqual(counts[second["id"]], 0)
+        detail = self.client.get(
+            f"/api/experiments/{first['id']}", headers=self.owner_headers,
+        )
+        self.assertEqual(detail.json()["run_count"], counts[first["id"]])
+
+    def test_list_falls_back_to_per_experiment_counts_when_batch_is_truncated(self):
+        first = self._create_experiment(f"Large runs {uuid.uuid4().hex}")
+        second = self._create_experiment(f"Small runs {uuid.uuid4().hex}")
+        for _ in range(1000):
+            self.tracking.add_run(first["mlflow_experiment_id"])
+        for _ in range(3):
+            self.tracking.add_run(second["mlflow_experiment_id"])
+        self.tracking.truncate_in_request_order = True
+
+        counts = self._list_run_counts()
+
+        # 批量结果达到单次上限即视为可能截断：逐实验统计，排在后面的实验不能被整段漏掉
+        self.assertEqual(counts[first["id"]], 1000)
+        self.assertEqual(counts[second["id"]], 3)
+
+    def test_list_marks_unknown_run_counts_when_tracking_is_unavailable(self):
+        created = self._create_experiment(f"Tracking offline {uuid.uuid4().hex}")
+        self.tracking.add_run(created["mlflow_experiment_id"])
+        self.tracking.fail_search = True
+
+        counts = self._list_run_counts()
+
+        # 追踪服务故障不让实验列表失败，也不把「未知」伪装成 0
+        self.assertEqual(counts[created["id"]], None)
+        detail = self.client.get(
+            f"/api/experiments/{created['id']}", headers=self.owner_headers,
+        )
+        self.assertEqual(detail.status_code, 503)
+        self.assertEqual(detail.json()["detail"]["code"], "TRACKING_UNAVAILABLE")
+
+    def test_list_keeps_serving_when_tracking_client_cannot_be_created(self):
+        created = self._create_experiment(f"Client offline {uuid.uuid4().hex}")
+        tracking = app.state.experiment_tracking
+        del app.state.experiment_tracking
+        try:
+            # 未配置追踪服务时接口按平台设置自行构造客户端：构造失败等同不可用
+            with patch("app.api.experiments.MlflowClient", side_effect=MlflowException("backend offline")):
+                listed = self.client.get(
+                    "/api/experiments",
+                    params={"project_id": str(self.project_id)},
+                    headers=self.owner_headers,
+                )
+                detail = self.client.get(
+                    f"/api/experiments/{created['id']}", headers=self.owner_headers,
+                )
+        finally:
+            app.state.experiment_tracking = tracking
+
+        # 实验列表不因追踪客户端建不起来而失败
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertIsNone(
+            {item["id"]: item["run_count"] for item in listed.json()["items"]}[created["id"]],
+        )
+        # 详情不静默：结构化 503，而不是未处理的 500
+        self.assertEqual(detail.status_code, 503, detail.text)
+        self.assertEqual(detail.json()["detail"]["code"], "TRACKING_UNAVAILABLE")
+
+    def test_list_counts_missing_tracking_experiment_as_zero(self):
+        missing = self._create_experiment(f"Tracking missing {uuid.uuid4().hex}")
+        present = self._create_experiment(f"Tracking present {uuid.uuid4().hex}")
+        self.tracking.add_run(present["mlflow_experiment_id"])
+        self.tracking.missing_experiment_ids.add(missing["mlflow_experiment_id"])
+
+        counts = self._list_run_counts()
+
+        # 追踪侧已缺失的实验只影响自身：记 0，其余实验照常统计
+        self.assertEqual(counts[missing["id"]], 0)
+        self.assertEqual(counts[present["id"]], 1)
 
     @staticmethod
     def _headers(user_id):

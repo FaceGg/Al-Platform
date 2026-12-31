@@ -37,6 +37,7 @@ import auditQaMd from "./audit-qa.md?raw";
 import labelQualityMd from "./label-quality.md?raw";
 import agentSkillsMd from "./agent-skills.md?raw";
 import automlMd from "./automl.md?raw";
+import trainingMd from "./training.md?raw";
 import apiMarketplaceMd from "./api-marketplace.md?raw";
 import knowledgeMd from "./knowledge.md?raw";
 import knowledgeGraphMd from "./knowledge-graph.md?raw";
@@ -292,10 +293,19 @@ export const HELP_CHAPTERS: HelpChapter[] = [
     navPrefixes: ["/automl"],
   },
   {
+    // 紧跟自动建模：镜像侧栏「建模」分组顺序（自动建模 → 模型训练 → 模型库）
+    id: "model-training",
+    titleZh: "模型训练",
+    titleEn: "Model training",
+    order: 34,
+    md: trainingMd,
+    navPrefixes: ["/training"],
+  },
+  {
     id: "api-marketplace",
     titleZh: "API 市场",
     titleEn: "API Marketplace",
-    order: 34,
+    order: 35,
     md: apiMarketplaceMd,
     navPrefixes: ["/api-marketplace"],
   },
@@ -303,7 +313,7 @@ export const HELP_CHAPTERS: HelpChapter[] = [
     id: "knowledge-bases",
     titleZh: "知识库",
     titleEn: "Knowledge Base",
-    order: 35,
+    order: 36,
     md: knowledgeMd,
     navPrefixes: ["/knowledge", "/knowledge-center"],
   },
@@ -311,7 +321,7 @@ export const HELP_CHAPTERS: HelpChapter[] = [
     id: "knowledge-graph",
     titleZh: "知识图谱",
     titleEn: "Knowledge graph",
-    order: 36,
+    order: 37,
     md: knowledgeGraphMd,
     navPrefixes: ["/knowledge-graph"],
   },

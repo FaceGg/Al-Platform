@@ -195,6 +195,21 @@ Authorization: Bearer <access_token>
 | POST | `/api/training/automl/run` | 启动自动化建模 |
 | GET | `/api/training/automl/jobs` | 获取AutoML任务列表 |
 
+### 8.2 实验 (Experiments)
+
+实验是项目下的命名容器，训练任务必须挂在实验下；一个实验最多绑定一个 AutoML 任务。
+
+| 方法 | 端点 | 说明 |
+|------|------|------|
+| POST | `/api/experiments` | 创建实验（同时创建追踪侧实验） |
+| GET | `/api/experiments` | 实验列表，可按 `project_id` 过滤 |
+| GET | `/api/experiments/{experiment_id}` | 实验详情 |
+| DELETE | `/api/experiments/{experiment_id}` | 删除实验（有活跃训练任务时 409） |
+| GET | `/api/experiments/{experiment_id}/runs` | 实验下的运行记录（`offset`/`limit` 分页） |
+| POST | `/api/experiments/{experiment_id}/compare` | 对比 2–10 条运行记录 |
+
+**`run_count` 口径**：列表与详情均返回追踪服务实测的运行记录条数，与「运行记录」弹窗同口径。列表在追踪服务不可用时仍正常返回，逐项 `run_count: null` 表示未知（不等于 0）；追踪侧已不存在的实验记 0。详情接口在追踪服务不可用时返回 503 `TRACKING_UNAVAILABLE`。
+
 ---
 
 ## 9. 模型库 (Models)

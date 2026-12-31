@@ -1,8 +1,10 @@
 """Project-authorized experiment and tracked Run API."""
 
 import uuid
+from collections import Counter
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from mlflow.exceptions import MlflowException
 from sqlalchemy import or_
 from mlflow.tracking import MlflowClient
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -37,6 +39,9 @@ router = APIRouter(prefix="/api/experiments", tags=["experiments"])
 EXPERIMENT_BLOCKING_TRAINING_STATUSES = (
     "pending", "queued", "running", "cancel_requested",
 )
+# 与 experiment_tracking.search_runs 的单次返回上限一致：列表一次批量查全可见
+# 实验的运行记录；达到上限说明可能被截断，退回逐实验统计（与运行记录弹窗同口径）。
+RUN_COUNT_PAGE_LIMIT = 1000
 PROJECT_WRITE_ACTIONS = {
     "POST /api/experiments": "experiment.create",
     "DELETE /api/experiments/{experiment_id}": "experiment.delete",
@@ -44,23 +49,32 @@ PROJECT_WRITE_ACTIONS = {
 
 
 def get_experiment_tracking(request: Request):
+    try:
+        return resolve_experiment_tracking(request)
+    except TrackingUnavailable as error:
+        raise HTTPException(503, _error(
+            "TRACKING_UNAVAILABLE",
+            str(error),
+        )) from error
+
+
+def resolve_experiment_tracking(request: Request):
     configured = getattr(request.app.state, "experiment_tracking", None)
     if configured is not None:
         return configured
     app_settings = getattr(request.app.state, "settings", None)
     if app_settings is None:
         from app.config import settings as app_settings
+    tracking_uri, artifact_root = resolve_tracking_configuration(app_settings)
     try:
-        tracking_uri, artifact_root = resolve_tracking_configuration(app_settings)
-    except TrackingUnavailable as error:
-        raise HTTPException(503, _error(
-            "TRACKING_UNAVAILABLE",
-            str(error),
-        )) from error
-    configured = MlflowExperimentTracking(
-        client=MlflowClient(tracking_uri=tracking_uri),
-        artifact_root=artifact_root,
-    )
+        configured = MlflowExperimentTracking(
+            client=MlflowClient(tracking_uri=tracking_uri),
+            artifact_root=artifact_root,
+        )
+    except MlflowException as error:
+        # 追踪客户端初始化失败（如本地文件后端不可用）与未配置同等对待：列表降级为
+        # 运行记录数未知，详情给结构化 503，而不是未处理的 500
+        raise TrackingUnavailable("Experiment tracking is unavailable") from error
     request.app.state.experiment_tracking = configured
     return configured
 
@@ -125,6 +139,7 @@ def create_experiment(
 
 @router.get("", response_model=ExperimentList)
 def list_experiments(
+    request: Request,
     project_id: uuid.UUID | None = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -136,8 +151,12 @@ def list_experiments(
     items = db.query(Experiment).filter(
         Experiment.project_id.in_(project_ids),
     ).order_by(Experiment.created_at.desc(), Experiment.id).all()
+    run_counts = _list_run_counts(request, items)
     return {
-        "items": [_experiment_payload(experiment) for experiment in items],
+        "items": [
+            _experiment_payload(experiment, run_count=run_counts[experiment.mlflow_experiment_id])
+            for experiment in items
+        ],
         "total": len(items),
     }
 
@@ -283,6 +302,40 @@ def compare_experiment_runs(
     }
 
 
+def _list_run_counts(request: Request, experiments: list[Experiment]) -> dict[str, int | None]:
+    """实验列表的运行记录数：追踪服务不可用不让列表失败，逐项以 null 表示未知。"""
+    if not experiments:
+        return {}
+    try:
+        tracking = resolve_experiment_tracking(request)
+    except TrackingUnavailable:
+        return dict.fromkeys(item.mlflow_experiment_id for item in experiments)
+    tracking_ids = [item.mlflow_experiment_id for item in experiments]
+    try:
+        runs = tracking.search_runs(tracking_ids)
+    except TrackingNotFound:
+        # 追踪侧已缺失的实验只影响自身：退回逐个统计，缺失者记 0
+        return _run_counts_per_experiment(tracking, tracking_ids)
+    except TrackingUnavailable:
+        return dict.fromkeys(tracking_ids)
+    if len(runs) < RUN_COUNT_PAGE_LIMIT:
+        counted = Counter(run.experiment_id for run in runs)
+        return {tracking_id: counted.get(tracking_id, 0) for tracking_id in tracking_ids}
+    return _run_counts_per_experiment(tracking, tracking_ids)
+
+
+def _run_counts_per_experiment(tracking, tracking_ids: list[str]) -> dict[str, int | None]:
+    counts: dict[str, int | None] = {}
+    for tracking_id in tracking_ids:
+        try:
+            counts[tracking_id] = len(tracking.search_runs([tracking_id]))
+        except TrackingNotFound:
+            counts[tracking_id] = 0
+        except TrackingUnavailable:
+            counts[tracking_id] = None
+    return counts
+
+
 def _visible_experiment(db: Session, experiment_id, user_id):
     experiment = db.query(Experiment).filter(Experiment.id == experiment_id).first()
     if experiment is None:
@@ -292,7 +345,7 @@ def _visible_experiment(db: Session, experiment_id, user_id):
     return experiment
 
 
-def _experiment_payload(experiment: Experiment, *, run_count: int = 0) -> dict:
+def _experiment_payload(experiment: Experiment, *, run_count: int | None = 0) -> dict:
     return {
         "id": experiment.id,
         "project_id": experiment.project_id,

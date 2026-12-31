@@ -577,6 +577,14 @@ const ZH = {
     task: "\u4efb\u52a1\u7c7b\u578b",
     total_epochs: "\u603b\u8f6e\u6b21",
     metrics: "\u6307\u6807", operator: "\u7b97\u5b50", started: "\u5df2\u542f\u52a8", restore: "\u6062\u590d",
+    all_jobs: "\u5168\u90e8\u4efb\u52a1",
+    source: "\u6765\u6e90",
+    source_automl: "\u81ea\u52a8\u5efa\u6a21",
+    source_manual: "\u624b\u52a8\u8bad\u7ec3",
+    experiment_deleted: "\u5b9e\u9a8c\u5df2\u5220\u9664",
+    run_count_unit: "\u6761\u8fd0\u884c\u8bb0\u5f55",
+    runs_unavailable: "\u8fd0\u884c\u8bb0\u5f55\u6682\u4e0d\u53ef\u7528",
+    empty_experiment_jobs: "\u8be5\u5b9e\u9a8c\u4e0b\u6682\u65e0\u8bad\u7ec3\u4efb\u52a1",
   },
   orchestration: {
     title: "\u5e94\u7528\u7f16\u6392",
@@ -1395,7 +1403,7 @@ const EN: Record<string, any> = {
   },
   knowledge: { title: "Knowledge Base", graph: "Knowledge Graph", rag: "RAG Search", documents: "Documents", import: "Import", chunks: "Chunks", search: "Search", add_entity: "Add entity", entity_name: "Entity name", entity_type: "Entity type", relation: "Relation", relation_type: "Relation type", entity: "Add entity", create: "Create", name: "Entity name", desc: "Description", doc_count: "Documents", delete_kb: "Delete knowledge base", delete_kb_desc: "Delete this knowledge base?", publish_api: "Publish as API", unpublish_api: "Take API offline", api_published: "Published to API Marketplace", publish_api_ok: "Published: issue access tokens in Algorithm Platform / API Marketplace", unpublish_api_ok: "Taken offline; external callers will receive 409" },
   automl: { title: "AutoML", new_task: "New Task", select_project: "Select Project", score: "Score", params: "Parameters", results: "Results", select_dataset: "Select Dataset", target: "Target Column", name: "Task Name", all_results: "All Results", task: "New Task", budget: "Budget", run: "Run" },
-  training: { title: "Experiment and Training Operations", experiments: "Experiments", jobs: "Training Jobs", new_experiment: "New Experiment", experiment_name: "Experiment Name", description: "Description", runs: "Runs", compare: "Compare", new_job: "New Training", name: "Job Name", project: "Project", creator: "Creator", all_projects: "All projects", dataset_artifact: "Dataset Artifact", target_column: "Target Column", model_artifact: "Model Artifact", model_library: "Model Library Entry", feature_schema: "Feature Schema", target_schema: "Target Schema", preprocessing: "Preprocessing", logs: "Logs", error_code: "Error", details: "Details", status: "Status", start: "Start", stop: "Stop", confirm_stop: "Confirm Stop", resume: "Resume", tensorboard: "TensorBoard", checkpoints: "Checkpoints", epoch: "Epoch", progress: "Progress", task: "Task Type", total_epochs: "Total Epochs", metrics: "Metrics", operator: "Operator", started: "Started", restore: "Restore" },
+  training: { title: "Experiment and Training Operations", experiments: "Experiments", jobs: "Training Jobs", new_experiment: "New Experiment", experiment_name: "Experiment Name", description: "Description", runs: "Runs", compare: "Compare", new_job: "New Training", name: "Job Name", project: "Project", creator: "Creator", all_projects: "All projects", dataset_artifact: "Dataset Artifact", target_column: "Target Column", model_artifact: "Model Artifact", model_library: "Model Library Entry", feature_schema: "Feature Schema", target_schema: "Target Schema", preprocessing: "Preprocessing", logs: "Logs", error_code: "Error", details: "Details", status: "Status", start: "Start", stop: "Stop", confirm_stop: "Confirm Stop", resume: "Resume", tensorboard: "TensorBoard", checkpoints: "Checkpoints", epoch: "Epoch", progress: "Progress", task: "Task Type", total_epochs: "Total Epochs", metrics: "Metrics", operator: "Operator", started: "Started", restore: "Restore", all_jobs: "All jobs", source: "Source", source_automl: "AutoML", source_manual: "Manual training", experiment_deleted: "Experiment deleted", run_count_unit: "runs", runs_unavailable: "Runs unavailable", empty_experiment_jobs: "No training jobs under this experiment" },
   orchestration: { title: "Orchestration", workflow: "Workflow", new_workflow: "New Workflow", publish: "Publish", planner: "Planner", executor: "Executor", reviewer: "Reviewer", plan: "Plan", assigned_agent: "Assigned agent", requires_review: "Requires review", new_agent: "New Agent", new_task: "New Task", tasks: "Tasks", agents: "Agents", priority: "Priority" },
   ai_chat: { title: "AI Chat", clear: "Clear", send: "Send", not_configured: "Not configured", new_chat: "New Chat", search: "Search", upload: "Upload", delete: "Delete", vectorize_all: "Vectorize All", back: "Back", knowledge_base: "Knowledge Base" },
   api_market: {
