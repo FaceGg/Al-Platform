@@ -592,3 +592,39 @@
     错误码表下补说明（表仍「原文照录」）+ docx 重导（锚点 3 HIT、旧括注零残留）；帮助中心 agent-e2e
     第 4 坑改写（源码已改；5173 前端镜像是否已为此重建见部署回执）；本台账。
   - **部署 / 重跑**：见下一条回执。
+- **2026-12-31 a297e663 根修的部署、重跑与连带修复回执**（接上一条）：
+  - **部署前探测**：三容器内 agent 三文件与 audit_qa 两文件哈希 == HEAD（fc210243），而主工作树有并行会话
+    **未提交且未部署**的 audit_qa 等改动 → 镜像必须从已提交内容构建。
+  - **构建**：`git archive 6796de8b ml-platform/backend` 导出到 WSL 原生 fs + 补 wheelhouse + 临时 compose override
+    改四服务构建上下文（`temp_test/build_a297e663.sh` / `override-a297e663.build.yml`）。**首次并行构建失败**：
+    换上下文目录致 pip 层缓存全失（两变体各重装约 3GB），四镜像并行导出解包时 `no space left on device`
+    （解 `/app/wheelhouse/numpy-*.whl` 时写失败），三镜像半解包、migrate 被 CANCELED；标签已指向半成品，旧镜像
+    记录随即被 containerd 回收（`docker tag` 回退报 No such image）。处置：逐服务串行 `build backend → worker →
+    scheduler → migrate`（缓存全命中）全部 exit 0。栈全程无恙（容器未动、postgres/redis 零报错、backend 200）。
+  - **完整性核对**（半解包镜像抽查哈希会「恰好正确」，不能凭抽查部署）：四镜像关键文件哈希 == `git show
+    6796de8b:<路径>`；`/app/app` 374 个 .py 清单摘要一致；wheelhouse 172 文件 / 1,285,376,599 字节、app 378 文件
+    逐字节一致（`verify_images_a297e663.sh`，INTEGRITY_BAD=0；首版用 `du -sb` 误报——overlayfs 目录项计量差）。
+  - **上线**：栈空闲预检（进行中 agent_runs=0、近 3 分钟 llm egress=0、celery 队列=0）通过 → `up -d backend worker
+    scheduler` → backend healthy；三容器 15 项哈希 SAME、worker 运行镜像 == 标签；容器内导入与功能冒烟
+    `SMOKE_OK repair_attempts=2 leakage_kept=6`；5173 入口 /api/health 200、首页 200；三容器日志零 traceback。
+  - **重跑**：备份整行 `temp_test/backup-a297e663-20261231/`（63.5KB 行 JSON + 三份档案）→ DB CAS 复位 pending →
+    02:10:22 UTC 调度器拉起。**第 1 轮 S1 一次通过**（传输层先败 1 次后成功，10s / 2355 completion tokens）：
+    模型又一次漏写 6 条 `leakage_suspects.why`——就地补占位、6 个泄漏列全部保留、未触发修复调用；档案
+    focus_channels 5 条理由齐全、quality_actions 带列名（`_s1_digest` 修正生效）。**S2 被上游阻断**：截至
+    02:51 UTC 25 次 `LLM_TRANSPORT_ERROR`（每次 60~240s 后断开）、0 次成功，自动重连中（单次调用最长守 1h）。
+    与本次改动无关（12-29 原始运行的 S2 同形态；并行会话当日上午也记录上游流偶发卡住）。终态待后续登记。
+  - **连带发现并修复（87794ff4）**：重连状态上报 `_note_reconnect` 裸调本模块未定义的 `utcnow`（84ce8527 改为
+    局部导入后、181c2a14 新增时漏改）→ NameError 被兜底 `except` 吞掉，`memory_json.reconnect` 从未写入，
+    「正在重连（第 N 次）」自 11-18 引入起从未出现。修复=局部导入 + 兜底改记 warning；回归用例先红后绿
+    （test_agent_runner 30 + test_agent_llm_retry 15 过）。帮助中心 agent-oneclick-deploy 过时重连参数同步更正。
+    **部署=热补**：已提交 blob `docker cp` 三容器（哈希 == cc964f4e0974）+ 容器 `docker commit` 回标签；backend /
+    scheduler 已重启加载；**worker 未重启**（重启会让执行中任务被清扫成 AGENT_RUN_INTERRUPTED），文件已就位、
+    下次重启加载；migrate 标签未带此修复（不执行智能体代码）。
+  - **磁盘**：峰值 88%；构建临时目录已删，本构建的上下文源缓存 1.3GB 已回收，四条层记录为镜像自身层不可回收
+    → 82%（14G 可用）。并行会话 11-27 / 12-23 两条各 3GB 的 pip 层缓存未动（主树构建仍可用）。
+  - **未做 / 待裁定**：① 两个提交（6796de8b、87794ff4）未推送；② 帮助中心两处 md 改动仅源码，5173 前端镜像
+    未为此重建（并行会话正在改前端，随其下次前端部署上线）；③ CI 全量未派发；④ S1 提示词 `data_quality_actions
+    ≤8` 与本数据集 45 个常量列的矛盾会诱发模型纠结（重跑的 S1 思考里仍在犹豫），是否改提示词待裁定；
+    ⑤ 上游持续故障时 S2 的失败预算=8 次 × 单次最长 1h，任务最长可挂 8 小时才升级 AGENT_S2_LLM_FAILED，
+    是否收紧待裁定；⑥ `waiting_escalate` 无应用内「重试」入口，仍只能 DB 复位；⑦ Mimosa 提交前扫描
+    `scanner_no_output`，本次不构成安全结论。
